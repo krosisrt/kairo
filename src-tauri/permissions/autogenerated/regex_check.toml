@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-regex-check"
+description = "Enables the regex_check command without any pre-configured scope."
+commands.allow = ["regex_check"]
+
+[[permission]]
+identifier = "deny-regex-check"
+description = "Denies the regex_check command without any pre-configured scope."
+commands.deny = ["regex_check"]

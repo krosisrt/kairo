@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-is-indexed-type"
+description = "Enables the is_indexed_type command without any pre-configured scope."
+commands.allow = ["is_indexed_type"]
+
+[[permission]]
+identifier = "deny-is-indexed-type"
+description = "Denies the is_indexed_type command without any pre-configured scope."
+commands.deny = ["is_indexed_type"]

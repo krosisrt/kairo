@@ -1,0 +1,17 @@
+<!-- The .NET Regex Checker driver as a native program (Native AOT): no .NET needed to run it.
+     Built by scripts/build-regex-helpers.sh; the same source runs as `dotnet run driver.cs` too. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>kairo-regex-dotnet</AssemblyName>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../driver.cs" />
+  </ItemGroup>
+</Project>

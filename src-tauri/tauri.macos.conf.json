@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/kairo-regex-java", "binaries/kairo-regex-dotnet"],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "entitlements": "entitlements.plist"
+    }
+  }
+}

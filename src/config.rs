@@ -1,0 +1,292 @@
+use std::path::PathBuf;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+/// Files larger than this threshold will not be fully indexed into FTS5.
+/// Instead, their metadata is stored and they are searched via on-demand streaming.
+pub const DEFAULT_LOG_THRESHOLD_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
+
+/// Maximum tail size to scan during streaming search of large log files.
+pub const STREAM_TAIL_BYTES: u64 = 20 * 1024 * 1024; // 20 MB
+
+/// Default file extensions that are eligible for indexing.
+/// Users can override this list via `config.toml` / the Settings → Files pane.
+pub const ALLOWED_EXTENSIONS: &[&str] = &[
+    "txt", "log", "md", "json", "yaml", "yml", "csv", "conf", "ini",
+    // Diagram sources rendered in-app (PlantUML via @plantuml/core, Mermaid via mermaid)
+    "puml", "plantuml", "iuml", "mmd", "mermaid",
+];
+
+/// The default allowed-extension list as owned `String`s (for `AppConfig::default`).
+fn default_extensions() -> Vec<String> {
+    ALLOWED_EXTENSIONS.iter().map(|s| s.to_string()).collect()
+}
+
+/// Directory names always skipped during traversal, on top of any .gitignore
+/// rules and the user's own `ignore_patterns`. These are build output, VCS
+/// metadata, and dependency trees that are never worth indexing and that
+/// otherwise generate constant watcher churn (e.g. a `cargo build` rewriting
+/// thousands of files under `target/`).
+pub const IGNORE_DIRS: &[&str] = &[
+    // VCS
+    ".git",
+    ".svn",
+    ".hg",
+    // Dependency trees
+    "node_modules",
+    "vendor",
+    "Pods",
+    // Build output
+    "target",
+    "build",
+    "dist",
+    ".next",
+    ".nuxt",
+    ".gradle",
+    ".output",
+    // Python
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".mypy_cache",
+    ".pytest_cache",
+    // Caches / editor / OS
+    ".cache",
+    ".idea",
+    ".DS_Store",
+];
+
+// ---------------------------------------------------------------------------
+// Persistent application config (config.toml)
+// ---------------------------------------------------------------------------
+
+/// User-editable settings persisted in `~/Library/Application Support/oculus/config.toml`.
+/// CLI flags always override these values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    /// Log-file size threshold in MB (default: 10).
+    pub log_threshold_mb: u64,
+    /// Streaming tail scan limit in MB (default: 20).
+    pub stream_tail_mb: u64,
+    /// Additional glob patterns to ignore during traversal.
+    pub ignore_patterns: Vec<String>,
+    /// File extensions (without leading dot, lowercase) eligible for indexing.
+    pub allowed_extensions: Vec<String>,
+    /// When true, files with no extension (e.g. `Makefile`, `Dockerfile`) are indexed.
+    pub index_extensionless: bool,
+    /// When true, hidden files and folders (names starting with `.`) are
+    /// indexed and shown, and `.env` files even where `.gitignore` lists them.
+    pub show_hidden: bool,
+    /// Files and folders outside the indexed folders that the GUI may open,
+    /// because the user picked them in a dialog or dropped them on a window.
+    /// Most recent last; capped by the GUI.
+    pub granted_paths: Vec<String>,
+    /// Files another app handed the GUI to view (Finder's Open With, Skein's
+    /// Open Logs in Kairo): it may read them, never write them.
+    pub read_granted_paths: Vec<String>,
+    /// Set once the GUI has imported the paths of tabs restored from a version
+    /// that predates `granted_paths`, so that import can only ever happen once.
+    pub legacy_grants_imported: bool,
+    /// The GUI's "Window background: Matte" setting, kept here (not only in the
+    /// page's storage) so windows open with the right material from the start.
+    pub matte_window: bool,
+    /// Folders outside the indexed ones where Replace All may change files:
+    /// each allowed once, in a native dialog.
+    pub replace_folders: Vec<String>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            log_threshold_mb: DEFAULT_LOG_THRESHOLD_BYTES / (1024 * 1024),
+            stream_tail_mb: STREAM_TAIL_BYTES / (1024 * 1024),
+            ignore_patterns: Vec::new(),
+            allowed_extensions: default_extensions(),
+            index_extensionless: false,
+            show_hidden: false,
+            granted_paths: Vec::new(),
+            read_granted_paths: Vec::new(),
+            legacy_grants_imported: false,
+            matte_window: false,
+            replace_folders: Vec::new(),
+        }
+    }
+}
+
+/// Bounds for the size settings. Values outside them are clamped on load, so a
+/// hand-edited `config.toml` can't overflow the byte conversions below or make
+/// every search read gigabytes of log tail.
+pub const LOG_THRESHOLD_MB_RANGE: (u64, u64) = (1, 4096);
+pub const STREAM_TAIL_MB_RANGE: (u64, u64) = (1, 1024);
+
+impl AppConfig {
+    /// Load from the config file, or return defaults if the file doesn't exist.
+    pub fn load() -> Result<Self> {
+        let path = config_path()?;
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let text = std::fs::read_to_string(&path)?;
+        let cfg: AppConfig = toml::from_str(&text)?;
+        Ok(cfg.clamped())
+    }
+
+    /// Like `load`, but a file that can't be parsed doesn't stop the caller:
+    /// it is moved aside to `config.toml.invalid` (so the next save can't
+    /// overwrite whatever the user had in it) and the defaults are used.
+    pub fn load_or_default() -> Self {
+        match Self::load() {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                eprintln!("config.toml could not be read, using defaults: {e}");
+                if let Ok(path) = config_path() {
+                    if path.exists() {
+                        let _ = std::fs::rename(&path, path.with_extension("toml.invalid"));
+                    }
+                }
+                Self::default()
+            }
+        }
+    }
+
+    /// Save the current config to disk, creating the file if needed.
+    ///
+    /// Written to a temporary file and renamed into place, so a crash mid-write
+    /// leaves the previous config intact rather than a truncated one.
+    pub fn save(&self) -> Result<()> {
+        let path = config_path()?;
+        let text = toml::to_string_pretty(self)?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+
+    /// Pull the size settings back into their supported ranges.
+    pub fn clamped(mut self) -> Self {
+        let clamp = |v: u64, (lo, hi): (u64, u64)| v.clamp(lo, hi);
+        self.log_threshold_mb = clamp(self.log_threshold_mb, LOG_THRESHOLD_MB_RANGE);
+        self.stream_tail_mb = clamp(self.stream_tail_mb, STREAM_TAIL_MB_RANGE);
+        self
+    }
+
+    /// Convert to an `IndexConfig` usable by the indexer and search engines.
+    pub fn to_index_config(&self) -> IndexConfig {
+        const MB: u64 = 1024 * 1024;
+        IndexConfig {
+            log_threshold_bytes: self.log_threshold_mb.saturating_mul(MB),
+            stream_tail_bytes: self.stream_tail_mb.saturating_mul(MB),
+            ignore_patterns: self.ignore_patterns.clone(),
+            allowed_extensions: self.allowed_extensions.clone(),
+            index_extensionless: self.index_extensionless,
+            show_hidden: self.show_hidden,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Runtime indexing configuration
+// ---------------------------------------------------------------------------
+
+/// Runtime configuration passed through indexer and search calls.
+/// Built from `AppConfig`, overridable per-command via CLI flags.
+#[derive(Clone, Debug)]
+pub struct IndexConfig {
+    /// Files (logs) larger than this are stored as metadata only; searched by streaming.
+    pub log_threshold_bytes: u64,
+    /// Tail scan limit for streaming search of large log files.
+    pub stream_tail_bytes: u64,
+    /// Extra glob patterns to exclude during traversal (in addition to .gitignore rules).
+    /// Patterns follow the same syntax as .gitignore. Example: `["*.bak", "tmp/**"]`.
+    pub ignore_patterns: Vec<String>,
+    /// File extensions (without leading dot, lowercase) eligible for indexing.
+    pub allowed_extensions: Vec<String>,
+    /// When true, files with no extension are indexed.
+    pub index_extensionless: bool,
+    /// When true, hidden files and folders are indexed (see `AppConfig::show_hidden`).
+    pub show_hidden: bool,
+}
+
+impl Default for IndexConfig {
+    fn default() -> Self {
+        AppConfig::default().to_index_config()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------
+
+/// Returns the path to the SQLite database file.
+/// Creates parent directories if they don't exist.
+pub fn db_path() -> Result<PathBuf> {
+    let dir = app_dir()?;
+    Ok(dir.join("index.db"))
+}
+
+/// Returns the path to the user config file.
+pub fn config_path() -> Result<PathBuf> {
+    let dir = app_dir()?;
+    Ok(dir.join("config.toml"))
+}
+
+/// The GUI's list of open windows, restored on the next launch.
+pub fn session_path() -> Result<PathBuf> {
+    Ok(app_dir()?.join("session.json"))
+}
+
+/// Where a save keeps a copy of the text it is writing until the write has
+/// landed, so a crash mid-save can't lose the edit. See the GUI's save command.
+pub fn recovery_dir() -> Result<PathBuf> {
+    let dir = app_dir()?.join("recovery");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Where Replace All keeps the originals of the files it changes (see `journal`).
+pub fn journal_dir() -> Result<PathBuf> {
+    let dir = app_dir()?.join("replace-journal");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Where Find All writes its reports: outside every indexed folder, so a
+/// report never turns up in the searches after it.
+pub fn reports_dir() -> Result<PathBuf> {
+    let dir = app_dir()?.join("reports");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// The user's own colour schemes, one TOML file each (theme-kit DESIGN T4): imported ones and
+/// the ones saved from Settings › Appearance.
+pub fn schemes_dir() -> Result<PathBuf> {
+    let dir = app_dir()?.join("schemes");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// The user's themes (theme-kit TK12): one TOML file each, the whole look, as Skein's.
+pub fn themes_dir() -> Result<PathBuf> {
+    let dir = app_dir()?.join("themes");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// `~/Library/Application Support/oculus`, or `$OCULUS_DATA_DIR` when set — so
+/// benchmarks and experiments can run against a scratch index and config
+/// without touching the real ones.
+fn app_dir() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("OCULUS_DATA_DIR").filter(|d| !d.is_empty()) {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir)?;
+        return Ok(dir);
+    }
+    let base = dirs::data_dir()
+        .ok_or_else(|| anyhow::anyhow!("Could not determine platform data directory"))?;
+    let dir = base.join("oculus");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}

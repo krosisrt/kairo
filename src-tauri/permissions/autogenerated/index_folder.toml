@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-index-folder"
+description = "Enables the index_folder command without any pre-configured scope."
+commands.allow = ["index_folder"]
+
+[[permission]]
+identifier = "deny-index-folder"
+description = "Denies the index_folder command without any pre-configured scope."
+commands.deny = ["index_folder"]

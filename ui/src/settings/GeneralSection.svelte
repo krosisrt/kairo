@@ -1,0 +1,445 @@
+<script lang="ts">
+  import { pickDirectory } from '$lib/tauri';
+  import type { AppSettings } from '$lib/settings';
+  import Checkbox from './Checkbox.svelte';
+
+  const PRESET_TEMPLATES = [
+    'note_{YYYY}{MM}{DD}',
+    'nts_{YYYY}{MM}{DD}_{HH}{mm}{ss}',
+    '{YYYY}-{MM}-{DD}_{HH}{mm}',
+    'note_{ts}',
+  ] as const;
+
+  interface Props {
+    draft: AppSettings;
+  }
+  let { draft = $bindable() }: Props = $props();
+
+  // The select shows the current template if it's a preset, otherwise 'custom'
+  const selectValue = $derived(
+    (PRESET_TEMPLATES as readonly string[]).includes(draft.newDocNameTemplate)
+      ? draft.newDocNameTemplate
+      : 'custom'
+  );
+
+  function onSelectChange(e: Event) {
+    const v = (e.target as HTMLSelectElement).value;
+    if (v !== 'custom') draft.newDocNameTemplate = v;
+    else draft.newDocNameTemplate = '';   // clear so text input takes focus
+  }
+  async function browseFolder() {
+    // Picking it in the dialog is also what lets the app create documents there.
+    const selected = await pickDirectory('Choose default folder', draft.newDocPath || undefined).catch(() => null);
+    if (selected) draft.newDocPath = selected;
+  }
+</script>
+
+<div class="tab-content">
+  <!-- ── Sidebar ─────────────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">Sidebar</h3>
+    <div class="section-body">
+
+      <div class="setting-row">
+        <span class="setting-label">Min width</span>
+        <div class="input-row">
+          <input type="number"
+            class="num-input"
+            min="100" max="319" step="1"
+            bind:value={draft.sidebarMinWidth}
+            oninput={() => {
+              if (draft.sidebarMinWidth >= draft.sidebarDefaultWidth)
+                draft.sidebarDefaultWidth = draft.sidebarMinWidth + 40;
+            }}
+          />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Default width</span>
+        <div class="input-row">
+          <input type="number"
+            class="num-input"
+            min={draft.sidebarMinWidth} max={draft.sidebarMaxWidth} step="1"
+            bind:value={draft.sidebarDefaultWidth}
+          />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Max width</span>
+        <div class="input-row">
+          <input type="number"
+            class="num-input"
+            min="321" max="800" step="1"
+            bind:value={draft.sidebarMaxWidth}
+            oninput={() => {
+              if (draft.sidebarMaxWidth <= draft.sidebarDefaultWidth)
+                draft.sidebarDefaultWidth = draft.sidebarMaxWidth - 40;
+            }}
+          />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Sort by</span>
+        <div class="input-row">
+          <select class="select-input" bind:value={draft.treeSort}>
+            <option value="name">Name</option>
+            <option value="type">Type (extension)</option>
+            <option value="size">Size</option>
+            <option value="modified">Date modified</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Order</span>
+        <div class="input-row">
+          <select class="select-input" bind:value={draft.treeSortDir}>
+            <option value="asc">↑ Ascending</option>
+            <option value="desc">↓ Descending</option>
+          </select>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ── Document ────────────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">Document</h3>
+    <div class="section-body">
+
+      <div class="setting-row">
+        <span class="setting-label">Toolbar position</span>
+        <div class="input-row">
+          <select class="select-input" bind:value={draft.toolbarPosition}>
+            <option value="top">Top</option>
+            <option value="bottom">Bottom</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="setting-cell">
+        <div class="setting-row">
+          <span class="setting-label">Collapse toolbar at</span>
+          <div class="input-row">
+            <input type="number"
+              class="num-input"
+              min="5" max="100" step="5"
+              bind:value={draft.toolbarCollapseThreshold}
+            />
+            <span class="unit">%</span>
+          </div>
+        </div>
+        <p class="token-hint">
+          Share of the header the toolbar may take before it folds into <strong>⋯</strong>.
+        </p>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ── Content view ───────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">Content</h3>
+    <div class="section-body">
+
+      <div class="setting-row">
+        <span class="setting-label">Font size</span>
+        <div class="input-row">
+          <input type="number" class="num-input" min="10" max="24" step="1" bind:value={draft.fontSize} />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Line height</span>
+        <div class="input-row">
+          <input type="number" class="num-input" min="1.0" max="2.5" step="0.1" bind:value={draft.lineHeight} />
+          <span class="unit"></span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Tab size</span>
+        <div class="input-row">
+          <input type="number" class="num-input" min="1" max="8" step="1" bind:value={draft.tabSize} />
+          <span class="unit">sp</span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Code folding</span>
+        <Checkbox bind:checked={draft.codeFolding} label="Code folding" />
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Auto-save on focus loss</span>
+        <Checkbox bind:checked={draft.autoSaveOnBlur} label="Auto-save on focus loss" />
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ── New document ───────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">New document</h3>
+    <div class="section-body">
+
+      <div class="setting-row span-full">
+        <span class="setting-label">Default path</span>
+        <div class="path-wrap">
+          <input
+            type="text"
+            class="text-input"
+            placeholder="First indexed folder"
+            bind:value={draft.newDocPath}
+          />
+          <button class="browse-btn" onclick={browseFolder} title="Browse">&#8230;</button>
+        </div>
+      </div>
+
+      <div class="setting-row span-full">
+        <span class="setting-label">Name template</span>
+        <div class="template-wrap">
+          <div class="template-line" class:custom={selectValue === 'custom'}>
+            <select class="select-input" value={selectValue} onchange={onSelectChange}>
+              <option value={'note_{YYYY}{MM}{DD}'}>note_&#123;YYYY&#125;&#123;MM&#125;&#123;DD&#125; — e.g. note_20260310.txt</option>
+              <option value={'nts_{YYYY}{MM}{DD}_{HH}{mm}{ss}'}>nts_&#123;YYYY&#125;&#123;MM&#125;&#123;DD&#125;_&#123;HH&#125;&#123;mm&#125;&#123;ss&#125; — e.g. nts_20260310_143201.txt</option>
+              <option value={'{YYYY}-{MM}-{DD}_{HH}{mm}'}>&#123;YYYY&#125;-&#123;MM&#125;-&#123;DD&#125;_&#123;HH&#125;&#123;mm&#125; — e.g. 2026-03-10_1432.txt</option>
+              <option value={'note_{ts}'}>note_&#123;ts&#125; — e.g. note_1741636800000.txt</option>
+              <option value="custom">Custom…</option>
+            </select>
+            {#if selectValue === 'custom'}
+              <input
+                type="text"
+                class="text-input"
+                placeholder={'e.g. log_{YYYY}{MM}{DD}_{HH}{mm}{ss}'}
+                bind:value={draft.newDocNameTemplate}
+              />
+            {/if}
+          </div>
+          {#if selectValue === 'custom'}
+            <p class="token-hint">
+              <code>&#123;YYYY&#125;</code> <code>&#123;MM&#125;</code> <code>&#123;DD&#125;</code> date &nbsp;·&nbsp;
+              <code>&#123;HH&#125;</code> <code>&#123;mm&#125;</code> <code>&#123;ss&#125;</code> time &nbsp;·&nbsp;
+              <code>&#123;ms&#125;</code> µs (6 digits) &nbsp;·&nbsp;
+              <code>&#123;ts&#125;</code> epoch ms
+            </p>
+          {/if}
+        </div>
+      </div>
+
+    </div>
+  </section>
+</div>
+
+<style>
+  .tab-content {
+    padding: 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+    flex: 1;
+  }
+
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .section-title {
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    margin: 0 0 6px 0;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border-divider);
+  }
+
+  /* Same column model as About > Keyboard shortcuts: fluid auto-fill tracks
+     (three in the fixed-size settings window). Each setting occupies one track;
+     only the path and name-template rows (.span-full) take the whole width.
+     Cells align to the top of their grid row: a setting with a caption under it
+     makes the row taller, and its neighbours without one must stay level with
+     its control, not drift to the row's middle. */
+  .section-body {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    grid-auto-flow: row dense;
+    gap: 10px 24px;
+    align-items: start;
+  }
+
+  /* min-height = a select/number input, so a checkbox row lines up with them. */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    min-height: 22px;
+  }
+  /* Full-width rows reuse the section's tracks: the label takes the first one
+     and the control starts on the second track's edge, under the labels of
+     that column, whatever the label's length. */
+  .setting-row.span-full {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    column-gap: normal;   /* the section's 24px gutters, not the row's 10px */
+    align-items: start;
+  }
+  .setting-row.span-full > .setting-label {
+    grid-column: 1;
+    display: flex;
+    align-items: center;
+    min-height: 22px;
+  }
+  .setting-row.span-full > :not(.setting-label) { grid-column: 2 / -1; }
+
+  /* Wraps rather than truncating — labels vary a lot in length and the track
+     width depends on the window, so an ellipsis would hide real words. */
+  .setting-label {
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+    min-width: 0;
+    line-height: 1.3;
+  }
+
+  .input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+  }
+
+  /* Every control is one fixed height. Left to the engine, a <select> came out
+     ~21px in macOS WebKit but 36px in WebKitGTK, so rows with a menu stood
+     taller than rows with a field and their labels no longer lined up. */
+  .num-input, .text-input, .select-input, .browse-btn { height: 22px; }
+
+  .num-input {
+    width: 52px;
+    padding: 3px 6px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    text-align: right;
+    outline: none;
+  }
+  .num-input:focus { border-color: var(--accent); }
+
+  /* hide number input spinners */
+  .num-input::-webkit-inner-spin-button,
+  .num-input::-webkit-outer-spin-button { -webkit-appearance: none; }
+  .num-input { -moz-appearance: textfield; appearance: textfield; }
+
+  .unit {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    width: 18px;
+  }
+
+
+  .text-input {
+    flex: 1;
+    min-width: 0;
+    padding: 3px 7px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    outline: none;
+  }
+  .text-input:focus { border-color: var(--accent); }
+
+  .select-input {
+    flex: 1;
+    min-width: 88px;
+    padding: 3px 6px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    outline: none;
+    cursor: pointer;
+  }
+  .select-input:focus { border-color: var(--accent); }
+
+  .path-wrap {
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .browse-btn {
+    flex-shrink: 0;
+    padding: 3px 9px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    cursor: pointer;
+    line-height: 1;
+  }
+  .browse-btn:hover { border-color: var(--accent); color: var(--text-primary); }
+
+  .template-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  /* Custom… puts its text field beside the menu, not under it; the menu then
+     only has to show "Custom…". */
+  .template-line {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+  }
+  .template-line.custom > .select-input { flex: 0 0 104px; }
+
+  /* A control and the caption that explains it, kept together in one grid
+     cell — a caption spanning the row read as if it belonged to the row's
+     first control. */
+  .setting-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .token-hint {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    line-height: 1.6;
+  }
+
+  .token-hint code {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.9em;
+    background: var(--bg-code);
+    border: 1px solid var(--border-divider);
+    border-radius: 3px;
+    padding: 0 3px;
+  }
+</style>

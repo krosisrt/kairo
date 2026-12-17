@@ -1,0 +1,76 @@
+/**
+ * A file's kind (note / log / config / secret) and the icon and colour that show it —
+ * one source for the sidebar tree and the pinned tabs, so a file looks the same
+ * in both.
+ */
+import { File, FileText, KeyRound, ScrollText, Settings2 } from 'lucide-svelte';
+import type { FileEntry } from './tauri';
+
+export type FileKind = 'note' | 'log' | 'config' | 'secret' | 'unknown';
+type Icon = typeof File;
+
+const ICONS: Record<FileKind, Icon> = {
+  note: FileText,
+  log: ScrollText,
+  config: Settings2,
+  secret: KeyRound,
+  unknown: File,
+};
+
+export function kindIcon(kind: string | undefined): Icon {
+  return ICONS[(kind ?? 'unknown') as FileKind] ?? File;
+}
+
+/** The colour class (`.kind-*` in app.css). */
+export function kindClass(kind: string | undefined): string {
+  switch (kind) {
+    case 'note':   return 'kind-note';
+    case 'log':    return 'kind-log';
+    case 'config': return 'kind-config';
+    case 'secret': return 'kind-secret';
+    default:       return 'kind-unknown';
+  }
+}
+
+/** The indexer's rule (`file_utils::classify` in Rust), for files it hasn't seen. */
+export function classifyPath(path: string): FileKind {
+  const base = path.split('/').pop() ?? path;
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+  if (isSecretName(base)) return 'secret';
+  const env = base === '.env' || base.startsWith('.env.');
+  if (base.startsWith('.') && (dot === 0 || env)) return 'config';
+  if (ext === 'log') return 'log';
+  if (['conf', 'ini', 'json', 'yaml', 'yml'].includes(ext)) return 'config';
+  return 'note';
+}
+
+const ENV_TEMPLATES = ['.env.example', '.env.sample', '.env.template', '.env.dist'];
+const SECRET_NAMES = ['.netrc', '.pgpass', '.git-credentials', '.npmrc', '.pypirc', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519'];
+const SECRET_EXTENSIONS = ['pem', 'key', 'p12', 'pfx', 'jks', 'keystore'];
+
+/** Files that typically hold credentials (`file_utils::is_secret_name` in Rust). */
+export function isSecretName(name: string): boolean {
+  if (name === '.env' || name.startsWith('.env.')) return !ENV_TEMPLATES.includes(name);
+  if (SECRET_NAMES.includes(name)) return true;
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && SECRET_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * Kinds of the indexed files, as the sidebar knows them. App keeps it in step
+ * with its file list; anything not in the index falls back to `classifyPath`.
+ */
+class FileKinds {
+  private byPath = $state.raw(new Map<string, string>());
+
+  update(files: FileEntry[]): void {
+    this.byPath = new Map(files.map((f) => [f.path, f.file_kind]));
+  }
+
+  of(path: string): string {
+    return this.byPath.get(path) ?? classifyPath(path);
+  }
+}
+
+export const fileKinds = new FileKinds();

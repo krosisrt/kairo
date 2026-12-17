@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scheme-save"
+description = "Enables the scheme_save command without any pre-configured scope."
+commands.allow = ["scheme_save"]
+
+[[permission]]
+identifier = "deny-scheme-save"
+description = "Denies the scheme_save command without any pre-configured scope."
+commands.deny = ["scheme_save"]

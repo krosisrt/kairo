@@ -1,0 +1,36 @@
+@startuml
+title Kairo — Open & Render Flow
+
+actor User
+participant "File Tree" as Tree
+participant "MainPanel" as Panel
+participant "@plantuml/core" as Engine
+
+User -> Tree : click file.puml
+Tree -> Panel : openFile(path)
+Panel -> Panel : load content
+User -> Panel : click render (Eye)
+activate Panel
+Panel -> Engine : renderToString(lines)
+activate Engine
+Engine --> Panel : <svg>…</svg>
+deactivate Engine
+Panel --> User : diagram shown
+deactivate Panel
+
+note right of Engine
+  Pure JS (TeaVM) —
+  no Java, no serverlkl
+end note
+
+newpage Multi-page demo
+
+User -> Panel : click ›  (next page)
+Panel -> Panel : pumlPage = 1
+Panel -> Engine : renderToString(page 2 source)
+Engine --> Panel : <svg> page 2 </svg>
+note over User, Engine
+  Kairo splits the source at each **newpage**
+  and pages through them with ‹ 1 / N › controls.
+end note
+@enduml

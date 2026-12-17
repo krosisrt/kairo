@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-regex-engines"
+description = "Enables the regex_engines command without any pre-configured scope."
+commands.allow = ["regex_engines"]
+
+[[permission]]
+identifier = "deny-regex-engines"
+description = "Denies the regex_engines command without any pre-configured scope."
+commands.deny = ["regex_engines"]

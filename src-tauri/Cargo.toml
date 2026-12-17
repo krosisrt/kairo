@@ -1,0 +1,67 @@
+[package]
+name = "oculus-gui"
+version = "0.23.1"
+edition = "2021"
+rust-version = "1.94"
+description = "Kairo — fast local file search"
+
+[lib]
+name = "oculus_gui_lib"
+# cdylib/staticlib only needed for mobile targets; omit for desktop-only build
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api"] }
+# O_NOFOLLOW for saves (commands.rs write_text).
+libc = "0.2"
+tauri-plugin-dialog = "2"
+# Decodes the suggested path save_bytes_as receives in a header (already in the tree via url).
+percent-encoding = "2"
+# Opens http(s) links from rendered documents in the default browser
+tauri-plugin-opener = "2"
+# Plain-text clipboard for menu actions (Copy Path, Compare with Clipboard):
+# a native menu click isn't a page gesture, so WebKit may refuse its own API
+tauri-plugin-clipboard-manager = "2"
+# Remembers window size/position across restarts
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+rusqlite = { version = "0.31", features = ["bundled"] }
+# Text diffing for the side-by-side compare view
+similar = "2"
+# Checksums for the document info drawer
+md-5 = "0.10"
+sha2 = "0.10"
+
+# Our core library
+oculus = { path = ".." }
+
+# Filesystem watching (background watcher thread inside GUI)
+notify = { version = "6", features = ["macos_fsevent"] }
+notify-debouncer-mini = "0.4"
+
+# macOS native vibrancy / blur-behind-window
+window-vibrancy = "0.5"
+
+# The installed fonts for Settings › Appearance › Fonts (WebKit cannot list them): pure Rust
+fontdb = "0.23"
+# The version fontdb uses (no new crate): checks a face can draw code (fonts.rs).
+ttf-parser = "0.25"
+
+# The Dock icon's menu (dock.rs, the same file as Skein's): Tauri has no API for it. The versions tao
+# already uses (no new crate).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+
+# Linux: a second launch (the launcher's "New Window" action, or starting Kairo again) reaches the
+# running app instead of starting another one. macOS does this itself.
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri-plugin-single-instance = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,138 @@
+/* ------------------------------------------------------------------ */
+/* Design tokens                                                        */
+/* ------------------------------------------------------------------ */
+:root {
+  /* --font-system is the family's (theme-kit interface.css). */
+  --font-mono:   'SF Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-md: 13px;
+  --font-size-lg: 14px;
+
+  /* sidebar */
+  --sidebar-width: 260px;
+  --toolbar-height: 40px;
+
+  /* The interface tokens (--bg-*, --text-*, --border-*, --accent and what
+     derives from it, --check-mark) are the family's: theme-kit's interface.css
+     gives the first frame, then applyInterface and applyAccent (lib/theme.ts)
+     set them inline (theme-kit DESIGN §4b). Kairo's own follow. */
+
+  --green:  #34c759;
+  --orange: #ff9500;
+  --red:    #ff3b30;
+  --gray:   #8e8e93;
+
+  /* --radius-sm/md/lg and --shadow-popover/dialog are the family's (theme-kit interface.css). */
+
+  --shadow-toolbar: 0 1px 0 var(--border-subtle);
+  --shadow-panel:   0 0 0 1px var(--border-subtle);
+}
+
+/* ------------------------------------------------------------------ */
+/* Reset                                                                */
+/* ------------------------------------------------------------------ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html {
+  background: transparent;
+}
+
+body {
+  font-family: var(--font-system);
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  /* Transparent while the material shows (the theme shown is the OS's and the
+     window opacity is below 100 %); the solid base otherwise. Set by
+     theme-kit's applyInterface (lib/theme.ts). */
+  background: var(--bg-base, transparent);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  height: 100vh;
+  user-select: none;
+}
+
+/* Controls are the family's (theme-kit's controls.css, DESIGN §4c): the drawn
+   checkbox, radio, range and select, and the focus ring. Kairo's additions:
+   - the box outline at 60 % of the secondary text (--border-subtle is faint on
+     a light document), and its colours kept when printing;
+   - a document's task items: read-only, not unavailable, so full colour; and
+     sized with the text, which zooms. An input has its own font size unless it
+     inherits; MainPanel's task-item margins are in em too. */
+:root input[type='checkbox']:not(:checked) {
+  border-color: color-mix(in srgb, var(--text-secondary) 60%, transparent);
+}
+:root input[type='checkbox'] {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+:root .md-view input[type='checkbox'] {
+  font-size: inherit;
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 0.2em;
+  vertical-align: -0.1em;
+  background-size: contain;
+}
+:root .md-view input[type='checkbox']:not(:checked) { background-color: transparent; }
+:root .md-view input[type='checkbox']:disabled { opacity: 1; }
+/* A button that is only an icon: the icon sits in the middle (Lucide's svg is
+   inline, on the text baseline, otherwise). */
+button > svg.lucide-icon:only-child { display: block; margin: auto; }
+
+/* The editor shows its focus with the caret, not a ring. */
+:root .cm-content:focus-visible { outline: none; }
+
+/* Allow text selection inside the main content panel */
+.selectable { user-select: text; }
+
+/* Scrollbars are the family's (theme-kit controls.css, STYLE "Scrollbars"): a strip of their own,
+   a 4 px thumb shown while the area is hovered. A sidebar's scrolling list is .tk-scroll. */
+
+/* ------------------------------------------------------------------ */
+/* Utility classes                                                      */
+/* ------------------------------------------------------------------ */
+.truncate {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Icon buttons and counts are the family's: .tk-icon-btn and .tk-badge (theme-kit controls.css). */
+
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dot-green  { background: var(--green); }
+.dot-orange { background: var(--orange); }
+.dot-gray   { background: var(--gray); }
+
+/* kind-based file icon colours */
+.kind-note   { color: #007aff; }
+.kind-log    { color: #ff9500; }
+.kind-config { color: #34c759; }
+.kind-secret { color: #af52de; }
+.kind-unknown{ color: #8e8e93; }
+
+/* ------------------------------------------------------------------ */
+/* Rainbow CSV                                                          */
+/* ------------------------------------------------------------------ */
+.csv-sep { color: var(--text-secondary); opacity: 0.35; }
+.csv-c0  { color: #0451a5; }
+.csv-c1  { color: #008000; }
+.csv-c2  { color: #a31515; }
+.csv-c3  { color: #795e26; }
+.csv-c4  { color: #af00db; }
+.csv-c5  { color: #0070c1; }
+
+:root[data-theme="dark"] .csv-c0 { color: #9cdcfe; }
+:root[data-theme="dark"] .csv-c1 { color: #4ec9b0; }
+:root[data-theme="dark"] .csv-c2 { color: #f48771; }
+:root[data-theme="dark"] .csv-c3 { color: #dcdcaa; }
+:root[data-theme="dark"] .csv-c4 { color: #c586c0; }
+:root[data-theme="dark"] .csv-c5 { color: #569cd6; }
+

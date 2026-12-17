@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-backup-drop-all"
+description = "Enables the backup_drop_all command without any pre-configured scope."
+commands.allow = ["backup_drop_all"]
+
+[[permission]]
+identifier = "deny-backup-drop-all"
+description = "Denies the backup_drop_all command without any pre-configured scope."
+commands.deny = ["backup_drop_all"]

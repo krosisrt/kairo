@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-schemes-list"
+description = "Enables the schemes_list command without any pre-configured scope."
+commands.allow = ["schemes_list"]
+
+[[permission]]
+identifier = "deny-schemes-list"
+description = "Denies the schemes_list command without any pre-configured scope."
+commands.deny = ["schemes_list"]

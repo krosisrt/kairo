@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drop-tab-outside"
+description = "Enables the drop_tab_outside command without any pre-configured scope."
+commands.allow = ["drop_tab_outside"]
+
+[[permission]]
+identifier = "deny-drop-tab-outside"
+description = "Denies the drop_tab_outside command without any pre-configured scope."
+commands.deny = ["drop_tab_outside"]

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Signed into Kairo by Tauri (tauri.macos.conf.json); `make verify` checks the app has exactly
+     these. Only what Kairo needs under the hardened runtime: Run Selection in Terminal sends Apple
+     events to Terminal and iTerm2 (osascript, src-tauri/src/terminal.rs). -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.automation.apple-events</key>
+  <true/>
+</dict>
+</plist>

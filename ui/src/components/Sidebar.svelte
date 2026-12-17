@@ -1,0 +1,407 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import type { FileEntry, FolderEntry, SearchResult } from '$lib/tauri';
+  import type { AppSettings } from '$lib/settings';
+  import { DEFAULT_SETTINGS } from '$lib/settings';
+  import FileTree from './FileTree.svelte';
+  import PinnedSection from './PinnedSection.svelte';
+  import { pinAt, unpin } from '$lib/pins';
+  import ReferencesPanel from './ReferencesPanel.svelte';
+  import FindView from './FindView.svelte';
+  import { findView } from '$lib/findView.svelte';
+  import type { CompareSource } from '$lib/compare';
+  import type { Place, ReferencesView } from '$lib/codeNav.svelte';
+
+  let appVersion = $state('…');
+  let appBuild   = $state('…');
+
+  onMount(async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const info = await invoke<{ version: string; build: string }>('get_app_version').catch(() => null);
+    if (info) { appVersion = info.version; appBuild = info.build; }
+  });
+
+  interface Props {
+    query: string;
+    folders: FolderEntry[];
+    allFiles: FileEntry[];
+    resultMap: Map<string, SearchResult[]>;
+    selectedPath: string | null;
+    isIndexing: boolean;
+    statusText: string;
+    settings?: AppSettings;
+    visible?: boolean;
+    /** Narrow window: lie over the editor instead of taking a column. */
+    overlay?: boolean;
+    /** Expand the tree to this file and scroll it into view (new `seq` = again). */
+    reveal?: { path: string; seq: number; folder?: boolean } | null;
+    /** Folders are being dragged over the window: what dropping them does. */
+    dropLabel?: string | null;
+    onSelect: (path: string, line?: number | null) => void;
+    /** More files matched than are listed. */
+    searchTruncated?: boolean;
+    /** Files whose name matches the search, pinned above the results. */
+    named?: { path: string; marks: [number, number][] }[];
+    /** Marks the matching part of each file name while searching. */
+    nameMarker?: ((name: string) => [number, number][]) | null;
+    /** The search is on file names only (the Name toggle). */
+    namesOnly?: boolean;
+    /** Why the query can't run (an invalid regex). */
+    searchError?: string | null;
+    onRemoveFolder: (path: string) => void;
+    onCtxRename:    (path: string, isDir: boolean) => void;
+    onCtxCopy:      (path: string) => void;
+    onCtxDuplicate: (path: string) => void;
+    onCtxDelete:    (path: string, isDir: boolean) => void;
+    /** Where a name is used: shown in place of the files while set. */
+    references?: ReferencesView | null;
+    onOpenPlace?: (place: Place) => void;
+    onCloseReferences?: () => void;
+    /** Open a file (a Find All report). */
+    onOpenFile?: (path: string) => void;
+    /** Show two texts side by side (Replace All's preview of a file). */
+    onCompare?: (a: CompareSource, b: CompareSource) => void;
+    /** The Pinned section's files (TK11), and its new list after a pin, unpin or move. */
+    pinned?: string[];
+    onPins?: (list: string[]) => void;
+  }
+
+  let {
+    query,
+    folders,
+    allFiles,
+    resultMap,
+    visible = true,
+    overlay = false,
+    reveal = null,
+    dropLabel = null,
+    searchTruncated = false,
+    searchError = null,
+    named = [],
+    nameMarker = null,
+    namesOnly = false,
+    selectedPath,
+    isIndexing,
+    statusText,
+    settings = DEFAULT_SETTINGS,
+    onSelect,
+    onRemoveFolder,
+    onCtxRename,
+    onCtxCopy,
+    onCtxDuplicate,
+    onCtxDelete,
+    references = null,
+    onOpenPlace,
+    onCloseReferences,
+    onOpenFile,
+    onCompare,
+    pinned = [],
+    onPins,
+  }: Props = $props();
+
+  const finding = $derived(findView.view === 'find');
+
+  /**
+   * The footer line: indexing progress while it runs; otherwise a message for a
+   * few seconds after it arrives (errors, "Index updated."), then the index's size.
+   */
+  let messageFresh = $state(false);
+  $effect(() => {
+    if (!statusText) { messageFresh = false; return; }
+    messageFresh = true;
+    const t = setTimeout(() => (messageFresh = false), 6000);
+    return () => clearTimeout(t);
+  });
+  const footerText = $derived.by(() => {
+    if (isIndexing) return statusText || 'Indexing…';
+    if (messageFresh) return statusText;
+    const n = allFiles.length;
+    return `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'} · watching`;
+  });
+
+  const isSearchMode = $derived(query.trim() !== '');
+  const resultCount = $derived(resultMap.size);
+
+  /** A path's folder, relative to the indexed folder holding it. */
+  function relativeDir(path: string): string {
+    const root = folders.map((f) => f.path).filter((r) => path.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0];
+    const rel = root ? path.slice(root.length + 1) : path;
+    return rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Resizable width — bounds driven by settings
+  // ---------------------------------------------------------------------------
+  let sidebarWidth = $state(untrack(() => settings.sidebarDefaultWidth));
+  let dragging = $state(false);
+
+  // When default changes from outside, update current width if it's still the old default
+  $effect(() => {
+    sidebarWidth = Math.min(
+      settings.sidebarMaxWidth,
+      Math.max(settings.sidebarMinWidth, sidebarWidth)
+    );
+  });
+
+  function onHandleMousedown(e: MouseEvent) {
+    e.preventDefault();
+    dragging = true;
+    const startX     = e.clientX;
+    const startWidth = sidebarWidth;
+
+    function onMousemove(ev: MouseEvent) {
+      const next = Math.min(
+        settings.sidebarMaxWidth,
+        Math.max(settings.sidebarMinWidth, startWidth + ev.clientX - startX)
+      );
+      sidebarWidth = next;
+    }
+    function onMouseup() {
+      dragging = false;
+      window.removeEventListener('mousemove', onMousemove);
+      window.removeEventListener('mouseup',   onMouseup);
+    }
+    window.addEventListener('mousemove', onMousemove);
+    window.addEventListener('mouseup',   onMouseup);
+  }
+</script>
+
+<aside
+  class="sidebar tk-sidebar tk-slide-x"
+  class:dragging
+  class:tk-shut={!visible}
+  class:overlay
+  class:drop-target={!!dropLabel}
+  inert={!visible}
+  style="width: {sidebarWidth}px; --sidebar-w: {Math.min(360, Math.max(180, sidebarWidth))}px"
+>
+  {#if dropLabel}
+    <div class="drop-label" aria-live="polite">{dropLabel}</div>
+  {/if}
+  <div class="views" role="tablist" aria-label="Sidebar">
+    <button class="view" class:on={!finding} role="tab" aria-selected={!finding}
+      onclick={() => (findView.view = 'index')} title="The indexed folders">Index</button>
+    <button class="view" class:on={finding} role="tab" aria-selected={finding}
+      onclick={() => findView.open()} title="Find in files (⇧⌘F)">Find &amp; Replace</button>
+  </div>
+
+  {#if references}
+    <ReferencesPanel
+      view={references}
+      roots={folders.map((f) => f.path)}
+      onOpen={(p) => onOpenPlace?.(p)}
+      onClose={() => onCloseReferences?.()}
+    />
+  {:else if finding}
+    <!-- (the Find & Replace view below) -->
+  {:else if isSearchMode && searchError}
+    <div class="no-results">{searchError}</div>
+  {:else if isSearchMode && resultCount === 0 && named.length === 0}
+    <div class="no-results">{namesOnly ? 'No file is named like' : 'No matches for'} "{query}"</div>
+  {:else if isSearchMode}
+    <div class="result-summary">
+      {#if namesOnly}
+        {resultCount} file{resultCount !== 1 ? 's' : ''} named so
+      {:else if named.length}
+        {named.length} named so · {resultCount} mention it{searchTruncated ? ' (the first ones)' : ''}
+      {:else if searchTruncated}
+        The first {resultCount} matching files — refine the search for the rest
+      {:else}
+        {resultCount} matching file{resultCount !== 1 ? 's' : ''}
+      {/if}
+    </div>
+  {/if}
+
+  <!-- Both views stay mounted under the references, so each keeps its place. -->
+  <div class="tree-slot" class:hidden={!!references || !finding}>
+    <FindView
+      roots={folders.map((f) => f.path)}
+      onOpenPlace={(p) => onOpenPlace?.(p)}
+      onOpenFile={(p) => onOpenFile?.(p)}
+      onCompare={(a, b) => onCompare?.(a, b)}
+    />
+  </div>
+  <div class="tree-slot" class:hidden={!!references || finding}>
+  <!-- Pinned files (TK11): above the tree, not while searching (the tree shows results then). -->
+  {#if !isSearchMode && onPins}
+    <PinnedSection
+      pins={pinned}
+      files={allFiles}
+      roots={folders.map((f) => f.path)}
+      {selectedPath}
+      {relativeDir}
+      onOpen={(p) => onSelect(p)}
+      onPins={(list) => onPins?.(list)}
+      onCopyPath={onCtxCopy}
+    />
+  {/if}
+  <FileTree
+    {folders}
+    {allFiles}
+    {resultMap}
+    searchActive={isSearchMode}
+    {named}
+    namedTitle={`Named “${query.trim()}”`}
+    {nameMarker}
+    {relativeDir}
+    {selectedPath}
+    {settings}
+    {reveal}
+    {onSelect}
+    {onRemoveFolder}
+    {onCtxRename}
+    {onCtxCopy}
+    {onCtxDuplicate}
+    {onCtxDelete}
+    {pinned}
+    onPin={onPins ? (path, pin) => onPins(pin ? pinAt(pinned, path) : unpin(pinned, path)) : undefined}
+  />
+  </div>
+
+  <!-- Status footer -->
+  <!-- What the index is doing, in words; the version is in its tooltip and in About. -->
+  <div class="sidebar-footer tk-side-footer" title="Kairo v{appVersion} ({appBuild})">
+    <div class="tk-status-dot status-dot" class:spinning={isIndexing} aria-hidden="true"></div>
+    <span class="status-label" role="status">{footerText}</span>
+  </div>
+  <!-- Resize handle -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="tk-sidebar-handle" class:tk-dragging={dragging} onmousedown={onHandleMousedown} ondblclick={() => sidebarWidth = settings.sidebarDefaultWidth} role="separator" aria-label="Resize sidebar"></div>
+</aside>
+
+<style>
+  .sidebar {
+    /* The family's sidebar (theme-kit .tk-sidebar: the sidebar surface, a divider on the right). */
+    flex-shrink: 0;
+    overflow: hidden;
+    min-width: 180px;
+    max-width: 360px;
+    /* It slides shut with the family's .tk-slide-x / .tk-shut (theme-kit controls.css,
+       STYLE.md "Motion"): width, min-width and opacity over --motion-base. Shut, it is inert. */
+  }
+  /* While it slides, the content keeps the sidebar's width and is clipped, not squeezed, as
+     Skein's host list does. --sidebar-w is the width within .sidebar's 180-360 px; 1 px is
+     the border. */
+  .views, .tree-slot, .sidebar-footer, .no-results, .result-summary, .sidebar > :global(.refs) {
+    min-width: calc(var(--sidebar-w) - 1px);
+  }
+  .sidebar.dragging { user-select: none; }
+
+  /* Folders dragged over the window: dropping adds them (or shows them). */
+  .sidebar.drop-target::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: color-mix(in srgb, var(--accent, #007aff) 12%, transparent);
+    border: 2px dashed var(--accent, #007aff);
+    pointer-events: none;
+  }
+  .drop-label {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 21;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--accent, #007aff);
+    color: #fff;
+    font-size: var(--font-size-sm, 13px);
+    font-weight: 500;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .sidebar.overlay {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    box-shadow: var(--shadow-panel);
+  }
+
+  /* Icon action bar */
+  /* (moved to title bar) */
+
+  .tree-slot {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .tree-slot.hidden { display: none; }
+
+  /* Index | Find & Replace */
+  .views {
+    display: flex;
+    gap: 2px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-divider);
+    flex-shrink: 0;
+  }
+  .view {
+    padding: 2px 9px;
+    border: none;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .view:hover { color: var(--text-primary); }
+  .view.on {
+    color: var(--text-primary);
+    background: var(--bg-item-hover);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+  }
+
+  .no-results {
+    padding: 8px 12px;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    font-style: italic;
+  }
+
+  .result-summary {
+    padding: 2px 12px 6px;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+
+  /* Status footer */
+  /* The family's footer (theme-kit .tk-side-footer, .tk-status-dot); the dot's colour is Kairo's. */
+  .sidebar-footer { flex-shrink: 0; }
+
+  .status-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .status-dot {
+    color: var(--green);
+    transition: color var(--motion-fast) var(--ease-standard);
+  }
+  .status-dot.spinning {
+    color: var(--orange);
+    animation: pulse 1s ease-in-out infinite;
+  }
+  /* The pulse says work is going on; under "Reduce motion" the orange says it alone. */
+  @media (prefers-reduced-motion: reduce) {
+    .status-dot.spinning { animation: none; }
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.3; }
+  }
+
+</style>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-replace-plan"
+description = "Enables the replace_plan command without any pre-configured scope."
+commands.allow = ["replace_plan"]
+
+[[permission]]
+identifier = "deny-replace-plan"
+description = "Denies the replace_plan command without any pre-configured scope."
+commands.deny = ["replace_plan"]

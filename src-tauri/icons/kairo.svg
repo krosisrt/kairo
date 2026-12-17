@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Kairo's app icon, the master (owner's choice 2026-11-27: "found line" in Skein's colours, so the
+     two apps read as one family). Three lines of a file with the match in gold; Skein's Midnight
+     background, white #e6e9ee strokes 56 wide, gold #f2c14e accent 44 wide. macOS grid: an 824 px
+     rounded square in a 1024 px canvas. scripts/icons.sh renders the PNG and ICNS files from it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2a33"/>
+      <stop offset="1" stop-color="#10161c"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M296 384 H728 M296 512 H392 M296 640 H584" stroke="#e6e9ee" stroke-width="56"/>
+    <path d="M472 512 H728" stroke="#f2c14e" stroke-width="44"/>
+  </g>
+</svg>

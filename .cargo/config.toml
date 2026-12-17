@@ -1,0 +1,4 @@
+# Pick dependency versions that build with the workspace's rust-version (the
+# Mac's rustc), even when a newer compiler runs `cargo update`.
+[resolver]
+incompatible-rust-versions = "fallback"

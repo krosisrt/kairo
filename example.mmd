@@ -1,0 +1,12 @@
+flowchart TD
+    A[Open file in Kairo] --> B{Diagram or markdown?}
+    B -->|.puml| C[PlantUML engine]
+    B -->|.mmd| D[Mermaid engine]
+    B -->|.md| E[marked]
+    E --> F{Fenced diagram block?}
+    F -->|```mermaid| D
+    F -->|```plantuml| C
+    C --> G[SVG in preview column]
+    D --> G
+    E --> G
+    G --> H[Live-updates as you type]

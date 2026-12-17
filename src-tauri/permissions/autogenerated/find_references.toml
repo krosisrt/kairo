@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-find-references"
+description = "Enables the find_references command without any pre-configured scope."
+commands.allow = ["find_references"]
+
+[[permission]]
+identifier = "deny-find-references"
+description = "Denies the find_references command without any pre-configured scope."
+commands.deny = ["find_references"]

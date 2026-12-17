@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-resolve-path-hint"
+description = "Enables the resolve_path_hint command without any pre-configured scope."
+commands.allow = ["resolve_path_hint"]
+
+[[permission]]
+identifier = "deny-resolve-path-hint"
+description = "Denies the resolve_path_hint command without any pre-configured scope."
+commands.deny = ["resolve_path_hint"]

@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, loadSettings } from './settings';
+import { defaultNotesColors } from './notesTheme';
+
+const KEY = 'oculus-settings';
+const stored = (v: Record<string, unknown>) => localStorage.setItem(KEY, JSON.stringify(v));
+
+describe('windowMaterial becomes windowOpacity (theme-kit TK4a)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('starts at 30 % with nothing stored', () => {
+    expect(DEFAULT_SETTINGS.windowOpacity).toBe(30);
+    expect(loadSettings().windowOpacity).toBe(30);
+  });
+
+  it('keeps each user\'s material: translucent is 30, matte is 100', () => {
+    stored({ windowMaterial: 'translucent' });
+    expect(loadSettings().windowOpacity).toBe(30);
+    stored({ windowMaterial: 'matte' });
+    expect(loadSettings().windowOpacity).toBe(100);
+  });
+
+  it('drops the old key, and settings stored before it existed are translucent', () => {
+    stored({ windowMaterial: 'matte' });
+    expect('windowMaterial' in loadSettings()).toBe(false);
+    stored({ theme: 'dark' });
+    expect(loadSettings().windowOpacity).toBe(30);
+  });
+
+  it('lets a stored opacity win over a leftover material, in steps of 5', () => {
+    stored({ windowMaterial: 'matte', windowOpacity: 60 });
+    expect(loadSettings().windowOpacity).toBe(60);
+    stored({ windowOpacity: 62 });
+    expect(loadSettings().windowOpacity % 5).toBe(0);
+    stored({ windowOpacity: 'nonsense' });
+    expect(loadSettings().windowOpacity).toBe(30);
+  });
+});
+
+describe('the notes content settings (theme-kit TK4b)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('settings stored before them get the defaults: Graphite, as Skein', () => {
+    stored({ theme: 'dark', textStrength: 5 });
+    const s = loadSettings();
+    expect(s.notesColors).toEqual(defaultNotesColors());
+    expect(s.notesFont).toBe('system');
+    expect(s.codeFont).toBe('system');
+    expect(s.textStrength).toBe(5);
+  });
+
+  it('a fresh start has its own copy of the defaults', () => {
+    const a = loadSettings();
+    a.notesColors.dark = { scheme: 'dracula' };
+    expect(loadSettings().notesColors.dark.scheme).toBe('graphite-dark');
+    expect(DEFAULT_SETTINGS.notesColors.dark.scheme).toBe('graphite-dark');
+  });
+
+  it('reads stored choices back, and cleans what is not valid', () => {
+    stored({
+      notesColors: { background: 'scheme', code: 'scheme', dark: { scheme: 'nord', overrides: { foreground: 'javascript:1' } } },
+      notesFont: 'Literata', codeFont: { family: 'x' }, textStrength: 9,
+    });
+    const s = loadSettings();
+    expect(s.notesColors).toMatchObject({ background: 'scheme', code: 'scheme', dark: { scheme: 'nord' } });
+    expect(s.notesColors.dark.overrides).toBeUndefined();
+    expect(s.notesFont).toBe('Literata');
+    expect(s.codeFont).toBe('system');
+    expect(s.textStrength).toBe(5);
+  });
+});
+
+describe('the default accent is Slate in both apps (owner, 2026-12-12)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('a fresh start is Slate; a stored accent stays', () => {
+    expect(loadSettings().accentColor).toBe('#636E72');
+    stored({ accentColor: '#007AFF' });
+    expect(loadSettings().accentColor).toBe('#007AFF');
+  });
+});
+
+describe('diagrams in light or dark (OCU-31)', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('follow the notes by default, and settings stored before it follow too', () => {
+    expect(DEFAULT_SETTINGS.diagramTheme).toBe('follow');
+    stored({ theme: 'dark' });
+    expect(loadSettings().diagramTheme).toBe('follow');
+  });
+
+  it('a theme per engine and appearance: known ones kept, others back to the default', () => {
+    expect(loadSettings().diagramLooks).toEqual({ mermaidLight: 'default', mermaidDark: 'dark', plantumlLight: '', plantumlDark: '' });
+    stored({ diagramLooks: { mermaidLight: 'forest', mermaidDark: 'neutral-dark', plantumlLight: 'nope', plantumlDark: 'cyborg' } });
+    expect(loadSettings().diagramLooks).toEqual({ mermaidLight: 'forest', mermaidDark: 'neutral-dark', plantumlLight: '', plantumlDark: 'cyborg' });
+  });
+
+  it('keeps a choice, and a value it does not know becomes follow', () => {
+    stored({ diagramTheme: 'dark' });
+    expect(loadSettings().diagramTheme).toBe('dark');
+    stored({ diagramTheme: 'sepia' });
+    expect(loadSettings().diagramTheme).toBe('follow');
+  });
+});

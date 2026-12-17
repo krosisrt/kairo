@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-line-edits"
+description = "Enables the apply_line_edits command without any pre-configured scope."
+commands.allow = ["apply_line_edits"]
+
+[[permission]]
+identifier = "deny-apply-line-edits"
+description = "Denies the apply_line_edits command without any pre-configured scope."
+commands.deny = ["apply_line_edits"]

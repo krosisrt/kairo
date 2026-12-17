@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-symbols"
+description = "Enables the file_symbols command without any pre-configured scope."
+commands.allow = ["file_symbols"]
+
+[[permission]]
+identifier = "deny-file-symbols"
+description = "Denies the file_symbols command without any pre-configured scope."
+commands.deny = ["file_symbols"]

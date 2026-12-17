@@ -1,0 +1,577 @@
+<script lang="ts">
+  import { X, FolderPlus } from 'lucide-svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { revealInFinder, type FileEntry, type FolderEntry, type SearchResult } from '$lib/tauri';
+  import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
+  import { addFoldPart, allEntries, closeUnder, foldEntries, withAll } from '$lib/sidebarFold';
+  import type { AppSettings } from '$lib/settings';
+  import { DEFAULT_SETTINGS } from '$lib/settings';
+  import FileNode from './FileNode.svelte';
+
+  interface Props {
+    folders: FolderEntry[];
+    allFiles: FileEntry[];
+    resultMap: Map<string, SearchResult[]>;
+    /** True whenever a search query is active — independent of how many hits it got. */
+    searchActive: boolean;
+    selectedPath: string | null;
+    settings?: AppSettings;
+    /** Expand the tree to this file and scroll it into view (new `seq` = again). */
+    /** `folder`: the path is a folder, which opens too. */
+    reveal?: { path: string; seq: number; folder?: boolean } | null;
+    onSelect: (path: string, line?: number | null) => void;
+    onRemoveFolder: (path: string) => void;
+    onCtxRename:    (path: string, isDir: boolean) => void;
+    onCtxCopy:      (path: string) => void;
+    onCtxDuplicate: (path: string) => void;
+    onCtxDelete:    (path: string, isDir: boolean) => void;
+    /** Files whose name matches the search, pinned above the results. */
+    named?: { path: string; marks: [number, number][] }[];
+    /** The pinned group's heading ("Named “fetch_all.py”"). */
+    namedTitle?: string;
+    /** Marks the matching part of each file name while searching. */
+    nameMarker?: ((name: string) => [number, number][]) | null;
+    /** The folder of a path, relative to its indexed folder. */
+    relativeDir?: (path: string) => string;
+    /** The files in the sidebar's Pinned section, for their menu's Pin / Unpin. */
+    pinned?: string[];
+    onPin?: (path: string, pin: boolean) => void;
+  }
+
+  let {
+    folders,
+    allFiles,
+    resultMap,
+    searchActive,
+    selectedPath,
+    settings = DEFAULT_SETTINGS,
+    reveal = null,
+    onSelect,
+    onRemoveFolder,
+    onCtxRename,
+    onCtxCopy,
+    onCtxDuplicate,
+    onCtxDelete,
+    named = [],
+    namedTitle = 'Named',
+    nameMarker = null,
+    relativeDir = () => '',
+    pinned = [],
+    onPin,
+  }: Props = $props();
+
+  const pinnedSet = $derived(new Set(pinned));
+
+  // Driven by whether a query is active, NOT by the hit count — otherwise a
+  // search with zero matches would fall back to listing every indexed file.
+  const isSearchMode = $derived(searchActive);
+
+  // ---------------------------------------------------------------------------
+  // Tree model
+  // ---------------------------------------------------------------------------
+  interface TreeNode {
+    name: string;
+    path: string;
+    isDir: boolean;
+    children: TreeNode[];
+    file?: FileEntry;
+    matches?: SearchResult[];
+    /** Roots, while searching: how many files under them match. */
+    matchCount?: number;
+    /** Hidden (its name or a folder above it starts with a dot): drawn dimmed. */
+    hidden?: boolean;
+  }
+
+  // Sorting thousands of names: one collator, not localeCompare each time.
+  // Numeric, as in Finder: file2 before file10.
+  const collator = new Intl.Collator(undefined, { numeric: true });
+
+  /** The trees of every indexed folder, in one pass over the files. */
+  function buildTrees(): TreeNode[] {
+    const roots: TreeNode[] = folders.map((f) => ({ name: f.name, path: f.path, isDir: true, children: [], matchCount: 0 }));
+    const nodes = roots.map((r) => new Map<string, TreeNode>([[r.path, r]]));
+
+    for (const file of allFiles) {
+      // In search mode, only files with a match.
+      const matches = resultMap.get(file.path);
+      if (isSearchMode && !matches) continue;
+      for (let ri = 0; ri < roots.length; ri++) {
+        const root = roots[ri];
+        if (!file.path.startsWith(root.path + '/')) continue;
+        const map = nodes[ri];
+        const parts = file.path.slice(root.path.length + 1).split('/');
+        let cur = root.path;
+        let parent = root;
+        for (let i = 0; i < parts.length; i++) {
+          const isLast = i === parts.length - 1;
+          const next = cur + '/' + parts[i];
+          let node = map.get(next);
+          if (!node) {
+            const hidden = parent.hidden || parts[i].startsWith('.');
+            node = { name: parts[i], path: next, isDir: !isLast, children: [], hidden, ...(isLast ? { file, matches } : {}) };
+            map.set(next, node);
+            parent.children.push(node);
+          }
+          parent = node;
+          cur = next;
+        }
+        if (matches) root.matchCount!++;
+      }
+    }
+    for (const r of roots) sortChildren(r);
+    return roots;
+  }
+
+  function sortChildren(node: TreeNode) {
+    node.children.sort((a, b) => {
+      // Dirs always appear before files regardless of sort field
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      // Dirs sort by name only
+      if (a.isDir) return collator.compare(a.name, b.name);
+
+      let cmp = 0;
+      switch (settings.treeSort) {
+        case 'size':
+          cmp = (a.file?.size ?? 0) - (b.file?.size ?? 0);
+          break;
+        case 'type': {
+          const dotA = a.name.lastIndexOf('.');
+          const dotB = b.name.lastIndexOf('.');
+          const extA = dotA > 0 ? a.name.slice(dotA + 1).toLowerCase() : '';
+          const extB = dotB > 0 ? b.name.slice(dotB + 1).toLowerCase() : '';
+          cmp = collator.compare(extA, extB);
+          break;
+        }
+        case 'modified':
+          cmp = (a.file?.mtime ?? 0) - (b.file?.mtime ?? 0);
+          break;
+        default: // 'name'
+          break;
+      }
+      // Name as tiebreaker (always ascending)
+      if (cmp === 0) cmp = collator.compare(a.name, b.name);
+      return settings.treeSortDir === 'desc' ? -cmp : cmp;
+    });
+    for (const c of node.children) if (c.isDir) sortChildren(c);
+  }
+
+  const trees = $derived(buildTrees());
+
+  // Expanded state: roots are open by default; track per-path manually.
+  // Use untrack() when reading `expanded` inside effects that also write it,
+  // to avoid creating a reactive dependency cycle.
+  let expanded = $state(new Set<string>());
+  let seenRoots = new Set<string>();
+
+  $effect(() => {
+    const newPaths: string[] = [];
+    for (const f of folders) {
+      if (!seenRoots.has(f.path)) {
+        seenRoots.add(f.path);
+        newPaths.push(f.path);
+      }
+    }
+    if (newPaths.length > 0) {
+      // untrack: read current `expanded` without making it a dependency
+      expanded = new Set([...untrack(() => expanded), ...newPaths]);
+    }
+  });
+
+  // Reveal in Sidebar: open every folder down to the file, then scroll to it.
+  // It's a peek: when it ends (`reveal` goes back to null — the app does that
+  // when another document becomes active) the folders it opened close again,
+  // unless the tree was used meanwhile, which keeps them (see `adopt`).
+  let scrollerEl = $state<HTMLDivElement | undefined>();
+  let openedByReveal = new Set<string>();
+
+  $effect(() => {
+    const r = reveal;
+    untrack(() => {
+      if (openedByReveal.size) {
+        const s = new Set(expanded);
+        for (const dir of openedByReveal) s.delete(dir);
+        expanded = s;
+        openedByReveal = new Set();
+      }
+      if (!r) return;
+      // The innermost indexed folder holding it (a folder may be one itself).
+      const root = folders
+        .filter((f) => r.path.startsWith(f.path + '/') || (r.folder && r.path === f.path))
+        .sort((a, b) => b.path.length - a.path.length)[0];
+      if (!root) return;
+      const s = new Set(expanded);
+      const first = r.folder ? r.path : r.path.slice(0, r.path.lastIndexOf('/'));
+      for (let dir = first; dir.length >= root.path.length; dir = dir.slice(0, dir.lastIndexOf('/'))) {
+        if (!s.has(dir)) {
+          s.add(dir);
+          openedByReveal.add(dir);
+        }
+        if (dir === root.path) break;
+      }
+      expanded = s;
+    });
+    if (r) {
+      tick().then(() => {
+        // The row may not be drawn yet (only those in view are): scroll to where it is.
+        const i = rows.findIndex((row) => (row.kind === 'node' || row.kind === 'root') && row.node.path === r.path);
+        if (i >= 0 && scrollerEl) {
+          scrollerEl.scrollTop = Math.max(0, offsets[i] - (viewHeight - ROW_HEIGHT.node) / 2);
+        }
+      });
+    }
+  });
+
+  /** Using the tree during a peek keeps the folders the reveal opened. */
+  function adopt() {
+    openedByReveal = new Set();
+  }
+
+  function selectFromTree(path: string, line?: number | null) {
+    adopt();
+    onSelect(path, line);
+  }
+
+  function toggle(path: string) {
+    adopt();
+    const s = new Set(expanded);
+    s.has(path) ? s.delete(path) : s.add(path);
+    expanded = s;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Folding from the menu (OCU-47, $lib/sidebarFold): "Expand" / "Collapse" a folder or an
+  // indexed folder with everything in it; "Expand All" / "Collapse All" the tree, whose
+  // indexed folders Collapse All leaves as they are (owner, 2026-12-13).
+  // ---------------------------------------------------------------------------
+  /** A folder and every folder in it, as paths. */
+  function dirsOf(n: TreeNode, out: string[] = []): string[] {
+    if (!n.isDir) return out;
+    out.push(n.path);
+    for (const c of n.children) if (c.isDir) dirsOf(c, out);
+    return out;
+  }
+
+  function findDir(path: string): TreeNode | null {
+    for (const root of trees) {
+      if (root.path !== path && !path.startsWith(root.path + '/')) continue;
+      let n: TreeNode | undefined = root;
+      while (n && n.path !== path) n = n.children.find((c) => c.isDir && (path === c.path || path.startsWith(c.path + '/')));
+      if (n) return n;
+    }
+    return null;
+  }
+
+  function foldMenu(path: string): MenuEntry[] {
+    const n = findDir(path);
+    const dirs = n ? dirsOf(n) : [];
+    return foldEntries(
+      { expand: dirs.some((d) => !expanded.has(d)), collapse: expanded.has(path) },
+      () => {
+        adopt();
+        expanded = new Set([...expanded, ...dirs]);
+      },
+      () => {
+        adopt();
+        expanded = new Set(closeUnder(expanded, path));
+      },
+    );
+  }
+
+  onMount(() => {
+    const allDirs = () => trees.flatMap((r) => dirsOf(r));
+    const roots = () => new Set(folders.map((f) => f.path));
+    return addFoldPart('tree', {
+      canExpand: () => allDirs().some((d) => !expanded.has(d)),
+      canCollapse: () => {
+        const top = roots();
+        return [...expanded].some((d) => !top.has(d));
+      },
+      expandAll: () => {
+        adopt();
+        expanded = new Set([...expanded, ...allDirs()]);
+      },
+      collapseAll: () => {
+        adopt();
+        const top = roots();
+        expanded = new Set([...expanded].filter((d) => top.has(d)));
+      },
+    });
+  });
+
+  /** An indexed folder's menu: its Expand / Collapse, Finder and its path, Pin. */
+  function rootMenu(e: MouseEvent, path: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    const pinnedNow = pinnedSet.has(path);
+    void showContextMenu(
+      withAll([
+        ...foldMenu(path),
+        'separator',
+        { label: 'Reveal in Finder', action: () => void revealInFinder(path).catch((err) => console.error(err)) },
+        { label: 'Copy Path', action: () => onCtxCopy(path) },
+        ...(onPin ? [{ label: pinnedNow ? 'Unpin' : 'Pin', action: () => onPin(path, !pinnedNow) }] : []),
+      ]),
+      { x: e.clientX, y: e.clientY },
+    );
+  }
+
+  /** The space under the list, a group heading or a search snippet: the whole tree's entries. */
+  function spaceMenu(e: MouseEvent) {
+    if (folders.length === 0) return;
+    e.preventDefault();
+    void showContextMenu(allEntries(), { x: e.clientX, y: e.clientY });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rows: the open part of the trees, flat — and only those in view are drawn,
+  // so a folder of 10,000 files opens as fast as one of ten.
+  // ---------------------------------------------------------------------------
+  type Row =
+    | { kind: 'section'; key: string; label: string; count: number }
+    | { kind: 'named'; key: string; node: TreeNode; marks: [number, number][]; dir: string }
+    | { kind: 'root'; key: string; node: TreeNode }
+    | { kind: 'node'; key: string; node: TreeNode; depth: number }
+    | { kind: 'hit'; key: string; node: TreeNode; hit: SearchResult; depth: number };
+
+  /** Pixel heights, as fixed by the rows' CSS (FileNode's and `.folder-header` below). */
+  /** The family's heights (theme-kit STYLE.md, Sidebar): every row 22 px, a snippet its own 17 px line. */
+  const ROW_HEIGHT = { section: 22, named: 22, root: 22, node: 22, hit: 17 } as const;
+
+  const fileByPath = $derived(new Map(allFiles.map((f) => [f.path, f])));
+  /** Rows drawn beyond each edge of the view, for smooth scrolling. */
+  const OVERSCAN = 15;
+
+  const rows = $derived.by(() => {
+    const out: Row[] = [];
+    // A search: files whose own name matches come first, so a file looked
+    // for by name isn't lost among the many that only mention it.
+    const pinned = isSearchMode ? named : [];
+    if (pinned.length) {
+      out.push({ kind: 'section', key: 'named:', label: namedTitle, count: pinned.length });
+      for (const n of pinned) {
+        const name = n.path.slice(n.path.lastIndexOf('/') + 1);
+        const node: TreeNode = { name, path: n.path, isDir: false, children: [], file: fileByPath.get(n.path), hidden: n.path.slice(n.path.lastIndexOf('/') + 1).startsWith('.') || relativeDir(n.path).split('/').some((d) => d.startsWith('.')) };
+        out.push({ kind: 'named', key: `named:${n.path}`, node, marks: n.marks, dir: relativeDir(n.path) });
+      }
+      out.push({ kind: 'section', key: 'mention:', label: 'Mention it', count: resultMap.size });
+    }
+    trees.forEach((root, ri) => {
+      // Indexed folders can nest, so a path can show twice: keys are per root.
+      const visit = (n: TreeNode, depth: number) => {
+        for (const c of n.children) {
+          out.push({ kind: 'node', key: `${ri}:${c.path}`, node: c, depth });
+          if (c.isDir) {
+            if (expanded.has(c.path)) visit(c, depth + 1);
+          } else if (isSearchMode && c.matches) {
+            c.matches.forEach((hit, i) => {
+              if (hit.snippet) out.push({ kind: 'hit', key: `${ri}:${c.path}#${i}`, node: c, hit, depth });
+            });
+          }
+        }
+      };
+      out.push({ kind: 'root', key: `${ri}:`, node: root });
+      if (expanded.has(root.path)) visit(root, 1);
+    });
+    return out;
+  });
+
+  /** Where each row starts; the last entry is the total height. */
+  const offsets = $derived.by(() => {
+    const o = new Float64Array(rows.length + 1);
+    for (let i = 0; i < rows.length; i++) o[i + 1] = o[i] + ROW_HEIGHT[rows[i].kind];
+    return o;
+  });
+
+  let scrollTop = $state(0);
+  let viewHeight = $state(600);
+
+  /** The row at height `y`. */
+  function rowAt(y: number): number {
+    let lo = 0, hi = rows.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (offsets[mid] <= y) lo = mid; else hi = mid - 1;
+    }
+    return Math.max(0, lo);
+  }
+
+  const firstRow = $derived(Math.max(0, rowAt(scrollTop) - OVERSCAN));
+  const lastRow = $derived(Math.min(rows.length, rowAt(scrollTop + viewHeight) + OVERSCAN + 1));
+  const shown = $derived(rows.slice(firstRow, lastRow));
+
+  // Auto-expand folders that have matching files in search mode.
+  // IMPORTANT: must NOT read `expanded` here — reading + writing the same
+  // $state inside an $effect creates a reactive cycle that Svelte 5 detects
+  // and silences, making the entire component unresponsive.
+  $effect(() => {
+    if (!isSearchMode) return;
+
+    // Build the expanded set from scratch using only `resultMap` and `folders`.
+    const s = new Set<string>();
+    for (const f of folders) s.add(f.path);   // keep root folders open
+    for (const [path] of resultMap) {
+      const segments = path.split('/');
+      for (let i = 2; i <= segments.length - 1; i++) {
+        s.add(segments.slice(0, i).join('/'));
+      }
+    }
+    expanded = s;
+  });
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="tree-scroller tk-scroll"
+  bind:this={scrollerEl}
+  bind:clientHeight={viewHeight}
+  onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
+  oncontextmenu={spaceMenu}
+>
+  {#if folders.length === 0}
+    <div class="empty-state tk-empty">
+      <FolderPlus size={32} strokeWidth={1.5} />
+      <p>No indexed folders.</p>
+      <p>Click <strong>Add Folder</strong> above to get started.</p>
+    </div>
+  {:else}
+    <div class="tree-canvas" style="height: {offsets[rows.length]}px" role="tree">
+      <div class="tree-window" style="transform: translateY({offsets[firstRow]}px)">
+        {#each shown as row (row.key)}
+          {#if row.kind === 'section'}
+            <div class="tree-section tk-side-heading" role="presentation">
+              <span class="truncate">{row.label}</span>
+              <span class="tk-badge">{row.count}</span>
+            </div>
+          {:else if row.kind === 'named'}
+            <FileNode
+              node={row.node}
+              depth={1}
+              expanded={false}
+              selected={selectedPath === row.node.path}
+              nameMarks={row.marks}
+              dirHint={row.dir}
+              onSelect={selectFromTree}
+              {toggle}
+              {onCtxRename}
+              {onCtxCopy}
+              {onCtxDuplicate}
+              {onCtxDelete}
+              pinned={pinnedSet.has(row.node.path)}
+              {onPin}
+            />
+          {:else if row.kind === 'root'}
+            <!-- Root folder header -->
+            <div class="folder-header" role="group">
+              <button
+                class="folder-row root-folder tk-side-heading"
+                onclick={() => toggle(row.node.path)}
+                oncontextmenu={(e) => rootMenu(e, row.node.path)}
+                aria-expanded={expanded.has(row.node.path)}
+              >
+                <span class="tk-chev" class:tk-open={expanded.has(row.node.path)}>›</span>
+                <span class="folder-name truncate">{row.node.path}</span>
+                {#if isSearchMode}
+                  <span class="tk-badge">{row.node.matchCount}</span>
+                {/if}
+              </button>
+
+              <!-- Remove button, visible on hover via CSS -->
+              <button
+                class="remove-btn"
+                onclick={(e) => { e.stopPropagation(); onRemoveFolder(row.node.path); }}
+                title="Remove folder from index"
+                aria-label="Remove {row.node.name}"
+              ><X size={12} /></button>
+            </div>
+          {:else}
+            <FileNode
+              node={row.node}
+              depth={row.depth}
+              expanded={expanded.has(row.node.path)}
+              selected={selectedPath === row.node.path}
+              hit={row.kind === 'hit' ? row.hit : undefined}
+              nameMarks={isSearchMode && nameMarker && !row.node.isDir && row.kind === 'node' ? nameMarker(row.node.name) : undefined}
+              onSelect={selectFromTree}
+              {toggle}
+              {onCtxRename}
+              {onCtxCopy}
+              {onCtxDuplicate}
+              {onCtxDelete}
+              pinned={pinnedSet.has(row.node.path)}
+              {onPin}
+              {foldMenu}
+            />
+          {/if}
+        {/each}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .tree-scroller {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-bottom: 16px;
+  }
+
+  /* "Named …" / "Mention it": the two groups of a search. */
+  /* The family's sidebar heading (theme-kit .tk-side-heading: 22 px, 11 px semibold capitals). */
+  .tree-section { justify-content: space-between; }
+
+  /* The family's empty state (theme-kit .tk-empty), in the sidebar's space. */
+  .empty-state { height: 100%; padding: 0 16px; }
+
+  .tree-canvas { position: relative; }
+  .tree-window { will-change: transform; }
+
+  .folder-header {
+    display: flex;
+    align-items: center;
+    position: relative;
+    height: 22px; /* ROW_HEIGHT.root */
+    box-sizing: border-box;
+  }
+  .folder-header:hover .remove-btn { opacity: 1; }
+
+  /* A root folder is a .tk-side-heading; only the button's own reset is here. */
+  .folder-row {
+    flex: 1;
+    background: none;
+    border: none;
+    font-family: var(--font-system);
+    cursor: pointer;
+    text-align: left;
+    min-width: 0;
+  }
+  .folder-row:hover { color: var(--text-primary); }
+
+
+  .folder-name {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .remove-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    margin-right: 4px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-standard),
+      background var(--motion-fast) var(--ease-standard);
+    padding: 0;
+  }
+  .remove-btn:hover { background: var(--bg-item-hover); color: var(--red); opacity: 1 !important; }
+
+</style>

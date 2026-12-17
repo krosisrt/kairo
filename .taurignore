@@ -1,0 +1,16 @@
+# Paths `tauri dev` must not watch. Only Rust changes need the app rebuilt and
+# relaunched: the UI hot-reloads through Vite, and the sample documents here
+# are files the app itself edits while you test it (saving one would otherwise
+# kill the running app). Listed one by one rather than as `/*` plus exceptions,
+# which stops the root crate (src/) from being watched at all.
+/ui/
+/target/
+/tests/
+/.claude/
+/*.md
+/*.puml
+/*.mmd
+/*.py
+/*.sh
+/package.json
+.DS_Store

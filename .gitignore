@@ -1,0 +1,31 @@
+# Secrets
+.env.local
+.env*.local
+
+# Rust / Cargo
+target/
+
+# Node / Vite
+ui/node_modules/
+ui/dist/
+ui/dist-render-check/
+ui/.vite/
+
+# macOS
+.DS_Store
+
+# Regex Checker helpers, built by scripts/build-regex-helpers.sh
+src-tauri/binaries/
+src/regex_check/drivers/dotnet/bin/
+src/regex_check/drivers/dotnet/obj/
+
+# Release work and files (make release: mk/mac-dist.mk)
+/build/
+/dist/
+
+# Claude Code's local files (CLAUDE.md and .claude/settings.json are tracked, but never published:
+# .gitattributes)
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+.codegraph/

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-scheme-pick-file"
+description = "Enables the scheme_pick_file command without any pre-configured scope."
+commands.allow = ["scheme_pick_file"]
+
+[[permission]]
+identifier = "deny-scheme-pick-file"
+description = "Denies the scheme_pick_file command without any pre-configured scope."
+commands.deny = ["scheme_pick_file"]

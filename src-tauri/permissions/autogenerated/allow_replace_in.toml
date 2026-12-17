@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-allow-replace-in"
+description = "Enables the allow_replace_in command without any pre-configured scope."
+commands.allow = ["allow_replace_in"]
+
+[[permission]]
+identifier = "deny-allow-replace-in"
+description = "Denies the allow_replace_in command without any pre-configured scope."
+commands.deny = ["allow_replace_in"]

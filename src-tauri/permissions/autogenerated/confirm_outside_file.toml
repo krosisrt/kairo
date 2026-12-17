@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirm-outside-file"
+description = "Enables the confirm_outside_file command without any pre-configured scope."
+commands.allow = ["confirm_outside_file"]
+
+[[permission]]
+identifier = "deny-confirm-outside-file"
+description = "Denies the confirm_outside_file command without any pre-configured scope."
+commands.deny = ["confirm_outside_file"]

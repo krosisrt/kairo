@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recipe-plan"
+description = "Enables the recipe_plan command without any pre-configured scope."
+commands.allow = ["recipe_plan"]
+
+[[permission]]
+identifier = "deny-recipe-plan"
+description = "Denies the recipe_plan command without any pre-configured scope."
+commands.deny = ["recipe_plan"]

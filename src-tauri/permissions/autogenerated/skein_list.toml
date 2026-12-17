@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skein-list"
+description = "Enables the skein_list command without any pre-configured scope."
+commands.allow = ["skein_list"]
+
+[[permission]]
+identifier = "deny-skein-list"
+description = "Denies the skein_list command without any pre-configured scope."
+commands.deny = ["skein_list"]
