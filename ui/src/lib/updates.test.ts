@@ -13,6 +13,8 @@ const emit = (event: string, payload?: unknown) => heard.get(event)?.(payload);
 vi.mock('./tauri', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./tauri')>()),
   updateCheck: vi.fn(),
+  // The bundle's version: not version.ts's, which a test build made with --config keeps.
+  appVersion: vi.fn(async () => '0.24.9'),
   updateInstall: vi.fn(),
   updateRestart: vi.fn(async () => {}),
   onUpdateAvailable: listener('update-available'),
@@ -24,7 +26,6 @@ vi.mock('./tauri', async (importOriginal) => ({
 
 const tauri = await import('./tauri');
 const { updates, downloadText, downloadFraction } = await import('./updates.svelte');
-const { APP_VERSION } = await import('../version');
 
 const info: UpdateInfo = { version: '0.24.0', current: '0.23.1', notes: 'Updates in place.\n\n- Faster.', date: '2026-12-17' };
 
@@ -64,7 +65,7 @@ describe('Check for Updates (OCU-56)', () => {
   it('says when this version is the latest', async () => {
     vi.mocked(tauri.updateCheck).mockResolvedValue(null);
     await updates.check();
-    expect(updates.step).toEqual({ kind: 'latest', version: APP_VERSION });
+    expect(updates.step).toEqual({ kind: 'latest', version: '0.24.9' });
   });
 
   it('says why a check failed', async () => {

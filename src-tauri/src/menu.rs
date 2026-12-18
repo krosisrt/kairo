@@ -62,11 +62,24 @@ const TOOLS_ITEMS: &[(&str, &str, &str)] = &[
     ("runInSkein", "Run in Skein…", ""),
 ];
 
+/// Linux's About dialog (owner, 2026-12-18: what Settings › About has, no copyright). macOS's panel
+/// takes its text from the bundle's Credits.rtf (src-tauri/macos/Credits.rtf): centred, small, with a
+/// link, and readable in dark mode, which plain-text credits are not.
+const ABOUT_DESCRIPTION: &str = "Notes and logs, indexed and searched as you type.";
+const ABOUT_WEBSITE: &str = "https://github.com/krosisrt/kairo";
+
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let pkg = app.package_info();
+    // macOS shows "Version <version> (<short_version>)": the build number in the parentheses,
+    // as Settings › About has it, not the version a second time. No credits here: the panel then
+    // reads Credits.rtf from the bundle. Comments and website are what Linux's dialog shows.
     let about = AboutMetadata {
         name: Some(pkg.name.clone()),
         version: Some(pkg.version.to_string()),
+        short_version: Some(env!("BUILD_NUMBER").to_string()),
+        comments: Some(ABOUT_DESCRIPTION.to_string()),
+        website: Some(ABOUT_WEBSITE.to_string()),
+        website_label: Some("github.com/krosisrt/kairo".to_string()),
         ..Default::default()
     };
     let quit = MenuItem::with_id(app, QUIT_ID, format!("Quit {}", pkg.name), true, Some("CmdOrCtrl+Q"))?;

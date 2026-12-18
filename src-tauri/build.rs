@@ -26,7 +26,26 @@ fn main() {
         .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit()))
         .unwrap_or_else(|| "00000000".to_string());
 
-    println!("cargo:rustc-env=BUILD_NUMBER={date_str}.{commit_count}");
+    // CI's release job checks out the tagged commit alone (a shallow clone), where the count is 1
+    // (Kairo 0.23.0 to 0.24.1 said "20261218.1"). There the release commit's own number,
+    // ui/src/version.ts APP_BUILD, is the right one: the release steps set it to this same count.
+    println!("cargo:rerun-if-changed=../ui/src/version.ts");
+    let shallow = std::process::Command::new("git")
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()
+        .ok()
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true");
+    let released = std::fs::read_to_string("../ui/src/version.ts").ok().and_then(|s| {
+        s.lines()
+            .find(|l| l.contains("APP_BUILD"))
+            .and_then(|l| l.split('\'').nth(1))
+            .map(str::to_string)
+    });
+    let build = match (shallow, released) {
+        (true, Some(b)) => b,
+        _ => format!("{date_str}.{commit_count}"),
+    };
+    println!("cargo:rustc-env=BUILD_NUMBER={build}");
 
     // Declaring the app's commands makes Tauri generate an `allow-<command>`
     // permission for each, and stops granting every command to every window:

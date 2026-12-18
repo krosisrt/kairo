@@ -1,9 +1,15 @@
 {
   "bundle": {
-    "externalBin": ["binaries/kairo-regex-java", "binaries/kairo-regex-dotnet"],
+    "externalBin": [
+      "binaries/kairo-regex-java",
+      "binaries/kairo-regex-dotnet"
+    ],
     "macOS": {
       "minimumSystemVersion": "11.0",
       "entitlements": "entitlements.plist"
+    },
+    "resources": {
+      "macos/Credits.rtf": "Credits.rtf"
     }
   }
 }

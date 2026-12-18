@@ -1,3 +1,4 @@
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { SearchOptions } from './searchQuery';
@@ -700,6 +701,12 @@ export interface UpdateProgress {
 
 /** Look for a new version now; null when this one is the latest. */
 export const updateCheck = (): Promise<UpdateInfo | null> => invoke('update_check');
+
+/**
+ * The version running: the bundle's (tauri.conf.json), the one the updater compares. version.ts
+ * and `get_app_version` say the same in a release, not in a test build made with `--config`.
+ */
+export const appVersion = (): Promise<string> => getVersion();
 
 /**
  * Download and install the update the last check found. This window hears `update-progress`

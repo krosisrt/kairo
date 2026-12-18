@@ -8,8 +8,8 @@
  * Quit exits: each window is asked about its unsaved changes first, and one that cancels leaves
  * the update installed for the next start.
  */
-import { APP_VERSION } from '../version';
 import {
+  appVersion,
   onMenuCheckUpdates,
   onRestartCancelled,
   onUpdateAvailable,
@@ -72,9 +72,10 @@ class UpdateStore {
     const id = ++this.checkId;
     this.step = { kind: 'checking' };
     try {
-      const info = await updateCheck();
+      // The bundle's version, as the updater compared it.
+      const [info, version] = await Promise.all([updateCheck(), appVersion()]);
       if (id !== this.checkId || this.step.kind !== 'checking') return;
-      this.step = info ? { kind: 'available', info } : { kind: 'latest', version: APP_VERSION };
+      this.step = info ? { kind: 'available', info } : { kind: 'latest', version };
     } catch (e) {
       if (id !== this.checkId || this.step.kind !== 'checking') return;
       this.step = { kind: 'error', title: 'Kairo could not check for updates.', message: messageOf(e) };

@@ -243,6 +243,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building oculus")
         .run(|app, event| {
+            // Install and Restart (OCU-56): the new version starts, in front. This runs after the
+            // plugins' exit events, so the window-state plugin has saved.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Exit = event {
+                if app.state::<windows::Session>().restarting() {
+                    windows::relaunch(app);
+                }
+            }
             // Clicking the Dock icon with no document window open (only
             // Settings, say) brings the last one back.
             #[cfg(target_os = "macos")]

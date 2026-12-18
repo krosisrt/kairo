@@ -80,6 +80,12 @@ impl Session {
         self.labels.lock().unwrap().clone()
     }
 
+    /// The app is exiting to restart into an update (every window agreed).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn restarting(&self) -> bool {
+        self.restart.load(Ordering::SeqCst) && self.quitting.load(Ordering::SeqCst)
+    }
+
     fn update(&self, f: impl FnOnce(&mut Vec<String>)) {
         let mut labels = self.labels.lock().unwrap();
         let before = labels.clone();
@@ -492,8 +498,8 @@ pub fn request_quit(app: &AppHandle) {
 }
 
 /// Restart into an update just installed (updates.rs): asked like Quit, each
-/// window about its unsaved changes; once all agree, the new version starts.
-/// Cancelled, the windows hear `restart-cancelled`.
+/// window about its unsaved changes; once all agree, the new version starts
+/// (on macOS in front: `relaunch`). Cancelled, the windows hear `restart-cancelled`.
 pub fn request_restart(app: &AppHandle) {
     app.state::<Session>().restart.store(true, Ordering::SeqCst);
     request_quit(app);
@@ -525,14 +531,53 @@ fn ask_next(app: &AppHandle) {
         None => {
             session.quitting.store(true, Ordering::SeqCst);
             if session.restart.load(Ordering::SeqCst) {
-                // As `exit`, it returns and lets the exit events run (the window-state
-                // plugin saves on them), then starts the app again.
+                // It exits, and the exit starts the app again, once the exit events have run
+                // (the window-state plugin saves on them). macOS: `relaunch`, from lib.rs's
+                // RunEvent::Exit; elsewhere Tauri's restart.
+                #[cfg(target_os = "macos")]
+                app.exit(0);
+                #[cfg(not(target_os = "macos"))]
                 app.request_restart();
             } else {
                 app.exit(0);
             }
         }
     }
+}
+
+/// macOS: start Kairo again, in front, as this one exits to restart into an update (OCU-56).
+/// Tauri's own restart (2.12.6 and later) runs `open -n -g`, which leaves the new Kairo behind the
+/// other apps (Skein's Mac test, 2026-12-18) although the user has just chosen Install and Restart.
+/// `open` passes this process's environment and arguments on. Not in a bundle (a dev build), or
+/// if `open` fails: Tauri's restart. The same as Skein's (src-tauri/src/windows.rs, SKEIN-57).
+#[cfg(target_os = "macos")]
+pub fn relaunch(app: &AppHandle) {
+    if let Some(bundle) = std::env::current_exe().ok().and_then(|exe| app_bundle(&exe)) {
+        let started = std::process::Command::new("/usr/bin/open")
+            .arg("-n")
+            .arg(&bundle)
+            .arg("--args")
+            .args(std::env::args_os().skip(1))
+            .stdin(std::process::Stdio::null())
+            .output();
+        match started {
+            Ok(o) if o.status.success() => return,
+            Ok(o) => eprintln!("kairo: could not start again: {}", String::from_utf8_lossy(&o.stderr).trim()),
+            Err(e) => eprintln!("kairo: could not start again: {e}"),
+        }
+    }
+    tauri::process::restart(&app.env());
+}
+
+/// The `….app` that holds the binary `exe` (`….app/Contents/MacOS/<binary>`); None outside one.
+#[cfg(any(target_os = "macos", test))]
+fn app_bundle(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" {
+        return None;
+    }
+    contents.parent().map(Path::to_path_buf)
 }
 
 /// The window being asked agreed to quit: move on to the next.
@@ -559,6 +604,16 @@ mod tests {
 
     fn frame(label: &str, x: f64, y: f64, width: f64, height: f64) -> Frame {
         Frame { label: label.into(), x, y, width, height }
+    }
+
+    #[test]
+    fn the_bundle_of_the_running_binary() {
+        let b = |s: &str| app_bundle(Path::new(s)).map(|p| p.display().to_string());
+        assert_eq!(b("/Applications/Kairo.app/Contents/MacOS/oculus-gui").as_deref(), Some("/Applications/Kairo.app"));
+        assert_eq!(b("/tmp/x/Kairo Test.app/Contents/MacOS/kairo").as_deref(), Some("/tmp/x/Kairo Test.app"));
+        assert_eq!(b("/home/me/oculus/target/debug/oculus-gui"), None);
+        assert_eq!(b("/opt/Kairo.app/Contents/Resources/kairo-regex-java"), None);
+        assert_eq!(b("kairo"), None);
     }
 
     #[test]
