@@ -95,6 +95,10 @@ pub struct AppConfig {
     /// Folders outside the indexed ones where Replace All may change files:
     /// each allowed once, in a native dialog.
     pub replace_folders: Vec<String>,
+    /// The GUI looks for a new version when it starts and once a day (Settings
+    /// › General › Updates). On unless the user turns it off, so a config.toml
+    /// from before it was added checks too.
+    pub check_updates: bool,
 }
 
 impl Default for AppConfig {
@@ -111,6 +115,7 @@ impl Default for AppConfig {
             legacy_grants_imported: false,
             matte_window: false,
             replace_folders: Vec::new(),
+            check_updates: true,
         }
     }
 }
@@ -289,4 +294,25 @@ fn app_dir() -> Result<PathBuf> {
     let dir = base.join("oculus");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_checks_are_on_when_config_toml_does_not_say() {
+        // A config.toml written before the setting existed.
+        let cfg: AppConfig = toml::from_str("show_hidden = true\nmatte_window = true\n").unwrap();
+        assert!(cfg.check_updates);
+        assert!(AppConfig::default().check_updates);
+    }
+
+    #[test]
+    fn update_checks_turned_off_stay_off() {
+        let cfg: AppConfig = toml::from_str("check_updates = false\n").unwrap();
+        assert!(!cfg.check_updates);
+        let again: AppConfig = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert!(!again.check_updates);
+    }
 }

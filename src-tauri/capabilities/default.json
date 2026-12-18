@@ -84,6 +84,9 @@
     "allow-set-app-theme",
     "allow-schemes-list",
     "allow-get-app-version",
-    "allow-take-handed-files"
+    "allow-take-handed-files",
+    "allow-update-check",
+    "allow-update-install",
+    "allow-update-restart"
   ]
 }

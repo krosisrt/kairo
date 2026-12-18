@@ -1,6 +1,6 @@
 //! The menu bar.
 //!
-//! Tauri's default macOS menu, plus Settings, a File menu for windows and
+//! Tauri's default macOS menu, plus Settings, Check for Updates (macOS), a File menu for windows and
 //! documents, a Go menu for moving around code, and with Quit as our own item: the predefined Quit calls
 //! `terminate:` directly, which skips the unsaved-changes check, while ours asks
 //! each window first (see `windows::request_quit`).
@@ -15,6 +15,7 @@ const SETTINGS_ID: &str = "app-settings";
 const NEW_WINDOW_ID: &str = "file-new-window";
 const NEW_DOCUMENT_ID: &str = "file-new-document";
 const SHOW_HIDDEN_ID: &str = "view-show-hidden";
+const CHECK_UPDATES_ID: &str = "app-check-updates";
 
 /// View › Show Hidden Files, kept so a change made in Settings ticks it too.
 struct ShowHiddenItem(CheckMenuItem<tauri::Wry>);
@@ -91,6 +92,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &quit,
         ],
     )?;
+    // Releases are built for Apple silicon Macs only, so only there does Kairo look for them.
+    #[cfg(target_os = "macos")]
+    app_menu.insert(&MenuItem::with_id(app, CHECK_UPDATES_ID, "Check for Updates…", true, None::<&str>)?, 1)?;
     let file_menu = Submenu::with_items(
         app,
         "File",
@@ -205,6 +209,20 @@ pub fn handle_event(app: &AppHandle, id: &str) {
                 eprintln!("could not open a window: {e}");
             }
         }
+        // The window in use shows the check and its answer; with none open
+        // (only Settings, say), the last one comes back and checks once loaded.
+        CHECK_UPDATES_ID => match windows::current(app) {
+            Some(w) => {
+                let _ = w.set_focus();
+                let _ = app.emit_to(w.label(), "menu-check-updates", ());
+            }
+            None => {
+                let init = windows::WindowInit { check_updates: true, ..Default::default() };
+                if let Err(e) = windows::reopen(app, init) {
+                    eprintln!("could not open a window: {e}");
+                }
+            }
+        },
         // The window in use creates it, in its own default folder logic.
         NEW_DOCUMENT_ID => match windows::current(app) {
             Some(w) => {

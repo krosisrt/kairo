@@ -124,6 +124,7 @@ pub struct ConfigDto {
     pub allowed_extensions: Vec<String>,
     pub index_extensionless: bool,
     pub show_hidden: bool,
+    pub check_updates: bool,
 }
 
 impl ConfigDto {
@@ -135,6 +136,7 @@ impl ConfigDto {
             allowed_extensions: cfg.allowed_extensions.clone(),
             index_extensionless: cfg.index_extensionless,
             show_hidden: cfg.show_hidden,
+            check_updates: cfg.check_updates,
         }
     }
 }
@@ -2670,6 +2672,16 @@ pub fn set_index_extensionless(
 
     worker(&app_handle).submit(Job::Rebuild);
     Ok(dto)
+}
+
+/// Settings › General › Updates: look for a new version at launch and once a
+/// day (updates.rs reads it before each check, so it takes effect at once).
+#[tauri::command]
+pub fn set_check_updates(value: bool, state: State<AppState>) -> Result<ConfigDto, String> {
+    let mut app_cfg = state.app_cfg.lock().unwrap();
+    app_cfg.check_updates = value;
+    app_cfg.save().map_err(|e| e.to_string())?;
+    Ok(ConfigDto::from_cfg(&app_cfg))
 }
 
 /// Show or hide hidden files (and `.env` files even where `.gitignore` lists

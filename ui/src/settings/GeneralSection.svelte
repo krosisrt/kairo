@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { pickDirectory } from '$lib/tauri';
+  import { pickDirectory, type AppConfig } from '$lib/tauri';
   import type { AppSettings } from '$lib/settings';
   import Checkbox from './Checkbox.svelte';
 
@@ -12,8 +12,14 @@
 
   interface Props {
     draft: AppSettings;
+    /** config.toml's settings (Updates), once read. */
+    config: AppConfig | null;
   }
-  let { draft = $bindable() }: Props = $props();
+  let { draft = $bindable(), config = $bindable() }: Props = $props();
+
+  // Updates come for the Mac only (the releases are built for Apple silicon), so only there is
+  // there something to turn off.
+  const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
 
   // The select shows the current template if it's a preset, otherwise 'custom'
   const selectValue = $derived(
@@ -237,6 +243,26 @@
 
     </div>
   </section>
+
+  <!-- ── Updates (OCU-56) ───────────────────────────────── -->
+  {#if config && isMac}
+    <section>
+      <h3 class="section-title">Updates</h3>
+      <div class="section-body">
+
+        <div class="setting-cell">
+          <div class="setting-row">
+            <span class="setting-label">Check for updates automatically</span>
+            <Checkbox bind:checked={config.check_updates} label="Check for updates automatically" />
+          </div>
+          <p class="token-hint">
+            Kairo looks for a new version when it starts and once a day, and asks before installing it.
+          </p>
+        </div>
+
+      </div>
+    </section>
+  {/if}
 </div>
 
 <style>

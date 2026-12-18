@@ -51,6 +51,7 @@
   import DiffView from './components/DiffView.svelte';
   import SearchInput from './components/SearchInput.svelte';
   import Dialog from './components/Dialog.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
   import { forgetEditorStates } from './components/CodeEditor.svelte';
   import { forgetDiagramChoices } from '$lib/diagramTheme.svelte';
   import { layout } from '$lib/layout.svelte';
@@ -61,6 +62,7 @@
   import { checkFileDrop, focusFileDrop, isSide } from '$lib/paneDrop';
   import { documents } from '$lib/documents.svelte';
   import { dialog } from '$lib/dialog.svelte';
+  import { updates } from '$lib/updates.svelte';
   import { closeTab, closeTabs, closePathGuarded, confirmDiscard, saveDocument } from '$lib/docActions';
   import { statusChips, statusMenu, type StatusState } from '$lib/statusChips';
   import { showContextMenu } from '$lib/contextMenu';
@@ -87,7 +89,7 @@
   import { applyTheme } from '$lib/theme';
   import { customSchemes, loadCustomSchemes } from '$lib/customSchemes.svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
-  import { FolderPlus, Settings, PanelLeft, GitCompare, Plus, Logs, FilePen, TriangleAlert } from 'lucide-svelte';
+  import { FolderPlus, Settings, PanelLeft, GitCompare, Plus, Logs, FilePen, TriangleAlert, CircleArrowDown } from 'lucide-svelte';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
   // Each document window is its own workspace, so each keeps its layout under
@@ -97,7 +99,12 @@
 
   /** Set by the backend when it creates the window (see windows.rs). */
   const windowInit = (window as unknown as {
-    __KAIRO_INIT__?: { fresh?: boolean; open?: { path: string; mode: 'source' | 'preview' } | null };
+    __KAIRO_INIT__?: {
+      fresh?: boolean;
+      open?: { path: string; mode: 'source' | 'preview' } | null;
+      /** Check for Updates… chosen with no window open: run it once loaded (OCU-56). */
+      check_updates?: boolean;
+    };
   }).__KAIRO_INIT__ ?? {};
 
   // Restore the persisted pane/tab layout once, synchronously, before the
@@ -615,7 +622,8 @@
   // ---------------------------------------------------------------------------
   // The title bar's status chips (OCU-50; theme-kit BarChips): what needs you, shown only while
   // it does: a followed file or an indexed folder that is gone, logs with lines no view has
-  // shown, documents with unsaved edits. Each opens its own menu.
+  // shown, a new version of Kairo (OCU-56), documents with unsaved edits. Each opens its own
+  // menu; the update's opens the update dialog.
   // ---------------------------------------------------------------------------
   const status = $derived<StatusState>({
     newLines: documents.followUnseen,
@@ -624,10 +632,15 @@
       ...documents.followGone.map((path) => ({ path, kind: 'file' as const })),
       ...folders.filter((f) => f.exists === false).map((f) => ({ path: f.path, kind: 'folder' as const })),
     ],
+    update: updates.offered?.version ?? null,
   });
   const chips = $derived(statusChips(status));
 
   function openStatus(kinds: string[], at: { x: number; y: number }) {
+    if (kinds.length === 1 && kinds[0] === 'update') {
+      updates.showOffered();
+      return;
+    }
     void showContextMenu(
       statusMenu(kinds, status, {
         // Once the tab is in front, ask its view for the end (it then counts the lines seen).
@@ -636,6 +649,7 @@
         saveAll: () => void (async () => { for (const p of documents.dirtyPaths) if (!(await saveDocument(p))) return; })(),
         stopFollowing: (path) => documents.unfollow(path),
         removeFolder: (path) => void handleRemoveFolder(path),
+        showUpdate: () => updates.showOffered(),
       }),
       at,
     );
@@ -1258,6 +1272,9 @@
       }));
       keep(await onMenuNewDocument(() => { void handleNewDoc(); }));
       keep(await onMenuGo(runMenuAction));
+      // Updates (OCU-56): Check for Updates…, the daily check's chip, the download's progress.
+      keep(await updates.listen());
+      if (windowInit.check_updates) void updates.check();
       // A tab dragged out of another Kairo window and let go over this one: it goes
       // into the pane under the pointer, at that slot (see `drop_tab` in windows.rs).
       keep(await onTabReceived(({ tab, x, y }) => {
@@ -1410,7 +1427,7 @@
       <div class="title-chips" style:width="{chipsRoom}px">
         <BarChips {chips} onopen={openStatus}>
           {#snippet icon(chip)}
-            {#if chip.icon === 'gone'}<TriangleAlert size={11} />{:else if chip.icon === 'follow'}<Logs size={11} />{:else}<FilePen size={11} />{/if}
+            {#if chip.icon === 'gone'}<TriangleAlert size={11} />{:else if chip.icon === 'follow'}<Logs size={11} />{:else if chip.icon === 'update'}<CircleArrowDown size={11} />{:else}<FilePen size={11} />{/if}
           {/snippet}
         </BarChips>
       </div>
@@ -1510,6 +1527,7 @@
 
 <!-- Floating ghost that follows the cursor while a tab is being dragged -->
 <Dialog />
+<UpdateDialog />
 
 <style>
   .app-layout {

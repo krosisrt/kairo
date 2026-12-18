@@ -34,6 +34,9 @@ pub struct WindowInit {
     /// inherit an old one's tabs.
     pub fresh: bool,
     pub open: Option<OpenTab>,
+    /// Run Check for Updates once the page has loaded: the menu item was chosen
+    /// with no document window open, and an event sent now would find no page.
+    pub check_updates: bool,
 }
 
 pub struct Session {
@@ -48,6 +51,8 @@ pub struct Session {
     /// While quitting: the windows still to be asked about unsaved changes, and
     /// the one being asked now.
     quit: Mutex<Option<(Vec<String>, String)>>,
+    /// This quit is a restart into an update just installed (`request_restart`).
+    restart: AtomicBool,
 }
 
 impl Session {
@@ -67,6 +72,7 @@ impl Session {
             recent: Mutex::new(Vec::new()),
             quitting: AtomicBool::new(false),
             quit: Mutex::new(None),
+            restart: AtomicBool::new(false),
         }
     }
 
@@ -116,7 +122,7 @@ pub fn current(app: &AppHandle) -> Option<WebviewWindow> {
 /// Open a new, empty document window (or one holding `open`).
 pub fn open_new(app: &AppHandle, open: Option<OpenTab>) -> tauri::Result<WebviewWindow> {
     let label = next_label(app);
-    build(app, &label, WindowInit { fresh: true, open })
+    build(app, &label, WindowInit { fresh: true, open, ..Default::default() })
 }
 
 /// Create the document window `label`. Its size and position come back from
@@ -285,8 +291,13 @@ pub fn front(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(w) = current(app) {
         return Ok(w);
     }
+    reopen(app, WindowInit::default())
+}
+
+/// With no document window open: the last one back, starting with `init`.
+pub fn reopen(app: &AppHandle, init: WindowInit) -> tauri::Result<WebviewWindow> {
     let label = app.state::<Session>().labels().into_iter().next().unwrap_or_else(|| "main".into());
-    build(app, &label, WindowInit::default())
+    build(app, &label, init)
 }
 
 /// Kairo was started again while running (Linux, through the single-instance
@@ -480,6 +491,14 @@ pub fn request_quit(app: &AppHandle) {
     ask_next(app);
 }
 
+/// Restart into an update just installed (updates.rs): asked like Quit, each
+/// window about its unsaved changes; once all agree, the new version starts.
+/// Cancelled, the windows hear `restart-cancelled`.
+pub fn request_restart(app: &AppHandle) {
+    app.state::<Session>().restart.store(true, Ordering::SeqCst);
+    request_quit(app);
+}
+
 fn ask_next(app: &AppHandle) {
     let session = app.state::<Session>();
     let next = {
@@ -505,7 +524,13 @@ fn ask_next(app: &AppHandle) {
         }
         None => {
             session.quitting.store(true, Ordering::SeqCst);
-            app.exit(0);
+            if session.restart.load(Ordering::SeqCst) {
+                // As `exit`, it returns and lets the exit events run (the window-state
+                // plugin saves on them), then starts the app again.
+                app.request_restart();
+            } else {
+                app.exit(0);
+            }
         }
     }
 }
@@ -518,9 +543,14 @@ pub fn quit_approved(app: &AppHandle, label: &str) {
     }
 }
 
-/// A window cancelled: stay open.
+/// A window cancelled: stay open. A restart into an update is put off: the
+/// update is installed already, and starts the next time Kairo opens.
 pub fn quit_cancelled(app: &AppHandle) {
-    *app.state::<Session>().quit.lock().unwrap() = None;
+    let session = app.state::<Session>();
+    *session.quit.lock().unwrap() = None;
+    if session.restart.swap(false, Ordering::SeqCst) {
+        let _ = app.emit("restart-cancelled", ());
+    }
 }
 
 #[cfg(test)]

@@ -47,6 +47,8 @@ export interface AppConfig {
   allowed_extensions: string[];
   index_extensionless: boolean;
   show_hidden: boolean;
+  /** Look for a new version at launch and once a day (macOS; OCU-56). */
+  check_updates: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -673,6 +675,49 @@ export const setIndexExtensionless = (value: boolean): Promise<AppConfig> =>
 export const setShowHidden = (value: boolean): Promise<AppConfig> =>
   invoke('set_show_hidden', { value });
 
+/// Settings › General › Updates: look for a new version at launch and once a day.
+export const setCheckUpdates = (value: boolean): Promise<AppConfig> =>
+  invoke('set_check_updates', { value });
+
+// ── Updates (src-tauri/src/updates.rs, OCU-56) ───────────────────────────────
+
+/** A new version of Kairo, from its GitHub releases. */
+export interface UpdateInfo {
+  version: string;
+  /** The version running now. */
+  current: string;
+  /** The release notes, plain text (empty when there are none). */
+  notes: string;
+  /** The day it was published, `YYYY-MM-DD`. */
+  date: string | null;
+}
+
+/** How much of an update has come, in bytes; `total` is null when the server did not say. */
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+}
+
+/** Look for a new version now; null when this one is the latest. */
+export const updateCheck = (): Promise<UpdateInfo | null> => invoke('update_check');
+
+/**
+ * Download and install the update the last check found. This window hears `update-progress`
+ * while it downloads and `update-installing` once it has; resolves once it is installed.
+ */
+export const updateInstall = (): Promise<void> => invoke('update_install');
+
+/** Restart into the update just installed, asking each window about unsaved changes as Quit does. */
+export const updateRestart = (): Promise<void> => invoke('update_restart');
+
+/** The daily check found a new version (sent to every window). */
+export const onUpdateAvailable = (handler: (u: UpdateInfo) => void): Promise<UnlistenFn> =>
+  listen<UpdateInfo>('update-available', (e) => handler(e.payload));
+
+/** A window kept its unsaved changes, so the restart into the update did not happen. */
+export const onRestartCancelled = (handler: () => void): Promise<UnlistenFn> =>
+  listen('restart-cancelled', () => handler());
+
 /// A terminal Run Selection in Terminal can use, and whether it is installed.
 export interface TerminalInfo {
   id: string;
@@ -764,6 +809,24 @@ export const onQuitRequested = async (handler: () => void): Promise<UnlistenFn> 
 export const onMenuNewDocument = async (handler: () => void): Promise<UnlistenFn> => {
   const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
   return getCurrentWebviewWindow().listen('menu-new-document', handler);
+};
+
+/** Kairo › Check for Updates…, aimed at this window. */
+export const onMenuCheckUpdates = async (handler: () => void): Promise<UnlistenFn> => {
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  return getCurrentWebviewWindow().listen('menu-check-updates', () => handler());
+};
+
+/** The update this window installs: how much has come. */
+export const onUpdateProgress = async (handler: (p: UpdateProgress) => void): Promise<UnlistenFn> => {
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  return getCurrentWebviewWindow().listen<UpdateProgress>('update-progress', (e) => handler(e.payload));
+};
+
+/** The update this window installs has come whole and is being installed. */
+export const onUpdateInstalling = async (handler: () => void): Promise<UnlistenFn> => {
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  return getCurrentWebviewWindow().listen('update-installing', () => handler());
 };
 
 /** A Go menu item (Back, Go to Definition, …) chosen for this window. */

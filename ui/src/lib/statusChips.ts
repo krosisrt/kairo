@@ -2,7 +2,8 @@
  * The title bar's status chips (OCU-50; theme-kit `BarChips`, STYLE.md "Top bar"; owner,
  * 2026-12-15: Kairo takes Skein's chips, not its warning tint). What needs you, shown only while
  * it does, in this order: something gone (amber), logs you Follow with lines no view has shown
- * (accent), documents with unsaved edits (quiet). Each chip opens a menu of its own; the merged
+ * (accent), a new version of Kairo (accent; OCU-56), documents with unsaved edits (quiet). Each
+ * chip opens a menu of its own, except the update's, which opens the update dialog; the merged
  * chip, when the bar is narrow, opens one menu with every kind.
  */
 import type { BarChip } from '@krosis/theme-kit';
@@ -15,6 +16,8 @@ export interface StatusState {
   unsaved: string[];
   /** A followed file that is gone, or an indexed folder. */
   gone: { path: string; kind: 'file' | 'folder' }[];
+  /** A new version the daily check found, until it is installed or put off (OCU-56). */
+  update: string | null;
 }
 
 export interface StatusActions {
@@ -25,6 +28,8 @@ export interface StatusActions {
   saveAll: () => void;
   stopFollowing: (path: string) => void;
   removeFolder: (path: string) => void;
+  /** Open the update dialog. */
+  showUpdate: () => void;
 }
 
 /** A path's last part: a file's or folder's name (an untitled document's too). */
@@ -42,6 +47,10 @@ export function statusChips(s: StatusState): BarChip[] {
     const n = s.newLines.length;
     const which = s.newLines.map((x) => `${nameOf(x.path)} (${x.lines})`);
     out.push({ kind: 'follow', icon: 'follow', tone: 'accent', full: `${plural(n, 'log', 'logs')} updated`, short: String(n), count: n, title: `New lines: ${which.join(', ')}` });
+  }
+  if (s.update) {
+    // Narrow, the version alone: a number "1" would say nothing.
+    out.push({ kind: 'update', icon: 'update', tone: 'accent', full: `Update ${s.update}`, short: s.update, title: `Kairo ${s.update} is available` });
   }
   if (s.unsaved.length) {
     const n = s.unsaved.length;
@@ -78,6 +87,12 @@ export function statusMenu(kinds: readonly string[], s: StatusState, a: StatusAc
         label: `${nameOf(x.path)} — ${plural(x.lines, 'new line', 'new lines')}`,
         action: () => a.openLog(x.path),
       })),
+    ]);
+  }
+  if (kinds.includes('update') && s.update) {
+    section([
+      ...(many ? [heading('Update')] : []),
+      { label: `Kairo ${s.update} — Install…`, action: () => a.showUpdate() },
     ]);
   }
   if (kinds.includes('unsaved') && s.unsaved.length) {

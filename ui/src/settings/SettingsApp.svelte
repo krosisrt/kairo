@@ -5,7 +5,8 @@
   import type { ComponentProps } from 'svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
   import {
-    getConfig, setAppTheme, setAllowedExtensions, setIndexExtensionless, setShowHidden, SETTINGS_CHANGED, SHOW_HIDDEN_CHANGED,
+    getConfig, setAppTheme, setAllowedExtensions, setCheckUpdates, setIndexExtensionless, setShowHidden, SETTINGS_CHANGED,
+    SHOW_HIDDEN_CHANGED,
     type AppConfig,
   } from '$lib/tauri';
   import { PALETTE } from '$lib/palette';
@@ -68,7 +69,7 @@
       .catch(() => {});
   });
 
-  // Backend (config.toml) draft — indexed extensions live here, not localStorage.
+  // Backend (config.toml) draft — indexed extensions and update checks live here, not localStorage.
   let cfgDraft   = $state<AppConfig | null>(null);
   let cfgInitial: AppConfig | null = null;
 
@@ -115,7 +116,8 @@
   });
 
   // Indexed file types live in config.toml, and each change rebuilds the
-  // index: a longer pause batches adding several extensions in a row.
+  // index: a longer pause batches adding several extensions in a row. The
+  // update checks (General › Updates) are kept there too.
   let cfgTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const c = cfgDraft;
@@ -123,6 +125,7 @@
     const exts = [...c.allowed_extensions];
     const extless = c.index_extensionless;
     const hidden = c.show_hidden;
+    const checkUpdates = c.check_updates;
     clearTimeout(cfgTimer);
     cfgTimer = setTimeout(async () => {
       const base = cfgInitial;
@@ -130,15 +133,21 @@
       const extsChanged =
         exts.length !== base.allowed_extensions.length ||
         exts.some((e, i) => e !== base.allowed_extensions[i]);
-      if (!extsChanged && extless === base.index_extensionless && hidden === base.show_hidden) return;
+      if (
+        !extsChanged && extless === base.index_extensionless && hidden === base.show_hidden &&
+        checkUpdates === base.check_updates
+      ) return;
       try {
         if (extsChanged) await setAllowedExtensions(exts);
         if (extless !== base.index_extensionless) await setIndexExtensionless(extless);
         if (hidden !== base.show_hidden) await setShowHidden(hidden);
-        cfgInitial = { ...base, allowed_extensions: exts, index_extensionless: extless, show_hidden: hidden };
+        if (checkUpdates !== base.check_updates) await setCheckUpdates(checkUpdates);
+        cfgInitial = {
+          ...base, allowed_extensions: exts, index_extensionless: extless, show_hidden: hidden, check_updates: checkUpdates,
+        };
         flashSaved();
       } catch (e) {
-        console.error('Failed to apply file-type settings:', e);
+        console.error('Failed to apply the config.toml settings:', e);
       }
     }, 800);
   });
@@ -203,7 +212,7 @@
       {#if id === 'appearance'}
         <AppearanceSection bind:draft />
       {:else if id === 'general'}
-        <GeneralSection bind:draft />
+        <GeneralSection bind:draft bind:config={cfgDraft} />
       {:else if id === 'files'}
         <FilesSection bind:draft={cfgDraft} />
       {:else if id === 'highlights'}

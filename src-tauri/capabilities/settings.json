@@ -18,6 +18,7 @@
     "allow-set-allowed-extensions",
     "allow-set-index-extensionless",
     "allow-set-show-hidden",
+    "allow-set-check-updates",
     "allow-apply-window-vibrancy",
     "allow-set-app-theme",
     "allow-fonts-list",

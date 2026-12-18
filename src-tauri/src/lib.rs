@@ -9,6 +9,7 @@ mod paths;
 mod schemes;
 mod skein;
 mod terminal;
+mod updates;
 mod windows;
 
 use commands::AppState;
@@ -68,6 +69,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        // New versions from the GitHub releases (updates.rs); its settings are in tauri.conf.json.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
                 .on_navigation(|_webview, url| is_app_url(url))
@@ -85,6 +88,7 @@ pub fn run() {
             policy,
         })
         .manage(opened::Handed::default())
+        .manage(updates::Updates::default())
         .setup(|app| {
             // The single writer of the index; then the watcher that feeds it.
             app.manage(indexing::start(app.handle().clone()));
@@ -137,6 +141,11 @@ pub fn run() {
                 handle.state::<indexing::IndexWorker>().submit(indexing::Job::All);
                 std::thread::sleep(std::time::Duration::from_secs(300));
             });
+
+            // A new version, looked for after launch and once a day (macOS: the releases are
+            // built for Apple silicon Macs only).
+            #[cfg(target_os = "macos")]
+            updates::start_background_checks(app.handle().clone());
 
             Ok(())
         })
@@ -197,6 +206,10 @@ pub fn run() {
             commands::set_allowed_extensions,
             commands::set_index_extensionless,
             commands::set_show_hidden,
+            commands::set_check_updates,
+            updates::update_check,
+            updates::update_install,
+            updates::update_restart,
             terminal::run_in_terminal,
             terminal::list_terminals,
             skein::skein_list,
