@@ -145,12 +145,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let shown = app.try_state::<crate::commands::AppState>().is_some_and(|s| s.app_cfg.lock().unwrap().show_hidden);
     let show_hidden = CheckMenuItem::with_id(app, SHOW_HIDDEN_ID, "Show Hidden Files", true, shown, Some("CmdOrCtrl+Shift+Period"))?;
     app.manage(ShowHiddenItem(show_hidden.clone()));
+    let refresh = MenuItem::with_id(app, format!("{GO_PREFIX}refresh"), "Refresh Index", true, Some("CmdOrCtrl+R"))?;
     let view_menu = Submenu::with_items(
         app,
         "View",
         true,
         &[
             &show_hidden,
+            &refresh,
             &PredefinedMenuItem::separator(app)?,
             &close_column,
             &PredefinedMenuItem::separator(app)?,
@@ -208,18 +210,18 @@ pub fn handle_event(app: &AppHandle, id: &str) {
         SHOW_HIDDEN_ID => {
             let shown = app.state::<crate::commands::AppState>().app_cfg.lock().unwrap().show_hidden;
             if let Err(e) = crate::commands::apply_show_hidden(app, !shown) {
-                eprintln!("could not change Show Hidden Files: {e}");
+                oculus::say_err!("could not change Show Hidden Files: {e}");
                 // The click ticked it already: put it back.
                 set_show_hidden_checked(app, shown);
             }
         }
         QUIT_ID => windows::request_quit(app),
         SETTINGS_ID => {
-            tauri::async_runtime::spawn(crate::commands::open_settings_window(app.clone()));
+            tauri::async_runtime::spawn(crate::commands::open_settings_window(None, app.clone()));
         }
         NEW_WINDOW_ID => {
             if let Err(e) = windows::open_new(app, None) {
-                eprintln!("could not open a window: {e}");
+                oculus::say_err!("could not open a window: {e}");
             }
         }
         // The window in use shows the check and its answer; with none open
@@ -232,7 +234,7 @@ pub fn handle_event(app: &AppHandle, id: &str) {
             None => {
                 let init = windows::WindowInit { check_updates: true, ..Default::default() };
                 if let Err(e) = windows::reopen(app, init) {
-                    eprintln!("could not open a window: {e}");
+                    oculus::say_err!("could not open a window: {e}");
                 }
             }
         },

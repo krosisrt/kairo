@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { ChartNoAxesColumn, RefreshCw } from 'lucide-svelte';
   import type { FileEntry, FolderEntry, SearchResult } from '$lib/tauri';
   import type { AppSettings } from '$lib/settings';
   import { DEFAULT_SETTINGS } from '$lib/settings';
@@ -42,6 +43,14 @@
     searchTruncated?: boolean;
     /** Files whose name matches the search, pinned above the results. */
     named?: { path: string; marks: [number, number][] }[];
+    /** Folders whose name matches the search, above everything else. */
+    namedFolders?: { path: string; marks: [number, number][]; dir: string }[];
+    /** Leave the search and show this folder, open, in the tree. */
+    onShowFolder?: (path: string) => void;
+    /** Scan the indexed folders now. */
+    onRefresh?: () => void;
+    /** Show what takes the space in the index, or in a folder of it. */
+    onUsage?: (folder?: string) => void;
     /** Marks the matching part of each file name while searching. */
     nameMarker?: ((name: string) => [number, number][]) | null;
     /** The search is on file names only (the Name toggle). */
@@ -78,6 +87,10 @@
     searchTruncated = false,
     searchError = null,
     named = [],
+    namedFolders = [],
+    onShowFolder,
+    onRefresh,
+    onUsage,
     nameMarker = null,
     namesOnly = false,
     selectedPath,
@@ -196,8 +209,8 @@
     <!-- (the Find & Replace view below) -->
   {:else if isSearchMode && searchError}
     <div class="no-results">{searchError}</div>
-  {:else if isSearchMode && resultCount === 0 && named.length === 0}
-    <div class="no-results">{namesOnly ? 'No file is named like' : 'No matches for'} "{query}"</div>
+  {:else if isSearchMode && resultCount === 0 && named.length === 0 && namedFolders.length === 0}
+    <div class="no-results">{namesOnly ? 'No file or folder is named like' : 'No matches for'} "{query}"</div>
   {:else if isSearchMode}
     <div class="result-summary">
       {#if namesOnly}
@@ -241,6 +254,10 @@
     {resultMap}
     searchActive={isSearchMode}
     {named}
+    {namedFolders}
+    {onShowFolder}
+    {onRefresh}
+    {onUsage}
     namedTitle={`Named “${query.trim()}”`}
     {nameMarker}
     {relativeDir}
@@ -263,6 +280,12 @@
   <div class="sidebar-footer tk-side-footer" title="Kairo v{appVersion} ({appBuild})">
     <div class="tk-status-dot status-dot" class:spinning={isIndexing} aria-hidden="true"></div>
     <span class="status-label" role="status">{footerText}</span>
+    {#if onUsage && folders.length}
+      <button class="tk-icon-btn tk-small" onclick={() => onUsage()} title="What takes the space in the index" aria-label="Index usage"><ChartNoAxesColumn size={12} /></button>
+    {/if}
+    {#if onRefresh && folders.length}
+      <button class="tk-icon-btn tk-small" onclick={onRefresh} disabled={isIndexing} title="Refresh the index (⌘R)" aria-label="Refresh the index"><RefreshCw size={12} /></button>
+    {/if}
   </div>
   <!-- Resize handle -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -380,6 +403,7 @@
   .sidebar-footer { flex-shrink: 0; }
 
   .status-label {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

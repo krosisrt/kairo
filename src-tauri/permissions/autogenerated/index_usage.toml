@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-index-usage"
+description = "Enables the index_usage command without any pre-configured scope."
+commands.allow = ["index_usage"]
+
+[[permission]]
+identifier = "deny-index-usage"
+description = "Denies the index_usage command without any pre-configured scope."
+commands.deny = ["index_usage"]

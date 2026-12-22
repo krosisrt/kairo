@@ -1,17 +1,21 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebouncedEvent};
 
 use crate::config::IndexConfig;
+use crate::exclude::ExcludeSet;
 use crate::db;
 use crate::indexer;
 
 /// Duration to wait after the last event before triggering a re-index.
 const DEBOUNCE: Duration = Duration::from_secs(2);
+
+/// How long to wait before trying again to watch a folder that couldn't be.
+const WATCH_RETRY: Duration = Duration::from_secs(30);
 
 /// Watch all indexed folders and incrementally re-index on any change.
 ///
@@ -34,13 +38,13 @@ pub fn watch(cfg: &IndexConfig) -> Result<()> {
     };
 
     if roots.is_empty() {
-        println!("No indexed folders found. Use `oculus index <folder>` first.");
+        say!("No indexed folders found. Use `oculus index <folder>` first.");
         return Ok(());
     }
 
-    println!("Watching {} folder(s) for changes (Ctrl+C to stop):", roots.len());
+    say!("Watching {} folder(s) for changes (Ctrl+C to stop):", roots.len());
     for r in &roots {
-        println!("  {}", r.display());
+        say!("  {}", r.display());
     }
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -55,22 +59,22 @@ pub fn watch(cfg: &IndexConfig) -> Result<()> {
     loop {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(Ok(events)) => {
-                let paths = changed_paths(events, &rx, cfg);
+                let paths = changed_paths(events, &rx, &roots, cfg);
                 if paths.is_empty() {
                     continue;
                 }
                 match indexer::index_paths(&mut conn, &roots, &paths, cfg) {
-                    Ok(changes) if !changes.is_empty() => println!(
+                    Ok(changes) if !changes.is_empty() => say!(
                         "{} file(s) updated, {} removed.",
                         changes.upserted.len(),
                         changes.removed.len()
                     ),
                     Ok(_) => {}
-                    Err(e) => eprintln!("Error re-indexing: {e}"),
+                    Err(e) => say_err!("Error re-indexing: {e}"),
                 }
             }
             Ok(Err(e)) => {
-                eprintln!("Watch error: {:?}", e);
+                say_err!("Watch error: {:?}", e);
             }
             // Timeout — just loop and keep watching.
             Err(RecvTimeoutError::Timeout) => {}
@@ -96,7 +100,8 @@ type DebouncedResult = std::result::Result<Vec<DebouncedEvent>, notify_debouncer
 /// `roots` is asked again every second, so folders added or removed after
 /// launch are watched or dropped (a watcher that captured them once at
 /// startup never saw a folder added later, and none at all when the app
-/// started with no folders). `cfg` likewise supplies the current settings.
+/// started with no folders). One that is missing, or can't be watched, is tried
+/// again, and reported whole once it is watched. `cfg` likewise supplies the current settings.
 pub fn spawn<R, C, F>(roots: R, cfg: C, on_change: F)
 where
     R: Fn() -> Vec<PathBuf> + Send + 'static,
@@ -107,22 +112,49 @@ where
         let (tx, rx) = std::sync::mpsc::channel::<DebouncedResult>();
         let Ok(mut debouncer) = new_debouncer(DEBOUNCE, tx) else { return };
         let mut watched: HashSet<PathBuf> = HashSet::new();
+        // Folders that should be watched but aren't, and when to try again.
+        let mut waiting: HashMap<PathBuf, Instant> = HashMap::new();
 
         loop {
             let wanted: HashSet<PathBuf> = roots().into_iter().collect();
-            for gone in watched.difference(&wanted) {
-                let _ = debouncer.watcher().unwatch(gone);
-            }
-            for new in wanted.difference(&watched) {
-                if let Err(e) = debouncer.watcher().watch(new, RecursiveMode::Recursive) {
-                    eprintln!("cannot watch {}: {e}", new.display());
+            waiting.retain(|p, _| wanted.contains(p));
+            // No longer indexed, or gone (an unplugged drive): a folder that
+            // comes back needs a new watch.
+            let gone: Vec<PathBuf> =
+                watched.iter().filter(|p| !wanted.contains(*p) || !p.is_dir()).cloned().collect();
+            for path in gone {
+                let _ = debouncer.watcher().unwatch(&path);
+                watched.remove(&path);
+                if wanted.contains(&path) {
+                    waiting.insert(path, Instant::now());
                 }
             }
-            watched = wanted;
+            for new in wanted.difference(&watched).cloned().collect::<Vec<_>>() {
+                if !new.is_dir() {
+                    waiting.entry(new).or_insert_with(Instant::now);
+                    continue;
+                }
+                if waiting.get(&new).is_some_and(|at| *at > Instant::now()) {
+                    continue;
+                }
+                match debouncer.watcher().watch(&new, RecursiveMode::Recursive) {
+                    Ok(()) => {
+                        // What changed in it before the watch began was missed.
+                        if waiting.remove(&new).is_some() {
+                            on_change(vec![new.clone()]);
+                        }
+                        watched.insert(new);
+                    }
+                    Err(e) => {
+                        say_err!("cannot watch {}: {e}", new.display());
+                        waiting.insert(new, Instant::now() + WATCH_RETRY);
+                    }
+                }
+            }
 
             match rx.recv_timeout(Duration::from_secs(1)) {
                 Ok(Ok(events)) => {
-                    let paths = changed_paths(events, &rx, &cfg());
+                    let paths = changed_paths(events, &rx, &watched.iter().cloned().collect::<Vec<_>>(), &cfg());
                     if !paths.is_empty() {
                         on_change(paths);
                     }
@@ -140,13 +172,15 @@ where
 fn changed_paths(
     events: Vec<DebouncedEvent>,
     rx: &std::sync::mpsc::Receiver<DebouncedResult>,
+    roots: &[PathBuf],
     cfg: &IndexConfig,
 ) -> Vec<PathBuf> {
     let mut paths: HashSet<PathBuf> = events.into_iter().map(|e| e.path).collect();
     while let Ok(Ok(more)) = rx.try_recv() {
         paths.extend(more.into_iter().map(|e| e.path));
     }
-    paths.retain(|p| !is_ignored(p, cfg));
+    let excludes = ExcludeSet::new(roots, &cfg.ignore_patterns);
+    paths.retain(|p| !is_ignored(p, cfg, &excludes));
     paths.into_iter().collect()
 }
 
@@ -159,7 +193,7 @@ fn changed_paths(
 /// Without this the watcher re-indexes on churn it would then throw away: a
 /// `cargo build` writing thousands of files under an ignored `target/` used to
 /// trigger a full rescan of the containing folder, over and over.
-fn is_ignored(path: &std::path::Path, cfg: &IndexConfig) -> bool {
+fn is_ignored(path: &std::path::Path, cfg: &IndexConfig, excludes: &ExcludeSet) -> bool {
     // Built-in directory skips (target/, node_modules/, .git/, …) — always on,
     // so a build rewriting an ignored tree doesn't wake a rescan the indexer
     // would then throw away.
@@ -169,13 +203,5 @@ fn is_ignored(path: &std::path::Path, cfg: &IndexConfig) -> bool {
     {
         return true;
     }
-    if cfg.ignore_patterns.is_empty() {
-        return false;
-    }
-    let text = path.to_string_lossy();
-    cfg.ignore_patterns.iter().any(|pattern| {
-        let needle = pattern.trim_matches('/').trim_end_matches("/**");
-        !needle.is_empty()
-            && (text.contains(&format!("/{needle}/")) || text.ends_with(&format!("/{needle}")))
-    })
+    !cfg.ignore_patterns.is_empty() && excludes.covers_file(path)
 }

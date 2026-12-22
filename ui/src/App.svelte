@@ -26,6 +26,7 @@
     pickDirectory,
     importLegacyGrants,
     openSettingsWindow,
+    type SettingsPlace,
     onFileSaved,
     onQuitRequested,
     confirmQuit,
@@ -41,6 +42,7 @@
     workspaceSymbols,
     type Definition,
     getConfig,
+    reindexAll,
     setShowHidden,
     setWindowMaterial, setAppTheme,
     backupDrop,
@@ -81,7 +83,7 @@
   import { COMMANDS } from '$lib/commands';
   import {
     PREFIX_HELP, TIER_COMMAND, baseName, commandScore, exactNameMatches, lineTarget,
-    nameMarker as makeNameMarker, namedFiles, parseQuery, rankFiles, searchNames,
+    folderPaths, nameMarker as makeNameMarker, namedFiles, parseQuery, rankFiles, rankFolders, searchNames,
   } from '$lib/omnibox';
   import { fuzzy, toRanges } from '$lib/fuzzy';
   import type { FileSymbolEntry } from '$lib/codeNav.svelte';
@@ -333,6 +335,7 @@
     // without the clear-search effect below hiding the sidebar again.
     _queryWasActive = false;
     query = '';
+    findView.view = 'index';
     sidebarVisible = true;
     revealRequest = { path, seq: (revealRequest?.seq ?? 0) + 1, folder };
   }
@@ -753,6 +756,11 @@
 
   /** Files whose own name matches a content search: pinned above its results. */
   const named = $derived(contentQuery.trim() ? namedFiles(contentQuery, allPaths, searchState.options) : []);
+  /** The folders of the tree, and those whose name matches the search. */
+  const allFolders = $derived(folderPaths(allPaths, folders.map((f) => f.path)));
+  const namedFolders = $derived(
+    sidebarQuery.trim() ? rankFolders(sidebarQuery, allFolders, searchState.options, relativePath, 50) : [],
+  );
   const sidebarNameMarker = $derived(sidebarQuery.trim() ? makeNameMarker(sidebarQuery, searchState.options, namesOnly) : null);
   /** Files the content search found by their text (not only by path). */
   const contentFiles = $derived(new Set(results.filter((r) => r.source !== 'Path').map((r) => r.path)).size);
@@ -799,6 +807,14 @@
     return {
       key: `${section}:${path}`, section, label: baseName(path), marks, description: relativeDir(path),
       fileKind: fileKinds.of(path), detail, run: () => openFromSidebar(path),
+    };
+  }
+
+  /** A folder: chosen, the search ends and the sidebar shows it, open. */
+  function folderItem(path: string, marks: [number, number][], dir: string): OmniItem {
+    return {
+      key: `Folders:${path}`, section: 'Folders', label: baseName(path), marks, description: dir,
+      folder: true, detail: 'in the sidebar', run: () => revealInSidebar(path, true),
     };
   }
 
@@ -850,9 +866,16 @@
         return out;
       }
       const exact = exactNameMatches(t, allPaths);
-      for (const f of rankFiles(t, allPaths, relativePath, namesOnly ? 8 : 6)) {
+      const files = rankFiles(t, allPaths, relativePath, namesOnly ? 8 : 6);
+      const dirs = namedFolders.slice(0, 4);
+      const dirItems = dirs.map((d) => folderItem(d.path, d.marks, d.dir));
+      // Folders come after the files, unless one fits the query better than any file.
+      const foldersFirst = dirs.length > 0 && dirs[0].score > (files[0]?.score ?? -Infinity);
+      if (foldersFirst) out.push(...dirItems);
+      for (const f of files) {
         out.push(fileItem(f.path, 'Files', f.marks, exact.length === 1 && exact[0] === f.path ? '⏎ open' : undefined));
       }
+      if (!foldersFirst) out.push(...dirItems);
       if (namesOnly) return out;
       if (wsSymbols.q === t) wsSymbols.defs.slice(0, 4).forEach((d, i) => out.push(symbolItem(d, i, 'Symbols')));
       out.push(...commandItems(t, 4, TIER_COMMAND, false));
@@ -1066,6 +1089,7 @@
     else if (action === 'findInFiles') openFindView();
     else if (action === 'replaceHistory') void openReplaceHistory();
     else if (action === 'closeColumn') closeActiveColumn();
+    else if (action === 'refresh') void handleRefresh();
     else if ((action === 'find' || action === 'findReplace') && !codeNav.active) focusTitleSearch();
     else codeNav.active?.run(action as EditorAction);
   }
@@ -1119,6 +1143,15 @@
       statusText = `Error: ${e}`;
       isIndexing = false;
     }
+  }
+
+  /** View › Refresh Index: `index_updated` answers when the scan is done, changes or not. */
+  async function handleRefresh() {
+    if (!folders.length) return;
+    isIndexing = true;
+    statusText = 'Refreshing the index…';
+    try { await reindexAll(); }
+    catch (e) { statusText = `Refresh failed: ${e}`; isIndexing = false; }
   }
 
   async function handleRemoveFolder(path: string) {
@@ -1178,9 +1211,9 @@
   // ---------------------------------------------------------------------------
   // Settings window
   // ---------------------------------------------------------------------------
-  async function openSettings() {
+  async function openSettings(show?: SettingsPlace) {
     // Created (or raised, if already open) by the backend.
-    try { await openSettingsWindow(); }
+    try { await openSettingsWindow(show); }
     catch (e) { statusText = `Could not open Settings: ${e}`; }
   }
 
@@ -1409,7 +1442,7 @@
       <SearchInput
         bind:value={query}
         onchange={() => {}}
-        placeholder={namesOnly ? 'Search file names' : 'Search, or > @ # :'}
+        placeholder={namesOnly ? 'Search file and folder names' : 'Search, or > @ # :'}
         shortcut="⌘K"
         toggles
         names
@@ -1455,7 +1488,7 @@
       <button class="tk-icon-btn" onclick={handleAddFolder} disabled={isIndexing} title="Add folder to index">
         <FolderPlus size={14} />
       </button>
-      <button class="tk-icon-btn" onclick={openSettings} title="Settings">
+      <button class="tk-icon-btn" onclick={() => void openSettings()} title="Settings">
         <Settings size={14} />
       </button>
     </div>
@@ -1488,6 +1521,10 @@
       searchTruncated={namesOnly ? false : searchTruncated}
       searchError={namesOnly ? nameSearch.error : searchError}
       {named}
+      {namedFolders}
+      onShowFolder={(p) => { omniOpen = false; blurField(); revealInSidebar(p, true); }}
+      onRefresh={() => void handleRefresh()}
+      onUsage={(folder) => void openSettings({ section: 'files', usage: true, folder })}
       pinned={appSettings.pinnedPaths}
       onPins={setPins}
       nameMarker={sidebarNameMarker}

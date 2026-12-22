@@ -29,6 +29,9 @@ ignore = "0.4"
 # Database
 rusqlite = { version = "0.31", features = ["bundled"] }
 
+# The files' text is stored compressed (src/text.rs)
+zstd = "0.13"
+
 # Parallelism
 rayon = "1"
 

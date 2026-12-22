@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  commandScore, exactNameMatches, lineTarget, nameMarker, namedFiles, parseQuery, rankFiles, searchNames,
+  commandScore, exactNameMatches, folderPaths, lineTarget, nameMarker, namedFiles, parseQuery, rankFiles, rankFolders,
+  searchNames,
   TIER_COMMAND, TIER_NAME,
 } from './omnibox';
 import { DEFAULT_SEARCH_OPTIONS } from './searchQuery';
@@ -127,5 +128,45 @@ describe('lineTarget', () => {
     expect(lineTarget(' 7, 2 ')).toEqual({ line: 7, col: 2 });
     expect(lineTarget('x')).toBeNull();
     expect(lineTarget('0')).toBeNull();
+  });
+});
+
+describe('folders by name', () => {
+  const dirs = folderPaths(paths, [ROOT]);
+  const find = (q: string, opts = DEFAULT_SEARCH_OPTIONS) => rankFolders(q, dirs, opts, rel, 10).map((f) => f.path);
+
+  it('lists every folder holding a file, and the indexed folders', () => {
+    expect([...dirs].sort()).toEqual([
+      '/r', '/r/deploy', '/r/docs', '/r/fetcher', '/r/logs', '/r/logs/feeds', '/r/scripts', '/r/scripts/feeds', '/r/tests',
+    ]);
+    expect(folderPaths([], ['/empty'])).toEqual(['/empty']);
+  });
+
+  it('covers an indexed folder inside another, and nothing above them', () => {
+    expect(folderPaths(['/a/b/c/x.md'], ['/a/b', '/a/b/c']).sort()).toEqual(['/a/b', '/a/b/c']);
+    expect(folderPaths(['/a/b/mid/c/x.md'], ['/a/b', '/a/b/mid/c']).sort()).toEqual(['/a/b', '/a/b/mid', '/a/b/mid/c']);
+  });
+
+  it('finds them by name, exact first, with the folder they are in', () => {
+    expect(find('feeds')).toEqual(['/r/logs/feeds', '/r/scripts/feeds']);
+    expect(find('FETCH')).toEqual(['/r/fetcher']);
+    expect(rankFolders('feeds', dirs, DEFAULT_SEARCH_OPTIONS, rel, 1)[0]).toMatchObject({ name: 'feeds', dir: 'logs', marks: [[0, 5]] });
+  });
+
+  it('does not match scattered letters, or a folder above', () => {
+    expect(find('fds')).toEqual([]);
+    expect(find('scripts')).toEqual(['/r/scripts']);
+  });
+
+  it('takes a path, with or without its last slash', () => {
+    expect(find('scripts/feeds')).toEqual(['/r/scripts/feeds']);
+    expect(find('scripts/fe')).toEqual(['/r/scripts/feeds']);
+    expect(find('scripts/')).toEqual(['/r/scripts']);
+    expect(find('/')).toEqual([]);
+  });
+
+  it('follows the Regex toggle', () => {
+    expect(find('^(docs|tests)$', { ...DEFAULT_SEARCH_OPTIONS, regex: true })).toEqual(['/r/docs', '/r/tests']);
+    expect(find('(', { ...DEFAULT_SEARCH_OPTIONS, regex: true })).toEqual([]);
   });
 });

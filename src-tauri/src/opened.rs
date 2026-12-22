@@ -73,7 +73,7 @@ pub fn hand(app: &AppHandle, paths: Vec<PathBuf>) {
             let _ = w.show();
             let _ = w.set_focus();
         }
-        Err(e) => eprintln!("could not open a window for the files handed over: {e}"),
+        Err(e) => oculus::say_err!("could not open a window for the files handed over: {e}"),
     }
 }
 
@@ -88,7 +88,7 @@ pub fn flush_early(app: &AppHandle) {
 pub fn take_handed_files(window: WebviewWindow, handed: State<Handed>) -> Vec<String> {
     let files = handed.waiting.lock().unwrap().remove(window.label()).unwrap_or_default();
     for f in &files {
-        eprintln!("kairo: opening {f} in {}, read-only (handed over)", window.label());
+        oculus::say_err!("kairo: opening {f} in {}, read-only (handed over)", window.label());
     }
     files
 }

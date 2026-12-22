@@ -313,7 +313,7 @@ fn defs(lang: Lang) -> Option<&'static Defs> {
                 })
             }
             Err(e) => {
-                eprintln!("symbols: the {} query doesn't compile: {e}", lang.name());
+                say_err!("symbols: the {} query doesn't compile: {e}", lang.name());
                 None
             }
         })
@@ -812,43 +812,37 @@ pub fn find_references(
         }
     }
 
-    let tokens: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
-    if tokens.is_empty() {
+    if !name.chars().any(char::is_alphanumeric) {
         return Ok(out);
     }
-    let phrase = format!("\"{}\"", tokens.join(" "));
-    let candidates: Vec<(i64, String, Lang)> = {
-        let mut stmt = conn.prepare_cached(
-            "SELECT f.id, f.path FROM files f WHERE f.id IN (SELECT rowid FROM file_index WHERE file_index MATCH ?1)
-             ORDER BY f.path",
-        )?;
-        let rows = stmt.query_map([&phrase], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        rows.filter_map(|r| r.ok())
+    // The files a search for the name would check: the substring index narrows
+    // them down best. Each file's text settles it below.
+    let mut candidates: Vec<(i64, String, Lang)> =
+        crate::search::candidates(conn, &[name.to_string()], &crate::search::SearchOptions::default())?
+            .into_iter()
             .filter(|(_, path)| live.is_none_or(|l| l.path != path))
             .filter_map(|(id, path)| {
                 let lang = Lang::from_path(&path).filter(|l| l.family() == family)?;
                 Some((id, path, lang))
             })
-            .collect()
-    };
+            .collect();
+    candidates.sort_by(|a, b| a.1.cmp(&b.1));
 
-    let mut text_of = conn.prepare_cached("SELECT content FROM file_index WHERE rowid = ?1")?;
     for chunk in candidates.chunks(REFERENCE_CHUNK) {
         if cancelled() {
             break;
         }
-        let texts: Vec<(&String, Lang, String)> = chunk
+        let texts: Vec<(&String, Lang, crate::text::Stored)> = chunk
             .iter()
-            .filter_map(|(id, path, lang)| {
-                let text: String = text_of.query_row([id], |r| r.get(0)).ok()?;
-                Some((path, *lang, text))
-            })
+            .filter_map(|(id, path, lang)| Some((path, *lang, crate::text::stored(conn, *id).ok()??)))
             .collect();
         let found: Vec<FileOccurrences> = texts
-            .par_iter()
-            .filter_map(|(path, lang, text)| {
-                let occurrences = occurrences(*lang, text, name);
-                (!occurrences.is_empty()).then(|| FileOccurrences { path: (*path).clone(), occurrences })
+            .into_par_iter()
+            .filter_map(|(path, lang, stored)| {
+                // Parsing is the slow part: only where the name is there at all.
+                let text = stored.unpack().filter(|t| t.contains(name))?;
+                let occurrences = occurrences(lang, &text, name);
+                (!occurrences.is_empty()).then(|| FileOccurrences { path: path.clone(), occurrences })
             })
             .collect();
         for mut file in found {

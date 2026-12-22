@@ -264,22 +264,27 @@ fn search_contents(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Vec<SearchResult>, bool)> {
     let candidates = candidates(conn, terms, opts)?;
-    let mut text_of = conn.prepare_cached("SELECT content FROM file_index WHERE rowid = ?1")?;
     let mut found = Vec::new();
     let mut truncated = false;
-    for (id, path) in candidates {
-        if cancelled() {
-            break;
-        }
-        if found.len() >= MAX_MATCHED {
-            truncated = true;
-            break;
-        }
-        let Ok(text) = text_of.query_row([id], |r| r.get::<_, String>(0)) else { continue };
-        if let Some(hit) = check_document(&text, matchers) {
-            found.push(SearchResult { path, ..hit });
-        }
-    }
+    crate::text::for_each_chunk(
+        conn,
+        &candidates,
+        |(id, _)| *id,
+        |_, text| if cancelled() { None } else { check_document(&text, matchers) },
+        |(_, path), hit| {
+            if cancelled() {
+                return false;
+            }
+            if let Some(hit) = hit {
+                if found.len() >= MAX_MATCHED {
+                    truncated = true;
+                    return false;
+                }
+                found.push(SearchResult { path: path.clone(), ..hit });
+            }
+            true
+        },
+    )?;
     found.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     if found.len() > MAX_FILES {
         truncated = true;

@@ -70,7 +70,8 @@ pub struct AppConfig {
     pub log_threshold_mb: u64,
     /// Streaming tail scan limit in MB (default: 20).
     pub stream_tail_mb: u64,
-    /// Additional glob patterns to ignore during traversal.
+    /// What the user leaves out: patterns as in a `.gitignore`, or a regular
+    /// expression after `re:` (see `exclude`).
     pub ignore_patterns: Vec<String>,
     /// File extensions (without leading dot, lowercase) eligible for indexing.
     pub allowed_extensions: Vec<String>,
@@ -145,7 +146,7 @@ impl AppConfig {
         match Self::load() {
             Ok(cfg) => cfg,
             Err(e) => {
-                eprintln!("config.toml could not be read, using defaults: {e}");
+                say_err!("config.toml could not be read, using defaults: {e}");
                 if let Ok(path) = config_path() {
                     if path.exists() {
                         let _ = std::fs::rename(&path, path.with_extension("toml.invalid"));

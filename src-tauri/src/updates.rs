@@ -190,7 +190,7 @@ fn background_check(app: &AppHandle) -> bool {
             }
         }
         Ok(None) => {}
-        Err(e) => eprintln!("update check failed: {e}"),
+        Err(e) => oculus::say_err!("update check failed: {e}"),
     }
     true
 }

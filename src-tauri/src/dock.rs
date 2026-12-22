@@ -43,7 +43,7 @@ mod mac {
             fn new_window(&self, _sender: Option<&AnyObject>) {
                 if let Some(app) = APP.get() {
                     if let Err(e) = crate::windows::open_new(app, None) {
-                        eprintln!("could not open a window: {e}");
+                        oculus::say_err!("could not open a window: {e}");
                     }
                 }
             }

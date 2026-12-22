@@ -29,6 +29,14 @@
     named?: { path: string; marks: [number, number][] }[];
     /** The pinned group's heading ("Named “fetch_all.py”"). */
     namedTitle?: string;
+    /** Folders whose name matches the search, above everything else. */
+    namedFolders?: { path: string; marks: [number, number][]; dir: string }[];
+    /** Leave the search and show this folder, open, in the tree. */
+    onShowFolder?: (path: string) => void;
+    /** Scan the indexed folders now. */
+    onRefresh?: () => void;
+    /** Show what takes the space in the index in a folder. */
+    onUsage?: (folder?: string) => void;
     /** Marks the matching part of each file name while searching. */
     nameMarker?: ((name: string) => [number, number][]) | null;
     /** The folder of a path, relative to its indexed folder. */
@@ -54,6 +62,10 @@
     onCtxDelete,
     named = [],
     namedTitle = 'Named',
+    namedFolders = [],
+    onShowFolder,
+    onRefresh,
+    onUsage,
     nameMarker = null,
     relativeDir = () => '',
     pinned = [],
@@ -309,7 +321,9 @@
         'separator',
         { label: 'Reveal in Finder', action: () => void revealInFinder(path).catch((err) => console.error(err)) },
         { label: 'Copy Path', action: () => onCtxCopy(path) },
+        ...(onUsage ? [{ label: 'Index Usage…', action: () => onUsage(path) }] : []),
         ...(onPin ? [{ label: pinnedNow ? 'Unpin' : 'Pin', action: () => onPin(path, !pinnedNow) }] : []),
+        ...(onRefresh ? ['separator' as const, { label: 'Refresh Index', action: onRefresh }] : []),
       ]),
       { x: e.clientX, y: e.clientY },
     );
@@ -319,7 +333,8 @@
   function spaceMenu(e: MouseEvent) {
     if (folders.length === 0) return;
     e.preventDefault();
-    void showContextMenu(allEntries(), { x: e.clientX, y: e.clientY });
+    const entries = onRefresh ? withAll([{ label: 'Refresh Index', action: onRefresh }]) : allEntries();
+    void showContextMenu(entries, { x: e.clientX, y: e.clientY });
   }
 
   // ---------------------------------------------------------------------------
@@ -329,13 +344,14 @@
   type Row =
     | { kind: 'section'; key: string; label: string; count: number }
     | { kind: 'named'; key: string; node: TreeNode; marks: [number, number][]; dir: string }
+    | { kind: 'folder'; key: string; node: TreeNode; marks: [number, number][]; dir: string }
     | { kind: 'root'; key: string; node: TreeNode }
     | { kind: 'node'; key: string; node: TreeNode; depth: number }
     | { kind: 'hit'; key: string; node: TreeNode; hit: SearchResult; depth: number };
 
   /** Pixel heights, as fixed by the rows' CSS (FileNode's and `.folder-header` below). */
   /** The family's heights (theme-kit STYLE.md, Sidebar): every row 22 px, a snippet its own 17 px line. */
-  const ROW_HEIGHT = { section: 22, named: 22, root: 22, node: 22, hit: 17 } as const;
+  const ROW_HEIGHT = { section: 22, named: 22, folder: 22, root: 22, node: 22, hit: 17 } as const;
 
   const fileByPath = $derived(new Map(allFiles.map((f) => [f.path, f])));
   /** Rows drawn beyond each edge of the view, for smooth scrolling. */
@@ -343,6 +359,13 @@
 
   const rows = $derived.by(() => {
     const out: Row[] = [];
+    if (isSearchMode && namedFolders.length) {
+      out.push({ kind: 'section', key: 'folders:', label: 'Folders', count: namedFolders.length });
+      for (const f of namedFolders) {
+        const node: TreeNode = { name: f.path.slice(f.path.lastIndexOf('/') + 1), path: f.path, isDir: true, children: [] };
+        out.push({ kind: 'folder', key: `folder:${f.path}`, node, marks: f.marks, dir: f.dir });
+      }
+    }
     // A search: files whose own name matches come first, so a file looked
     // for by name isn't lost among the many that only mention it.
     const pinned = isSearchMode ? named : [];
@@ -459,6 +482,23 @@
               pinned={pinnedSet.has(row.node.path)}
               {onPin}
             />
+          {:else if row.kind === 'folder'}
+            <FileNode
+              node={row.node}
+              depth={1}
+              expanded={false}
+              selected={false}
+              nameMarks={row.marks}
+              dirHint={row.dir}
+              onSelect={selectFromTree}
+              toggle={(path) => onShowFolder?.(path)}
+              {onCtxRename}
+              {onCtxCopy}
+              {onCtxDuplicate}
+              {onCtxDelete}
+              pinned={pinnedSet.has(row.node.path)}
+              {onPin}
+            />
           {:else if row.kind === 'root'}
             <!-- Root folder header -->
             <div class="folder-header" role="group">
@@ -500,6 +540,7 @@
               pinned={pinnedSet.has(row.node.path)}
               {onPin}
               {foldMenu}
+              {onUsage}
             />
           {/if}
         {/each}

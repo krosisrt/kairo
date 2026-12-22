@@ -71,7 +71,7 @@ fn migrates_a_v3_database_without_losing_text() {
     let version: String = conn
         .query_row("SELECT value FROM schema_meta WHERE key = 'schema_version'", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
     // The definitions index starts empty too, for the same reason.
     assert!(!db::symbol_index_ready(&conn));
     // The substring index starts empty after the upgrade: search still works,
@@ -89,11 +89,13 @@ fn migrates_a_v3_database_without_losing_text() {
         .ok();
     assert!(dup.is_none(), "the duplicate path index is dropped");
 
-    // From v3 the word index is copied straight into its current (v7) form:
-    // nothing left to rebuild.
+    // The text then moves out of the word index, compressed.
+    assert!(!db::word_index_ready(&conn));
+    indexer::rebuild_word_index(&mut conn, &mut |_, _| {}).unwrap();
     assert!(db::word_index_ready(&conn));
+    assert_eq!(oculus::text::get(&conn, 1).unwrap().as_deref(), Some("alpha quasar"));
     let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'file_index'", [], |r| r.get(0)).unwrap();
-    assert!(sql.contains("prefix = '2'") && !sql.contains("'2 3'"), "{sql}");
+    assert!(sql.contains("prefix = '2'") && sql.contains("detail = 'none'"), "{sql}");
     assert_eq!(hits(&conn, "ne"), vec!["/n/b.md"]);
 }
 
@@ -110,7 +112,7 @@ fn a_v6_word_index_is_rebuilt_in_its_current_form() {
              INSERT INTO file_index (rowid, content) SELECT id, 'alpha quasar' FROM files;
              INSERT INTO file_trigram (rowid, content) SELECT id, 'alpha quasar' FROM files;
              UPDATE schema_meta SET value = '6' WHERE key = 'schema_version';
-             DELETE FROM schema_meta WHERE key = 'word_index_v7';",
+             DELETE FROM schema_meta WHERE key = 'word_index_v9';",
         )
         .unwrap();
     }
@@ -121,11 +123,61 @@ fn a_v6_word_index_is_rebuilt_in_its_current_form() {
     indexer::rebuild_word_index(&mut conn, &mut |_, _| {}).unwrap();
     assert!(db::word_index_ready(&conn));
     let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'file_index'", [], |r| r.get(0)).unwrap();
-    assert!(sql.contains("prefix = '2'") && !sql.contains("'2 3'"), "{sql}");
+    assert!(sql.contains("prefix = '2'") && sql.contains("detail = 'none'"), "{sql}");
     let automerge: i64 = conn.query_row("SELECT v FROM file_index_config WHERE k = 'automerge'", [], |r| r.get(0)).unwrap();
     assert_eq!(automerge, 8, "the rebuilt table keeps the tuning");
     assert_eq!(hits(&conn, "quasar"), vec!["/n/a.md"]);
     assert_eq!(hits(&conn, "al"), vec!["/n/a.md"]);
+}
+
+/// Writing to a database not converted yet (the command line, say) converts it
+/// first; an interrupted conversion starts over.
+#[test]
+fn a_v8_database_is_converted_before_it_is_written_to() {
+    let (_d, dir) = root();
+    let f = tempfile::NamedTempFile::new().unwrap();
+    {
+        let conn = db::open(f.path()).unwrap();
+        conn.execute_batch(
+            "DROP TABLE file_index;
+             CREATE VIRTUAL TABLE file_index USING fts5(content, tokenize = 'unicode61 remove_diacritics 1', prefix = '2');
+             INSERT INTO files (path, mtime, size, indexed_at, file_kind) VALUES ('/n/a.md', 1, 5, 1, 'note');
+             INSERT INTO file_index (rowid, content) SELECT id, 'alpha quasar' FROM files;
+             INSERT INTO file_trigram (rowid, content) SELECT id, 'alpha quasar' FROM files;
+             DROP TABLE file_text;
+             UPDATE schema_meta SET value = '8' WHERE key = 'schema_version';
+             DELETE FROM schema_meta WHERE key = 'word_index_v9';",
+        )
+        .unwrap();
+    }
+    let mut conn = db::open(f.path()).unwrap();
+    assert_eq!(hits(&conn, "quasar"), vec!["/n/a.md"], "read from its old place");
+    // As an interrupted conversion leaves it.
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE file_index_v9 USING fts5(content);
+         INSERT INTO file_text SELECT id, 3, x'00' FROM files;",
+    )
+    .unwrap();
+    let new = write(&dir.join("b.md"), "beta nebula");
+    indexer::index_folder(&mut conn, &dir, &IndexConfig::default()).unwrap();
+    assert!(db::word_index_ready(&conn));
+    assert_eq!(hits(&conn, "quasar"), vec!["/n/a.md"]);
+    assert_eq!(hits(&conn, "nebula"), vec![new.to_string_lossy().to_string()]);
+}
+
+/// More files than one chunk, matches in order of date, and none lost.
+#[test]
+fn a_search_over_many_files_finds_them_all() {
+    let (_d, dir) = root();
+    for i in 0..700 {
+        write(&dir.join(format!("n{i}.md")), &format!("note {i} {}", if i % 7 == 0 { "walrus_x" } else { "seal" }));
+    }
+    let (_db, mut conn) = test_db();
+    indexer::index_folder(&mut conn, &dir, &IndexConfig::default()).unwrap();
+    assert_eq!(hits(&conn, "walrus_x").len(), 100);
+    let opts = search::SearchOptions { regex: true, ..Default::default() };
+    let found = search::search_with(&conn, r"walrus_\w", &opts, &IndexConfig::default(), &|| false).unwrap().results;
+    assert_eq!(found.len(), 100);
 }
 
 #[test]
@@ -133,7 +185,7 @@ fn a_new_database_has_the_current_word_index_at_once() {
     let (_f, conn) = test_db();
     assert!(db::word_index_ready(&conn));
     let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'file_index'", [], |r| r.get(0)).unwrap();
-    assert!(sql.contains("prefix = '2'") && !sql.contains("'2 3'"), "{sql}");
+    assert!(sql.contains("prefix = '2'") && sql.contains("detail = 'none'"), "{sql}");
 }
 
 #[test]
@@ -240,7 +292,7 @@ fn index_paths_follows_a_folder_rename() {
 #[test]
 fn index_paths_applies_the_ignore_rules_of_folders_above() {
     let (_d, dir) = root();
-    // (.gitignore only counts inside a git repository; .ignore counts anywhere.)
+    // (.ignore files count; .gitignore does not.)
     write(&dir.join(".ignore"), "generated/\n");
     let (_db, mut conn) = test_db();
     let cfg = IndexConfig::default();
@@ -350,7 +402,9 @@ fn name_search_treats_percent_and_underscore_literally() {
 fn space_freed_by_a_removed_folder_is_given_back() {
     let (_d, dir) = root();
     for i in 0..60 {
-        write(&dir.join(format!("big/f{i}.md")), &"lorem ipsum dolor sit amet ".repeat(400));
+        // Words that don't repeat: repeated text is stored in next to nothing.
+        let text: String = (0..1500u64).map(|w| format!("{:x} ", (w + i * 1500 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15))).collect();
+        write(&dir.join(format!("big/f{i}.md")), &text);
     }
     write(&dir.join("keep.md"), "kept");
     let (_db, mut conn) = test_db();

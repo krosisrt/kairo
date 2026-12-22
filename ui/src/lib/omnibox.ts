@@ -85,6 +85,70 @@ export function rankFiles(query: string, paths: string[], relative: (path: strin
   return out.slice(0, limit);
 }
 
+/** Every folder that holds an indexed file, up to and including the indexed folders. */
+export function folderPaths(files: string[], roots: string[]): string[] {
+  const out = new Set<string>(roots);
+  const seen = new Set<string>();
+  for (const file of files) {
+    for (let dir = file.slice(0, file.lastIndexOf('/')); dir && !seen.has(dir); dir = dir.slice(0, dir.lastIndexOf('/'))) {
+      if (!roots.some((r) => dir === r || dir.startsWith(r + '/'))) break;
+      seen.add(dir);
+      out.add(dir);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Folders for `query`, best first: those whose name holds it (or matches the
+ * regex), or, for a query with a slash ("scripts/feeds"), whose path does. No
+ * scattered letters, unlike files: folder names are short, and too many would match.
+ */
+export function rankFolders(
+  query: string,
+  folders: string[],
+  opts: SearchOptions,
+  relative: (path: string) => string,
+  limit: number,
+): FileMatch[] {
+  const q = query.trim();
+  if (!q) return [];
+  const ql = q.toLowerCase().replace(/\/+$/, '');
+  if (!opts.regex && !ql) return [];
+  const matcher = opts.regex ? buildMatcher(q, { matchCase: false, wholeWord: false, regex: true }) : null;
+  if (matcher && (matcher.error || !matcher.regexes.length)) return [];
+  const out: FileMatch[] = [];
+  for (const path of folders) {
+    const name = baseName(path);
+    let score: number;
+    let marks: Marks;
+    if (matcher) {
+      marks = findRanges(name, matcher).map((r) => [r.start, r.end]);
+      if (!marks.length) continue;
+      score = TIER_NAME;
+    } else if (ql.includes('/')) {
+      // The end of the match must be in the folder's own name, or everything
+      // below the folder would match too.
+      const at = path.toLowerCase().lastIndexOf(ql);
+      const nameAt = path.length - name.length;
+      const end = at + ql.length;
+      if (at < 0 || end <= nameAt) continue;
+      score = end === path.length ? TIER_EXACT : TIER_NAME;
+      marks = [[Math.max(0, at - nameAt), end - nameAt]];
+    } else {
+      const lower = name.toLowerCase();
+      const m = lower.includes(ql) ? fuzzy(ql, name) : null;
+      if (!m) continue;
+      score = (lower === ql ? TIER_EXACT : TIER_NAME) + m.score;
+      marks = toRanges(m.positions);
+    }
+    const rel = relative(path);
+    out.push({ path, name, dir: rel.slice(0, Math.max(0, rel.length - name.length - 1)), score, marks });
+  }
+  out.sort((a, b) => b.score - a.score || a.path.length - b.path.length || (a.path < b.path ? -1 : 1));
+  return out.slice(0, limit);
+}
+
 /** Files whose name is exactly the query (ignoring case). */
 export function exactNameMatches(query: string, paths: string[]): string[] {
   const q = query.trim().toLowerCase();

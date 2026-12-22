@@ -16,6 +16,8 @@
     /** A code symbol's kind (its glyph); or a file's kind (its icon). */
     symbolKind?: SymbolKind;
     fileKind?: string;
+    /** A folder (its icon). */
+    folder?: boolean;
     /** Shown, but nothing to run (a note such as "No symbols"). */
     disabled?: boolean;
     run?: () => void;
@@ -30,6 +32,7 @@
    */
   import { tick } from 'svelte';
   import { KIND_STYLES } from '$lib/symbolKinds';
+  import { Folder } from 'lucide-svelte';
   import { kindIcon, kindClass } from '$lib/fileKind.svelte';
 
   interface Props {
@@ -87,6 +90,8 @@
         {#if item.symbolKind}
           {@const k = KIND_STYLES[item.symbolKind]}
           <span class="om-kind" style="color: {k.color}" title={k.label}>{k.glyph}</span>
+        {:else if item.folder}
+          <span class="om-icon"><Folder size={13} /></span>
         {:else if item.fileKind}
           {@const Icon = kindIcon(item.fileKind)}
           <span class="om-icon {kindClass(item.fileKind)}"><Icon size={13} /></span>

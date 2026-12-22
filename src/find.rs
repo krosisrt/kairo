@@ -551,32 +551,36 @@ pub fn find_indexed(
     let mut stats = FindStats::default();
     let mut budget = Budget { left: MAX_HITS, truncated: false };
 
-    let mut text_of = conn.prepare_cached("SELECT content FROM file_index WHERE rowid = ?1")?;
-    for (id, path) in candidates(conn, &terms, &req.options)? {
-        if cancelled() {
-            stats.cancelled = true;
-            break;
-        }
-        if !filter.allows(&path) {
-            continue;
-        }
-        let Ok(text) = text_of.query_row([id], |r| r.get::<_, String>(0)) else { continue };
-        stats.files_searched += 1;
-        let (hits, total) = match hits_in_doc(&path, &text, &matchers, req.syntax, &logs, context, budget.keep()) {
-            Ok(h) => h,
-            Err(why) => {
-                stats.leave(why);
-                continue;
+    let mut files = candidates(conn, &terms, &req.options)?;
+    files.retain(|(_, path)| filter.allows(path));
+    crate::text::for_each_chunk(
+        conn,
+        &files,
+        |(id, _)| *id,
+        |_, text| text,
+        |(_, path), text| {
+            if cancelled() {
+                stats.cancelled = true;
+                return false;
             }
-        };
-        if total == 0 {
-            continue;
-        }
-        budget.spend(hits.len(), total);
-        stats.files_matched += 1;
-        stats.hits += total;
-        sink.file(FileHits { path, source: FileSource::Index, hits, total, partial: None });
-    }
+            stats.files_searched += 1;
+            let (hits, total) = match hits_in_doc(path, &text, &matchers, req.syntax, &logs, context, budget.keep()) {
+                Ok(h) => h,
+                Err(why) => {
+                    stats.leave(why);
+                    return true;
+                }
+            };
+            if total == 0 {
+                return true;
+            }
+            budget.spend(hits.len(), total);
+            stats.files_matched += 1;
+            stats.hits += total;
+            sink.file(FileHits { path: path.clone(), source: FileSource::Index, hits, total, partial: None });
+            true
+        },
+    )?;
 
     if !stats.cancelled {
         let large_logs: Vec<String> = {

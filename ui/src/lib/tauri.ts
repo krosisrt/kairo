@@ -1,3 +1,4 @@
+import type { IndexUsage, UsageRow } from './indexUsage';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -65,6 +66,7 @@ export const indexFolder = (path: string): Promise<void> =>
 export const removeFolder = (path: string): Promise<void> =>
   invoke('remove_folder', { path });
 
+/** Scan every indexed folder now; `index_updated` follows, changes or not. */
 export const reindexAll = (): Promise<void> =>
   invoke('reindex_all');
 
@@ -615,8 +617,20 @@ export const SCHEMES_CHANGED = 'schemes-changed';
 export const onSchemesChanged = (handler: () => void): Promise<UnlistenFn> =>
   listen(SCHEMES_CHANGED, handler);
 
-export const openSettingsWindow = (): Promise<void> =>
-  invoke('open_settings_window');
+/** Where Settings opens: a section, and in Paths & files a folder's size in the index. */
+export interface SettingsPlace {
+  section: string;
+  /** Scroll to Index usage. */
+  usage?: boolean;
+  folder?: string;
+}
+
+export const openSettingsWindow = (show?: SettingsPlace): Promise<void> =>
+  invoke('open_settings_window', { show: show ?? null });
+
+/** Settings, already open, is asked for another place. */
+export const onSettingsShow = (handler: (place: SettingsPlace) => void): Promise<UnlistenFn> =>
+  listen<SettingsPlace>('settings-show', (e) => handler(e.payload));
 
 /** This window agrees to Quit (its unsaved-changes check passed). */
 export const confirmQuit = (): Promise<void> =>
@@ -662,6 +676,19 @@ export const getConfig = (): Promise<AppConfig> =>
 
 export const setConfigValue = (key: string, value: string): Promise<AppConfig> =>
   invoke('set_config_value', { key, value });
+
+/** Replace what is left out of the index (globs, or `re:` and a regular expression), and rescan. */
+export const setIgnorePatterns = (patterns: string[]): Promise<AppConfig> =>
+  invoke('set_ignore_patterns', { patterns });
+
+/** What takes the space in the index. */
+export const indexUsage = (): Promise<IndexUsage> => invoke('index_usage');
+/** The folders in one folder (null: the indexed folders), by size in the index. */
+export const indexUsageFolder = (parent: string | null): Promise<UsageRow[]> =>
+  invoke('index_usage_folder', { parent });
+/** What a pattern would leave out; rejects with the reason if it can't be used. */
+export const exclusionPreview = (pattern: string): Promise<UsageRow> =>
+  invoke('exclusion_preview', { pattern });
 
 /// Replace the indexed-extension allowlist. Triggers a full index rebuild.
 export const setAllowedExtensions = (extensions: string[]): Promise<AppConfig> =>

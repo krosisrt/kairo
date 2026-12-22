@@ -318,7 +318,7 @@ pub fn second_launch(app: &AppHandle, new_window: bool) {
             let _ = w.unminimize();
             let _ = w.set_focus();
         }
-        Err(e) => eprintln!("could not open a window: {e}"),
+        Err(e) => oculus::say_err!("could not open a window: {e}"),
     }
 }
 
@@ -562,8 +562,8 @@ pub fn relaunch(app: &AppHandle) {
             .output();
         match started {
             Ok(o) if o.status.success() => return,
-            Ok(o) => eprintln!("kairo: could not start again: {}", String::from_utf8_lossy(&o.stderr).trim()),
-            Err(e) => eprintln!("kairo: could not start again: {e}"),
+            Ok(o) => oculus::say_err!("kairo: could not start again: {}", String::from_utf8_lossy(&o.stderr).trim()),
+            Err(e) => oculus::say_err!("kairo: could not start again: {e}"),
         }
     }
     tauri::process::restart(&app.env());

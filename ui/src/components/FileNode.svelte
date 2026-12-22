@@ -36,10 +36,12 @@
     onPin?: (path: string, pin: boolean) => void;
     /** A folder's "Expand" and "Collapse", at the top of its menu (OCU-47). */
     foldMenu?: (path: string) => MenuEntry[];
+    /** Show what takes the space in the index in this folder. */
+    onUsage?: (folder: string) => void;
   }
 
   let { node, depth, expanded, selected, hit, nameMarks, dirHint, onSelect, toggle,
-        onCtxRename, onCtxCopy, onCtxDuplicate, onCtxDelete, pinned = false, onPin, foldMenu }: Props = $props();
+        onCtxRename, onCtxCopy, onCtxDuplicate, onCtxDelete, pinned = false, onPin, foldMenu, onUsage }: Props = $props();
 
   /** A file or folder can be dragged into Pinned; a file onto a pane too (theme-kit's drag,
    *  TK9/TK11). */
@@ -66,6 +68,7 @@
           ...(foldMenu ? [...foldMenu(p), 'separator' as const] : []),
           { label: 'Reveal in Finder', action: () => quiet(revealInFinder(p)) },
           { label: 'Copy Path', action: () => onCtxCopy(p) },
+          ...(onUsage ? [{ label: 'Index Usage…', action: () => onUsage(p) }] : []),
           ...(onPin ? [{ label: pinned ? 'Unpin' : 'Pin', action: () => onPin(p, !pinned) }] : []),
           'separator',
           { label: 'Rename…', action: () => onCtxRename(p, true) },
@@ -126,11 +129,15 @@
     onpointerdown={press}
     onclick={() => toggle(node.path)}
     oncontextmenu={openCtx}
+    title={node.path}
     aria-expanded={expanded}
   >
     <span class="tk-chev" class:tk-open={expanded}>›</span>
     <span class="dir-icon"><DirIcon size={13} /></span>
-    <span class="node-name truncate">{node.name}</span>
+    <span class="node-name truncate">{#each snippetParts(node.name, nameMarks) as part, k (k)}{#if part.hit}<span class="name-hit">{part.text}</span>{:else}{part.text}{/if}{/each}</span>
+    {#if dirHint}
+      <span class="dir-hint truncate">{dirHint}</span>
+    {/if}
   </button>
 {:else}
   <button
@@ -180,7 +187,7 @@
   .file-icon { display: flex; align-items: center; flex-shrink: 0; }
 
   .node-name { flex: 1; min-width: 0; }
-  .file-row:has(.dir-hint) .node-name { flex: 0 1 auto; }
+  .tree-row:has(.dir-hint) .node-name { flex: 0 1 auto; }
   /* The part of a file name that matches the search. */
   .name-hit { color: var(--accent, #007aff); font-weight: 600; }
   .file-row.selected .name-hit { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

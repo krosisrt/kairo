@@ -29,8 +29,27 @@
 //! }
 //! ```
 
+/// `println!` that never panics. The standard one does when stdout is gone (a
+/// closed terminal or pipe the app was started from), and in the GUI that ended
+/// the indexing thread: nothing new was indexed until the next launch.
+#[macro_export]
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        let _ = ::std::io::Write::write_fmt(&mut ::std::io::stdout(), format_args!("{}\n", format_args!($($arg)*)));
+    }};
+}
+
+/// `eprintln!` that never panics (see `say!`).
+#[macro_export]
+macro_rules! say_err {
+    ($($arg:tt)*) => {{
+        let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("{}\n", format_args!($($arg)*)));
+    }};
+}
+
 pub mod config;
 pub mod db;
+pub mod exclude;
 pub mod file_utils;
 pub mod find;
 pub mod indexer;
@@ -43,6 +62,8 @@ pub mod replace;
 pub mod search;
 pub mod symbols;
 pub mod syntax_scope;
+pub mod text;
+pub mod usage;
 pub mod watcher;
 
 // Convenience re-exports — the types most callers will need.

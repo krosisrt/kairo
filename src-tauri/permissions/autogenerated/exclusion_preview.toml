@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-exclusion-preview"
+description = "Enables the exclusion_preview command without any pre-configured scope."
+commands.allow = ["exclusion_preview"]
+
+[[permission]]
+identifier = "deny-exclusion-preview"
+description = "Denies the exclusion_preview command without any pre-configured scope."
+commands.deny = ["exclusion_preview"]

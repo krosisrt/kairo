@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Plus } from 'lucide-svelte';
+  import { Plus, Regex } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import {
     pickDirectory,
     getFolders, indexFolder, removeFolder, setFolderOrder, onIndexUpdated,
-    onIndexProgress, setConfigValue,
-    type AppConfig, type FolderEntry, type IndexProgress,
+    onIndexProgress, setIgnorePatterns, exclusionPreview,
+    type AppConfig, type FolderEntry, type IndexProgress, type SettingsPlace,
   } from '$lib/tauri';
 
   /* Common build/dependency directories — offered as one-click presets rather
@@ -17,16 +17,20 @@
 
   let progress = $state<IndexProgress | null>(null);
   import Checkbox from './Checkbox.svelte';
+  import IndexUsage from './IndexUsage.svelte';
+  import { countOf, formatBytes } from '$lib/indexUsage';
 
   // ── Indexed paths ────────────────────────────────────────────────────────
   // These operations hit the index directly and take effect immediately,
   // like every other setting in this window.
   let folders = $state<FolderEntry[]>([]);
+  let foldersLoaded = $state(false);
   let pathError = $state('');
   let busy = $state(false);
 
   async function reloadFolders() {
     try { folders = await getFolders(); } catch (e) { pathError = String(e); }
+    foldersLoaded = true;
   }
 
   onMount(() => {
@@ -43,30 +47,77 @@
     };
   });
 
-  // ── Ignore patterns ──────────────────────────────────────────────────────
+  // ── Left out of the index ────────────────────────────────────────────────
+  const REGEX = 're:';
   let newIgnore = $state('');
+  let newIsRegex = $state(false);
+  let ignoreError = $state('');
+  /** What the pattern being typed would take out. */
+  let preview = $state('');
 
   async function persistIgnores(list: string[]) {
     if (!draft) return;
-    draft.ignore_patterns = list;
-    try { draft = await setConfigValue('ignore_patterns', list.join('\n')); }
-    catch (e) { pathError = String(e); }
+    try {
+      // The rest of the draft may hold a change not saved yet (file types).
+      draft.ignore_patterns = (await setIgnorePatterns(list)).ignore_patterns;
+      ignoreError = '';
+    } catch (e) {
+      ignoreError = String(e);
+      throw e;
+    }
   }
 
-  function addIgnore(raw: string) {
-    if (!draft) return;
-    const parts = raw.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-    if (!parts.length) return;
-    const set = new Set(draft.ignore_patterns);
-    for (const p of parts) set.add(p);
-    persistIgnores([...set]);
-    newIgnore = '';
+  /** What is typed, as patterns: a regular expression may hold spaces and commas. */
+  function typed(raw: string): string[] {
+    const text = raw.trim();
+    if (!text) return [];
+    if (newIsRegex) return [REGEX + text];
+    return text.startsWith(REGEX) ? [text] : text.split(/[\s,]+/).filter(Boolean);
+  }
+
+  function addIgnore(patterns: string[]): Promise<void> {
+    if (!draft || !patterns.length) return Promise.resolve();
+    return persistIgnores([...new Set([...draft.ignore_patterns, ...patterns])]);
+  }
+
+  async function addTyped() {
+    try { await addIgnore(typed(newIgnore)); newIgnore = ''; } catch { /* shown below the field */ }
   }
 
   function removeIgnore(pattern: string) {
     if (!draft) return;
-    persistIgnores(draft.ignore_patterns.filter((p) => p !== pattern));
+    persistIgnores(draft.ignore_patterns.filter((p) => p !== pattern)).catch(() => {});
   }
+
+  $effect(() => {
+    const patterns = typed(newIgnore);
+    preview = '';
+    ignoreError = '';
+    if (!patterns.length) return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      try {
+        const all = await Promise.all(patterns.map(exclusionPreview));
+        if (stale) return;
+        const files = all.reduce((n, r) => n + r.files, 0);
+        const bytes = all.reduce((n, r) => n + r.bytes, 0);
+        preview = files
+          ? `Takes ${countOf(files, 'file')} (${formatBytes(bytes)}) out of the index.`
+          : 'Nothing in the index matches.';
+      } catch (e) {
+        if (!stale) ignoreError = String(e);
+      }
+    }, 250);
+    return () => { stale = true; clearTimeout(timer); };
+  });
+
+  // Asked to open at Index usage: from the sidebar's footer or a folder's menu.
+  // Once what is above it and its own rows are there, or it scrolls short of it.
+  let usageSection = $state<HTMLElement>();
+  let usageLoaded = $state(false);
+  $effect(() => {
+    if (place?.usage && draft && foldersLoaded && usageLoaded && usageSection) usageSection.scrollIntoView({ block: 'start' });
+  });
 
   const unusedSuggestions = $derived(
     SUGGESTED_IGNORES.filter((s) => !(draft?.ignore_patterns ?? []).includes(s))
@@ -150,8 +201,10 @@
   interface Props {
     /** Config draft, loaded from `get_config`; null until it arrives. */
     draft: AppConfig | null;
+    /** Where the window was asked to open. */
+    place?: SettingsPlace | null;
   }
-  let { draft = $bindable() }: Props = $props();
+  let { draft = $bindable(), place = null }: Props = $props();
 
   let newExt = $state('');
 
@@ -234,8 +287,8 @@
         </div>
         <p class="hint sub">
           Files and folders whose name starts with a dot, like <code>.github</code> or
-          <code>.gitignore</code>, shown dimmed. <code>.env</code> files are shown even where
-          <code>.gitignore</code> lists them, but like private keys they are listed by name only:
+          <code>.gitignore</code>, shown dimmed. <code>.env</code> files,
+          like private keys, are listed by name only:
           their contents are never stored in the index or searched. Also View › Show Hidden Files (⌘⇧.).
         </p>
       {:else}
@@ -302,26 +355,45 @@
     </div>
   </section>
 
-  <!-- ── Ignore patterns ───────────────────────────────────── -->
+  <!-- ── What takes the space ──────────────────────────────── -->
+  <section bind:this={usageSection}>
+    <h3 class="section-title">Index usage</h3>
+    <div class="section-body">
+      <p class="hint">What takes the space in the index. Exclude what you never search: build output, test results, copies.</p>
+      <IndexUsage
+        roots={folders.map((f) => f.path)}
+        folder={place?.folder}
+        bind:loaded={usageLoaded}
+        onexclude={(pattern) => addIgnore([pattern]).catch(() => {})}
+      />
+    </div>
+  </section>
+
+  <!-- ── Left out ──────────────────────────────────────────── -->
   <section>
-    <h3 class="section-title">Ignored during indexing</h3>
+    <h3 class="section-title">Excluded from the index</h3>
     <div class="section-body">
       <p class="hint">
-        Directories and globs skipped while scanning, on top of any
-        <code>.gitignore</code> already in the folder. Excluding build output keeps
-        scans fast and stops the file watcher re-indexing on every build.
+        Folders and files left out, by name or pattern: <code>node_modules</code>, <code>.next-*</code>,
+        <code>*.bak</code>. With <code>.*</code> on, a regular expression matched anywhere in the path inside
+        the indexed folder: <code>^logs/2025-\d\d/</code>. A <code>.gitignore</code> has no say.
       </p>
 
       {#if draft}
         <div class="chips">
           {#each draft.ignore_patterns as pattern (pattern)}
             <span class="chip">
-              <span class="chip-label">{pattern}</span>
+              {#if pattern.startsWith(REGEX)}
+                <span class="chip-kind" title="Regular expression">.*</span>
+                <span class="chip-label">{pattern.slice(REGEX.length)}</span>
+              {:else}
+                <span class="chip-label">{pattern}</span>
+              {/if}
               <button class="chip-x" title="Remove" onclick={() => removeIgnore(pattern)}>&times;</button>
             </span>
           {/each}
           {#if draft.ignore_patterns.length === 0}
-            <span class="hint">Nothing ignored — everything under each path is scanned.</span>
+            <span class="hint">Nothing excluded.</span>
           {/if}
         </div>
 
@@ -329,7 +401,7 @@
           <div class="suggest-row">
             <span class="suggest-label">Common:</span>
             {#each unusedSuggestions as s (s)}
-              <button class="chip chip--add" title="Ignore {s}" onclick={() => addIgnore(s)}>
+              <button class="chip chip--add" title="Exclude {s}" onclick={() => void addIgnore([s]).catch(() => {})}>
                 <span class="chip-plus"><Plus size={11} /></span>
                 <span class="chip-label">{s}</span>
               </button>
@@ -338,15 +410,33 @@
         {/if}
 
         <div class="add-row">
+          <button
+            class="tk-icon-btn"
+            class:tk-on={newIsRegex}
+            aria-pressed={newIsRegex}
+            aria-label="Regular expression"
+            title="Regular expression"
+            onclick={() => (newIsRegex = !newIsRegex)}
+          ><Regex size={14} /></button>
           <input
             type="text"
             class="text-input"
-            placeholder="Add pattern (e.g. node_modules, *.bak) — Enter to add"
+            class:mono={newIsRegex}
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            placeholder={newIsRegex ? 'Add regular expression (e.g. \\.next-[a-z0-9]+/)' : 'Add pattern (e.g. node_modules, *.bak)'}
             bind:value={newIgnore}
-            onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addIgnore(newIgnore); } }}
+            onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addTyped(); } }}
           />
-          <button class="add-btn" onclick={() => addIgnore(newIgnore)}>Add</button>
+          <button class="add-btn" disabled={!newIgnore.trim() || !!ignoreError} onclick={addTyped}>Add</button>
         </div>
+        {#if ignoreError}
+          <p class="path-error">{ignoreError}</p>
+        {:else}
+          <!-- Always there: it is the page's last line, and would show below the fold. -->
+          <p class="hint status" role="status">{preview}</p>
+        {/if}
       {/if}
     </div>
   </section>
@@ -404,6 +494,7 @@
     line-height: 1.6;
   }
   .hint.sub { margin-top: -2px; }
+  .hint.status { min-height: 1.6em; }
   .hint code {
     font-family: var(--font-mono, monospace);
     font-size: 0.9em;
@@ -436,6 +527,7 @@
      page reacts the same way to the pointer. */
   .chip:hover { border-color: var(--accent); }
   .chip-label { font-family: var(--font-mono, monospace); font-size: 0.92em; }
+  .chip-kind { font-family: var(--font-mono, monospace); font-size: 0.85em; color: var(--accent); }
   .chip-x {
     display: flex;
     align-items: center;
@@ -500,6 +592,8 @@
     outline: none;
   }
   .text-input:focus { border-color: var(--accent); }
+
+  .text-input.mono { font-family: var(--font-mono, monospace); }
 
   .add-btn {
     flex-shrink: 0;

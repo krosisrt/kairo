@@ -281,7 +281,7 @@ fn hidden_tree() -> TempDir {
     write_file(d, ".github/workflows/ci.yml", "on: push");
     write_file(&d.join("app"), ".env.local", "DB_PASSWORD=swordfish");
     write_file(&d.join("secret-stuff"), ".env", "IGNORED=1");
-    // `.ignore` applies outside a git repository too (`.gitignore` needs one).
+    // `.ignore` applies everywhere; `.gitignore` nowhere.
     write_file(d, ".ignore", ".env*\n!.env.example\nsecret-stuff/\n");
     dir
 }
@@ -342,4 +342,113 @@ fn a_watcher_change_to_an_ignored_env_file_is_picked_up() {
     let changes = indexer::index_paths(&mut conn, &roots, &[new_env.clone()], &cfg).unwrap();
     assert!(indexed(&conn, dir.path()).contains(&"app/.env.test".to_string()), "{:?}", changes.upserted.len());
     assert!(indexed(&conn, dir.path()).contains(&"app/.env.local".to_string()), "its sibling stays");
+}
+
+/// A script's output in a repository that ignores it is listed like any file;
+/// the built-in skipped folders, `.ignore` and the user's patterns still apply.
+#[test]
+fn gitignore_does_not_hide_files() {
+    let dir = TempDir::new().unwrap();
+    let d = dir.path();
+    for sub in [".git/info", "out", "target", "mine"] {
+        std::fs::create_dir_all(d.join(sub)).unwrap();
+    }
+    write_file(d, ".gitignore", "*.conf\nout/\n");
+    write_file(&d.join(".git/info"), "exclude", "local.md\n");
+    write_file(d, ".ignore", "private.md\n");
+    write_file(d, "notes.md", "plain");
+    write_file(d, "local.md", "excluded from git");
+    write_file(d, "private.md", "left out by .ignore");
+    write_file(&d.join("out"), "report.md", "generated");
+    write_file(&d.join("target"), "built.md", "build output");
+    write_file(&d.join("mine"), "x.md", "left out by a pattern");
+    let cfg = IndexConfig { ignore_patterns: vec!["mine".to_string()], ..IndexConfig::default() };
+    let (_db_file, mut conn) = test_db();
+    indexer::index_folder(&mut conn, d, &cfg).unwrap();
+    assert_eq!(indexed(&conn, d), vec!["local.md", "notes.md", "out/report.md"]);
+
+    // Created while the folder is watched.
+    let conf = write_file(d, "peer.conf", "generated");
+    indexer::index_paths(&mut conn, &[d.to_path_buf()], &[conf], &cfg).unwrap();
+    assert_eq!(indexed(&conn, d), vec!["local.md", "notes.md", "out/report.md", "peer.conf"]);
+}
+
+/// An excluded folder goes at the next scan, stays out when it changes, and
+/// comes back when the rule goes.
+#[test]
+fn excluded_paths_leave_the_index() {
+    let dir = TempDir::new().unwrap();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join(".next-e2e/x")).unwrap();
+    std::fs::create_dir_all(d.join("logs/2025-03")).unwrap();
+    write_file(d, "kept.md", "plain");
+    let built = write_file(&d.join(".next-e2e/x"), "a.md", "built");
+    let old = write_file(&d.join("logs/2025-03"), "b.md", "old");
+    let all = IndexConfig { show_hidden: true, ..IndexConfig::default() };
+    let some = IndexConfig {
+        ignore_patterns: vec![".next-*".into(), r"re:^logs/2025-\d{2}$".into(), "re:(".into()],
+        ..all.clone()
+    };
+    let (_db_file, mut conn) = test_db();
+    indexer::index_folder(&mut conn, d, &all).unwrap();
+    assert_eq!(indexed(&conn, d).len(), 3);
+    indexer::index_folder(&mut conn, d, &some).unwrap();
+    assert_eq!(indexed(&conn, d), vec!["kept.md"]);
+    indexer::index_paths(&mut conn, &[d.to_path_buf()], &[built, old], &some).unwrap();
+    assert_eq!(indexed(&conn, d), vec!["kept.md"]);
+    indexer::index_folder(&mut conn, d, &all).unwrap();
+    assert_eq!(indexed(&conn, d).len(), 3);
+}
+
+/// Printing to a closed pipe used to panic, which ended the GUI's indexing thread.
+#[test]
+fn indexing_survives_a_closed_stdout() {
+    let data = TempDir::new().unwrap();
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "notes.md", "plain");
+    let closed = || {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        writer
+    };
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_oculus"))
+        .arg("index")
+        .arg(dir.path())
+        .env("OCULUS_DATA_DIR", data.path())
+        .env("HOME", data.path())
+        .stdout(closed())
+        .stderr(closed())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+    let conn = db::open(&data.path().join("index.db")).unwrap();
+    let files: u64 = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0)).unwrap();
+    assert_eq!(files, 1);
+}
+
+/// An indexed folder missing at first (an unplugged drive) is watched once it is there.
+#[test]
+fn a_folder_that_appears_later_is_watched() {
+    use std::time::Duration;
+    let parent = TempDir::new().unwrap();
+    let root = parent.path().canonicalize().unwrap().join("drive");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let roots = vec![root.clone()];
+    oculus::watcher::spawn(move || roots.clone(), IndexConfig::default, move |paths| {
+        let _ = tx.send(paths);
+    });
+    let wait_for = |path: &Path| {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while std::time::Instant::now() < until {
+            if rx.recv_timeout(Duration::from_millis(500)).is_ok_and(|ps| ps.iter().any(|p| p == path)) {
+                return true;
+            }
+        }
+        false
+    };
+    std::thread::sleep(Duration::from_millis(1500));
+    std::fs::create_dir(&root).unwrap();
+    assert!(wait_for(&root), "the folder is reported whole once it is back");
+    let file = write_file(&root, "new.conf", "x");
+    assert!(wait_for(&file), "and what is created in it afterwards");
 }

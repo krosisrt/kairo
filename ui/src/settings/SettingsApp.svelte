@@ -6,8 +6,8 @@
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
   import {
     getConfig, setAppTheme, setAllowedExtensions, setCheckUpdates, setIndexExtensionless, setShowHidden, SETTINGS_CHANGED,
-    SHOW_HIDDEN_CHANGED,
-    type AppConfig,
+    SHOW_HIDDEN_CHANGED, onSettingsShow,
+    type AppConfig, type SettingsPlace,
   } from '$lib/tauri';
   import { PALETTE } from '$lib/palette';
   import { applyTheme } from '$lib/theme';
@@ -33,7 +33,10 @@
   ];
   const ABOUT: Entry = { id: 'about', label: 'About', icon: icon(Info) };
 
-  let activeSection = $state('general');
+  /** Where the window was asked to open (`open_settings_window`). */
+  let place = $state<SettingsPlace | null>((window as { __SETTINGS_SHOW__?: SettingsPlace }).__SETTINGS_SHOW__ ?? null);
+  // svelte-ignore state_referenced_locally
+  let activeSection = $state(place?.section ?? 'general');
   /** Open reference modal inside the Highlights tab (see HighlightsSection). */
   let hlReference = $state<null | 'palette' | 'languages'>(null);
   // Loaded up front (not only in onMount) so the first paint and the native
@@ -78,6 +81,7 @@
     void loadCustomSchemes();
     getConfig().then(c => { cfgDraft = c; cfgInitial = c; }).catch(() => {});
     // View › Show Hidden Files, flipped while this window is open.
+    await onSettingsShow((p) => { place = p; activeSection = p.section; });
     const { listen } = await import('@tauri-apps/api/event');
     await listen<boolean>(SHOW_HIDDEN_CHANGED, (e) => {
       if (cfgInitial) cfgInitial = { ...cfgInitial, show_hidden: e.payload };
@@ -214,7 +218,7 @@
       {:else if id === 'general'}
         <GeneralSection bind:draft bind:config={cfgDraft} />
       {:else if id === 'files'}
-        <FilesSection bind:draft={cfgDraft} />
+        <FilesSection bind:draft={cfgDraft} {place} />
       {:else if id === 'highlights'}
         <HighlightsSection bind:draft bind:reference={hlReference} onpickrequest={handlePickRequest} />
       {:else if id === 'tools'}

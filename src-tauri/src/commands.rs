@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use oculus::{config, db, file_utils, find, locate, search, symbols, AppConfig};
+use oculus::{config, db, file_utils, find, locate, search, symbols, usage, AppConfig};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::indexing::{IndexWorker, Job};
@@ -28,7 +28,7 @@ fn persist_grants(state: &AppState) {
         cfg.granted_paths = granted;
         cfg.read_granted_paths = read_granted;
         if let Err(e) = cfg.save() {
-            eprintln!("could not save granted paths: {e}");
+            oculus::say_err!("could not save granted paths: {e}");
         }
     }
 }
@@ -438,9 +438,10 @@ pub fn set_folder_order(
     Ok(())
 }
 
+/// View › Refresh Index: scan every indexed folder now.
 #[tauri::command]
 pub fn reindex_all(app_handle: AppHandle) -> Result<(), String> {
-    worker(&app_handle).submit(Job::All);
+    worker(&app_handle).submit(Job::Refresh);
     Ok(())
 }
 
@@ -1293,21 +1294,29 @@ fn recipe_candidates(
             let roots = indexed_roots(conn)?;
             let filter = find::PathFilter::new(&args.include, &args.exclude, &roots).map_err(|e| e.to_string())?;
             let mut stmt = conn
-                .prepare("SELECT f.path, i.content FROM files f JOIN file_index i ON i.rowid = f.id ORDER BY f.path")
+                .prepare("SELECT id, path FROM files ORDER BY path")
                 .map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
                 .map_err(|e| e.to_string())?;
-            for (path, content) in rows.filter_map(|r| r.ok()) {
-                if !filter.allows(&path) {
-                    continue;
-                }
+            let files: Vec<(i64, String)> =
+                rows.filter_map(|r| r.ok()).filter(|(_, path)| filter.allows(path)).collect();
+            oculus::text::for_each_chunk(
+                conn,
+                &files,
+                |(id, _)| *id,
                 // An open document is judged by its text now, not the index's copy.
-                let text = buffers.get(path.as_str()).copied().unwrap_or(content.as_str());
-                if oculus::recipe::touches(text, steps) {
-                    out.push(path);
-                }
-            }
+                |(_, path), content| {
+                    oculus::recipe::touches(buffers.get(path.as_str()).copied().unwrap_or(content.as_str()), steps)
+                },
+                |(_, path), touched| {
+                    if touched {
+                        out.push(path.clone());
+                    }
+                    true
+                },
+            )
+            .map_err(|e| e.to_string())?;
             Ok((out, None))
         }),
         FindScope::Folder { path } => {
@@ -2724,19 +2733,69 @@ pub fn set_config_value(
                 .parse()
                 .map_err(|_| "Value must be an integer".to_string())?;
         }
-        "ignore_patterns" => {
-            // Newline- or comma-separated; blank entries dropped.
-            app_cfg.ignore_patterns = value
-                .split(['\n', ','])
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-        }
         _ => return Err(format!("Unknown key: {key}")),
     }
     *app_cfg = app_cfg.clone().clamped();
     app_cfg.save().map_err(|e| e.to_string())?;
     Ok(ConfigDto::from_cfg(&app_cfg))
+}
+
+/// Replace what the user leaves out of the index, and scan again at once.
+#[tauri::command]
+pub fn set_ignore_patterns(
+    patterns: Vec<String>,
+    app_handle: AppHandle,
+    state: State<AppState>,
+) -> Result<ConfigDto, String> {
+    let mut app_cfg = state.app_cfg.lock().unwrap();
+    // One already there that can't be used doesn't stand in the way of the rest.
+    for p in patterns.iter().filter(|p| !app_cfg.ignore_patterns.contains(p)) {
+        oculus::exclude::check(p).map_err(|e| format!("{p}: {e}"))?;
+    }
+    app_cfg.ignore_patterns = patterns;
+    app_cfg.save().map_err(|e| e.to_string())?;
+    worker(&app_handle).submit(Job::Refresh);
+    Ok(ConfigDto::from_cfg(&app_cfg))
+}
+
+/// What takes the space in the index (see `oculus::usage`).
+#[tauri::command]
+pub async fn index_usage() -> Result<usage::Usage, String> {
+    blocking(|| {
+        with_read_conn(|conn| {
+            if !oculus::db::word_index_ready(conn) {
+                return Ok(usage::Usage { pending: true, ..Default::default() });
+            }
+            let load = || Ok(usage::overview(&usage::load(conn)?, &usage::roots(conn)?));
+            load().map_err(|e: anyhow::Error| e.to_string())
+        })
+    })
+    .await
+}
+
+/// The folders in `parent`, or the indexed folders, by their size in the index.
+#[tauri::command]
+pub async fn index_usage_folder(parent: Option<String>) -> Result<Vec<usage::Row>, String> {
+    blocking(move || {
+        with_read_conn(|conn| {
+            let load = || Ok(usage::children(&usage::load(conn)?, &usage::roots(conn)?, parent.as_deref()));
+            load().map_err(|e: anyhow::Error| e.to_string())
+        })
+    })
+    .await
+}
+
+/// What a pattern would leave out of the index, or why it can't be used.
+#[tauri::command]
+pub async fn exclusion_preview(pattern: String) -> Result<usage::Row, String> {
+    blocking(move || {
+        with_read_conn(|conn| {
+            let files = usage::load(conn).map_err(|e| e.to_string())?;
+            let roots = usage::roots(conn).map_err(|e| e.to_string())?;
+            usage::preview(&files, &roots, &pattern)
+        })
+    })
+    .await
 }
 
 // ---------------------------------------------------------------------------
@@ -2762,10 +2821,14 @@ pub fn start_watcher(handle: AppHandle) {
 
 /// Open the settings window, or raise it if it's already open (possibly behind
 /// the main window, or minimised). Created here rather than from the page so
-/// no webview needs the permission to create windows.
+/// no webview needs the permission to create windows. `show` is the place in
+/// it to open at (see `SettingsPlace` in ui/src/lib/tauri.ts).
 #[tauri::command]
-pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
+pub async fn open_settings_window(show: Option<serde_json::Value>, app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("settings") {
+        if let Some(show) = &show {
+            let _ = w.emit_to("settings", "settings-show", show);
+        }
         let _ = w.unminimize(); // no-op if it isn't minimised
         let _ = w.show();
         return w.set_focus().map_err(|e| e.to_string());
@@ -2785,6 +2848,11 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
     // reordering), so opt out here. The main window keeps it enabled — that
     // is how files are dropped onto panes.
     .disable_drag_drop_handler();
+    // JSON is a JavaScript expression, whatever the names in it.
+    let builder = match &show {
+        Some(show) => builder.initialization_script(format!("window.__SETTINGS_SHOW__ = {show};")),
+        None => builder,
+    };
     #[cfg(target_os = "macos")]
     let builder = builder
         .transparent(true)

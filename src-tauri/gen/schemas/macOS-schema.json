@@ -441,6 +441,12 @@
           "markdownDescription": "Enables the drop_tab_outside command without any pre-configured scope."
         },
         {
+          "description": "Enables the exclusion_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-exclusion-preview",
+          "markdownDescription": "Enables the exclusion_preview command without any pre-configured scope."
+        },
+        {
           "description": "Enables the file_mtimes command without any pre-configured scope.",
           "type": "string",
           "const": "allow-file-mtimes",
@@ -535,6 +541,18 @@
           "type": "string",
           "const": "allow-index-folder",
           "markdownDescription": "Enables the index_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the index_usage command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-index-usage",
+          "markdownDescription": "Enables the index_usage command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the index_usage_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-index-usage-folder",
+          "markdownDescription": "Enables the index_usage_folder command without any pre-configured scope."
         },
         {
           "description": "Enables the is_indexed_type command without any pre-configured scope.",
@@ -789,6 +807,12 @@
           "markdownDescription": "Enables the set_folder_order command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_ignore_patterns command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-ignore-patterns",
+          "markdownDescription": "Enables the set_ignore_patterns command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_index_extensionless command without any pre-configured scope.",
           "type": "string",
           "const": "allow-set-index-extensionless",
@@ -975,6 +999,12 @@
           "markdownDescription": "Denies the drop_tab_outside command without any pre-configured scope."
         },
         {
+          "description": "Denies the exclusion_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-exclusion-preview",
+          "markdownDescription": "Denies the exclusion_preview command without any pre-configured scope."
+        },
+        {
           "description": "Denies the file_mtimes command without any pre-configured scope.",
           "type": "string",
           "const": "deny-file-mtimes",
@@ -1069,6 +1099,18 @@
           "type": "string",
           "const": "deny-index-folder",
           "markdownDescription": "Denies the index_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the index_usage command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-index-usage",
+          "markdownDescription": "Denies the index_usage command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the index_usage_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-index-usage-folder",
+          "markdownDescription": "Denies the index_usage_folder command without any pre-configured scope."
         },
         {
           "description": "Denies the is_indexed_type command without any pre-configured scope.",
@@ -1321,6 +1363,12 @@
           "type": "string",
           "const": "deny-set-folder-order",
           "markdownDescription": "Denies the set_folder_order command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_ignore_patterns command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-ignore-patterns",
+          "markdownDescription": "Denies the set_ignore_patterns command without any pre-configured scope."
         },
         {
           "description": "Denies the set_index_extensionless command without any pre-configured scope.",

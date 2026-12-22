@@ -100,7 +100,7 @@ pub fn run() {
             app.manage(windows::Session::load());
             for label in app.state::<windows::Session>().labels() {
                 if let Err(e) = windows::build(app.handle(), &label, windows::WindowInit::default()) {
-                    eprintln!("could not open window {label}: {e}");
+                    oculus::say_err!("could not open window {label}: {e}");
                 }
             }
             // The Dock icon's menu: New Window (macOS; nothing elsewhere).
@@ -203,6 +203,10 @@ pub fn run() {
             commands::reindex_all,
             commands::get_config,
             commands::set_config_value,
+            commands::set_ignore_patterns,
+            commands::index_usage,
+            commands::index_usage_folder,
+            commands::exclusion_preview,
             commands::set_allowed_extensions,
             commands::set_index_extensionless,
             commands::set_show_hidden,

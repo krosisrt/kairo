@@ -6,16 +6,17 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use ignore::overrides::{Override, OverrideBuilder};
 use ignore::WalkBuilder;
 use rayon::prelude::*;
 use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::config::IndexConfig;
+use crate::exclude::Excludes;
 use crate::file_utils::{self, FileKind};
 
 /// SQL condition: `path` is `?1` itself or anything below it. `'0'` is the
@@ -81,18 +82,18 @@ pub fn index_folder_with_progress(
     )?;
 
     let known = load_known(conn, folder)?;
-    let entries = walk(folder, folder, None, cfg);
-    println!("Found {} candidate files in {}", entries.len(), folder.display());
+    let entries = walk(folder, folder, None, cfg, &Arc::new(Excludes::new(folder, &cfg.ignore_patterns)));
+    say!("Found {} candidate files in {}", entries.len(), folder.display());
 
     let on_disk: HashSet<String> = entries.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     let purged = purge_missing(conn, &known, |p| !on_disk.contains(p))?;
     if !purged.is_empty() {
-        println!("Removed {} stale entries.", purged.len());
+        say!("Removed {} stale entries.", purged.len());
     }
 
     let pending = changed_files(&entries, &known);
     let written = ingest(conn, &pending, cfg, progress)?;
-    println!("Indexing complete — {} files updated.", written.len());
+    say!("Indexing complete — {} files updated.", written.len());
     Ok(written.len() + purged.len())
 }
 
@@ -102,7 +103,7 @@ pub fn index_folder_with_progress(
 /// A path that is gone takes its rows (and, for a folder, every row under it)
 /// with it; a folder is walked in full (one moved or copied in arrives as a
 /// single event); a file is looked at together with its folder's other files.
-/// The same ignore rules as a full scan apply (.gitignore, hidden files,
+/// The same ignore rules as a full scan apply (.ignore files, hidden files,
 /// ignored directories, the user's patterns), including those of the folders
 /// above it. Paths outside `roots` are ignored.
 pub fn index_paths(
@@ -141,11 +142,14 @@ pub fn index_paths(
     targets.sort_by(|a, b| a.1.cmp(&b.1));
     targets.dedup_by(|a, b| a.1 == b.1 && a.2 == b.2);
 
+    let mut rules: HashMap<PathBuf, Arc<Excludes>> = HashMap::new();
     for (root, target, depth) in targets {
-        if excluded_below(&root, &target, cfg) {
+        let excludes =
+            rules.entry(root.clone()).or_insert_with(|| Arc::new(Excludes::new(&root, &cfg.ignore_patterns)));
+        if excluded_below(&root, &target, cfg, excludes) {
             continue;
         }
-        let entries = walk(&root, &target, depth, cfg);
+        let entries = walk(&root, &target, depth, cfg, excludes);
         let known = load_known(conn, &target)?;
         let on_disk: HashSet<String> = entries.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         // Rows in the walked area that the walk didn't find: deleted, or no
@@ -211,7 +215,7 @@ pub fn reindex_with_progress(
     };
 
     if folders.is_empty() {
-        println!("No indexed folders found. Use `oculus index <folder>` first.");
+        say!("No indexed folders found. Use `oculus index <folder>` first.");
         return Ok(0);
     }
 
@@ -219,10 +223,10 @@ pub fn reindex_with_progress(
     for folder in folders {
         let path = PathBuf::from(&folder);
         if path.exists() {
-            println!("Re-indexing: {}", folder);
+            say!("Re-indexing: {}", folder);
             changed += index_folder_with_progress(conn, &path, cfg, progress)?;
         } else {
-            println!("Skipping {} (folder no longer exists)", folder);
+            say!("Skipping {} (folder no longer exists)", folder);
         }
     }
     Ok(changed)
@@ -230,53 +234,37 @@ pub fn reindex_with_progress(
 
 /// Walk `folder` and return paths of all eligible, non-ignored files.
 pub fn collect_entries(folder: &Path, cfg: &IndexConfig) -> Vec<PathBuf> {
-    walk(folder, folder, None, cfg)
+    walk(folder, folder, None, cfg, &Arc::new(Excludes::new(folder, &cfg.ignore_patterns)))
 }
 
 // ---------------------------------------------------------------------------
 // Walking
 // ---------------------------------------------------------------------------
 
-fn user_overrides(root: &Path, cfg: &IndexConfig) -> Option<Override> {
-    if cfg.ignore_patterns.is_empty() {
-        return None;
-    }
-    let mut ob = OverrideBuilder::new(root);
-    for pattern in &cfg.ignore_patterns {
-        // Prefix with '!' to mark as an exclusion rule.
-        if let Err(e) = ob.add(&format!("!{pattern}")) {
-            eprintln!("Warning: invalid ignore pattern {pattern:?}: {e}");
-        }
-    }
-    ob.build().ok()
-}
-
 /// Eligible files at or below `target`, which lies inside the indexed folder
 /// `root`, down to `depth` levels below `target` (all of them when None).
 ///
 /// The walk always starts at `root` and only descends along the way to
 /// `target`, so rules that apply above `target` still apply: a folder ignored
-/// by `root/.gitignore`, a hidden folder (unless hidden files are shown), a
+/// by `root/.ignore`, a hidden folder (unless hidden files are shown), a
 /// built-in ignored directory or a user pattern excludes everything inside it,
 /// exactly as in a full scan.
-/// Respects .gitignore / .ignore rules via the `ignore` crate.
+/// Respects .ignore files via the `ignore` crate; .gitignore has no say.
 ///
 /// With hidden files shown, the `.env` files of every folder walked come too,
-/// even where `.gitignore` lists them (it nearly always does): they are what
+/// even where `.ignore` lists them: they are what
 /// people want to see. A `.env` inside an ignored folder stays out.
-fn walk(root: &Path, target: &Path, depth: Option<usize>, cfg: &IndexConfig) -> Vec<PathBuf> {
-    let overrides = user_overrides(root, cfg);
+fn walk(root: &Path, target: &Path, depth: Option<usize>, cfg: &IndexConfig, excludes: &Arc<Excludes>) -> Vec<PathBuf> {
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(!cfg.show_hidden) // skip hidden files/dirs unless asked for
-        .git_ignore(true)   // respect .gitignore
-        .git_global(true)   // respect global gitignore
-        .git_exclude(true)  // respect .git/info/exclude
+        // Git's rules say what to commit, not what to look at: a script's output
+        // is often ignored, and would never show (owner, 2026-12-22).
+        .git_ignore(false)
+        .git_global(false)
+        .git_exclude(false)
         .ignore(true)       // respect .ignore files
         .follow_links(false);
-    if let Some(ov) = &overrides {
-        builder.overrides(ov.clone());
-    }
     let target_depth = target.strip_prefix(root).map(|r| r.components().count()).unwrap_or(0);
     if let Some(d) = depth {
         builder.max_depth(Some(target_depth + d));
@@ -285,6 +273,8 @@ fn walk(root: &Path, target: &Path, depth: Option<usize>, cfg: &IndexConfig) -> 
     // Prune at traversal time: filter_entry stops the walker descending into a
     // rejected directory, so its whole subtree is skipped.
     let target_owned = target.to_path_buf();
+    let root_owned = root.to_path_buf();
+    let rules = Arc::clone(excludes);
     builder.filter_entry(move |e| {
         let name = e.file_name().to_string_lossy();
         if file_utils::is_ignored_dir(&name) {
@@ -292,7 +282,11 @@ fn walk(root: &Path, target: &Path, depth: Option<usize>, cfg: &IndexConfig) -> 
         }
         // Only the way down to the target, and what's inside it.
         let p = e.path();
-        p.starts_with(&target_owned) || target_owned.starts_with(p)
+        if !p.starts_with(&target_owned) && !target_owned.starts_with(p) {
+            return false;
+        }
+        let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+        !p.strip_prefix(&root_owned).is_ok_and(|rel| rules.matches(p, rel, is_dir))
     });
 
     let mut files = Vec::new();
@@ -325,7 +319,7 @@ fn walk(root: &Path, target: &Path, depth: Option<usize>, cfg: &IndexConfig) -> 
                 if !file_utils::is_env_name(&name.to_string_lossy())
                     || !entry.file_type().is_ok_and(|t| t.is_file())
                     || found.contains(&path)
-                    || overrides.as_ref().is_some_and(|ov| ov.matched(&path, false).is_ignore())
+                    || path.strip_prefix(root).is_ok_and(|rel| excludes.matches(&path, rel, false))
                 {
                     continue;
                 }
@@ -337,14 +331,14 @@ fn walk(root: &Path, target: &Path, depth: Option<usize>, cfg: &IndexConfig) -> 
 }
 
 /// A cheap pre-check for watcher paths: inside a built-in ignored directory
-/// below `root`, or a hidden one while hidden files aren't shown, nothing is
+/// below `root`, one the user excludes, or a hidden one while hidden files aren't shown, nothing is
 /// ever indexed — skip the walk.
-fn excluded_below(root: &Path, path: &Path, cfg: &IndexConfig) -> bool {
+fn excluded_below(root: &Path, path: &Path, cfg: &IndexConfig, excludes: &Excludes) -> bool {
     let Ok(rel) = path.strip_prefix(root) else { return true };
     rel.components().any(|c| {
         let name = c.as_os_str().to_string_lossy();
         (!cfg.show_hidden && file_utils::is_hidden_name(&name)) || file_utils::is_ignored_dir(&name)
-    })
+    }) || excludes.covers_file(root, path)
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +397,8 @@ struct IngestedFile {
     kind: FileKind,
     /// None means the file is a large log — store metadata only, skip FTS.
     content: Option<String>,
+    /// The same, compressed for storing (see `text`).
+    packed: Option<Vec<u8>>,
     /// Its definitions, for a code file (see `symbols`).
     symbols: Vec<crate::symbols::Symbol>,
 }
@@ -419,7 +415,10 @@ fn read_file(p: &Pending, cfg: &IndexConfig) -> Option<IngestedFile> {
     } else {
         std::fs::read(&p.path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     };
-    // Parsed here, on the reading threads, rather than while writing.
+    // Parsed and packed here, on the reading threads, rather than while writing.
+    let packed = content.as_deref().and_then(|text| crate::text::pack(text).ok());
+    // (A text that can't be stored can't be checked for a match either.)
+    let content = content.filter(|_| packed.is_some());
     let symbols = content
         .as_deref()
         .map(|text| crate::symbols::index_symbols(&p.path.to_string_lossy(), text))
@@ -430,6 +429,7 @@ fn read_file(p: &Pending, cfg: &IndexConfig) -> Option<IngestedFile> {
         size: p.size,
         kind,
         content,
+        packed,
         symbols,
     })
 }
@@ -449,6 +449,10 @@ fn ingest(
     if total == 0 {
         progress(0, 0);
         return Ok(Vec::new());
+    }
+    // A database from before schema v9 is converted before it is written to.
+    if !crate::db::word_index_ready(conn) {
+        rebuild_word_index(conn, &mut |_, _| {})?;
     }
     let mut written = Vec::new();
     let mut done = 0usize;
@@ -525,6 +529,7 @@ fn write_batch(conn: &mut Connection, files: Vec<IngestedFile>) -> Result<Vec<Fi
             if *had_row {
                 drop_text.execute([id])?;
                 drop_grams.execute([id])?;
+                crate::text::remove(&tx, *id)?;
             }
         }
 
@@ -532,7 +537,8 @@ fn write_batch(conn: &mut Connection, files: Vec<IngestedFile>) -> Result<Vec<Fi
         let mut add_text = tx.prepare_cached("INSERT INTO file_index (rowid, content) VALUES (?1, ?2)")?;
         let mut add_grams = tx.prepare_cached("INSERT INTO file_trigram (rowid, content) VALUES (?1, ?2)")?;
         for (id, _, f) in &written {
-            if let Some(text) = &f.content {
+            if let (Some(text), Some(packed)) = (&f.content, &f.packed) {
+                crate::text::put(&tx, *id, text.len(), packed)?;
                 add_text.execute(rusqlite::params![id, text])?;
                 add_grams.execute(rusqlite::params![id, text])?;
             }
@@ -543,41 +549,48 @@ fn write_batch(conn: &mut Connection, files: Vec<IngestedFile>) -> Result<Vec<Fi
     Ok(rows)
 }
 
-/// Give the word index its schema-v7 form (no 3-character prefix index; see
-/// `db`): its text is copied into a new table a batch at a time, in rowid
-/// order, and the two are swapped at the end, so search goes on meanwhile.
-/// Started over from scratch if it was interrupted. Reports `(done, total)`.
+/// Give the word index and the files' text their schema-v9 form (see `db` and
+/// `text`): the text is packed into `file_text` and indexed anew into a second
+/// table, a batch at a time in rowid order, and the two are swapped at the end,
+/// so search goes on meanwhile. Started over from scratch if it was
+/// interrupted. Reports `(done, total)`.
 pub fn rebuild_word_index(conn: &mut Connection, progress: &mut dyn FnMut(usize, usize)) -> Result<()> {
     let total: usize = conn.query_row("SELECT COUNT(*) FROM file_index", [], |r| r.get::<_, i64>(0))? as usize;
     conn.execute_batch(&format!(
-        "DROP TABLE IF EXISTS file_index_v7; CREATE VIRTUAL TABLE file_index_v7 USING fts5({});",
+        "DROP TABLE IF EXISTS file_index_v9; CREATE VIRTUAL TABLE file_index_v9 USING fts5({});
+         DELETE FROM file_text;",
         crate::db::WORD_INDEX_COLUMNS
     ))?;
     let mut last: i64 = 0;
     let mut done = 0usize;
     loop {
         let tx = conn.transaction()?;
-        let upto: Option<i64> = tx.query_row(
-            "SELECT max(rowid) FROM (SELECT rowid FROM file_index WHERE rowid > ?1 ORDER BY rowid LIMIT ?2)",
-            rusqlite::params![last, (WRITE_BATCH * 4) as i64],
-            |r| r.get(0),
-        )?;
-        let Some(upto) = upto else {
+        let batch: Vec<(i64, String)> = {
+            let mut stmt =
+                tx.prepare_cached("SELECT rowid, content FROM file_index WHERE rowid > ?1 ORDER BY rowid LIMIT ?2")?;
+            let rows = stmt.query_map(rusqlite::params![last, WRITE_BATCH as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let Some(&(upto, _)) = batch.last() else {
             tx.commit()?;
             break;
         };
-        let n = tx.execute(
-            "INSERT INTO file_index_v7 (rowid, content)
-             SELECT rowid, content FROM file_index WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid",
-            rusqlite::params![last, upto],
-        )?;
+        let packed: Vec<Vec<u8>> =
+            batch.par_iter().map(|(_, text)| crate::text::pack(text)).collect::<Result<_>>()?;
+        {
+            let mut add = tx.prepare_cached("INSERT INTO file_index_v9 (rowid, content) VALUES (?1, ?2)")?;
+            for ((id, text), data) in batch.iter().zip(&packed) {
+                crate::text::put(&tx, *id, text.len(), data)?;
+                add.execute(rusqlite::params![id, text])?;
+            }
+        }
         tx.commit()?;
         last = upto;
-        done += n;
+        done += batch.len();
         progress(done.min(total), total);
     }
     let tx = conn.transaction()?;
-    tx.execute_batch("DROP TABLE file_index; ALTER TABLE file_index_v7 RENAME TO file_index;")?;
+    tx.execute_batch("DROP TABLE file_index; ALTER TABLE file_index_v9 RENAME TO file_index;")?;
     crate::db::tune_fts(&tx)?;
     crate::db::set_word_index_ready(&tx, true)?;
     tx.commit()?;
@@ -588,21 +601,25 @@ pub fn rebuild_word_index(conn: &mut Connection, progress: &mut dyn FnMut(usize,
 /// index, a batch at a time, then mark it ready. For databases migrated to
 /// schema v5, whose substring index starts empty. Reports `(done, total)`.
 pub fn build_substring_index(conn: &mut Connection, progress: &mut dyn FnMut(usize, usize)) -> Result<()> {
-    let total: usize = conn.query_row("SELECT COUNT(*) FROM file_index", [], |r| r.get::<_, i64>(0))? as usize;
+    let total: usize = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get::<_, i64>(0))? as usize;
     let mut last: i64 = 0;
     let mut done = 0usize;
     loop {
         let tx = conn.transaction()?;
-        let batch: Vec<(i64, String)> = {
-            let mut stmt = tx.prepare_cached(
-                "SELECT rowid, content FROM file_index WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
-            )?;
-            let rows = stmt.query_map(rusqlite::params![last, WRITE_BATCH as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            rows.filter_map(|r| r.ok()).collect()
+        let ids: Vec<i64> = {
+            let mut stmt = tx.prepare_cached("SELECT id FROM files WHERE id > ?1 ORDER BY id LIMIT ?2")?;
+            let rows = stmt.query_map(rusqlite::params![last, WRITE_BATCH as i64], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
         };
-        if batch.is_empty() {
+        let Some(&page_end) = ids.last() else {
             tx.commit()?;
             break;
+        };
+        let mut batch: Vec<(i64, String)> = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if let Some(text) = crate::text::get(&tx, *id)? {
+                batch.push((*id, text));
+            }
         }
         {
             // Delete first: a row written since the build began is already in.
@@ -614,8 +631,8 @@ pub fn build_substring_index(conn: &mut Connection, progress: &mut dyn FnMut(usi
             }
         }
         tx.commit()?;
-        last = batch.last().map(|b| b.0).unwrap_or(last);
-        done += batch.len();
+        last = page_end;
+        done += ids.len();
         progress(done.min(total), total);
     }
     crate::db::set_substring_index_ready(conn, true)?;
@@ -638,11 +655,10 @@ pub fn build_symbol_index(conn: &mut Connection, progress: &mut dyn FnMut(usize,
         };
         let Some(&(page_end, _)) = page.last() else { break };
         let texts: Vec<(i64, String, String)> = {
-            let mut text_of = conn.prepare_cached("SELECT content FROM file_index WHERE rowid = ?1")?;
             page.iter()
                 .filter(|(_, path)| crate::symbols::Lang::from_path(path).is_some())
                 .filter_map(|(id, path)| {
-                    let text: String = text_of.query_row([id], |r| r.get(0)).ok()?;
+                    let text = crate::text::get(conn, *id).ok()??;
                     Some((*id, path.clone(), text))
                 })
                 .collect()
@@ -685,6 +701,7 @@ fn delete_ids(conn: &mut Connection, ids: impl Iterator<Item = i64>) -> Result<(
         for id in ids {
             drop_text.execute([id])?;
             drop_grams.execute([id])?;
+            crate::text::remove(&tx, id)?;
             drop_symbols.execute([id])?;
             drop_row.execute([id])?;
         }

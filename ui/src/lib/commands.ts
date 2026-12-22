@@ -26,6 +26,7 @@ export const COMMANDS: AppCommand[] = [
   { id: 'split', label: 'New Pane on the Right', menu: 'View', keys: '⌘\\' },
   { id: 'splitDown', label: 'New Pane Below', menu: 'View', keys: '⌘⇧\\' },
   { id: 'showHidden', label: 'Show Hidden Files', menu: 'View', keys: '⇧⌘.' },
+  { id: 'refresh', label: 'Refresh Index', menu: 'View', keys: '⌘R' },
   { id: 'closeColumn', label: 'Close Pane', menu: 'View' },
   { id: 'reopenClosed', label: 'Reopen Closed Tab', menu: 'View', keys: '⇧⌘T' },
   // Go

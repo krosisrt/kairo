@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// Increment this whenever a schema change requires migration (e.g. tokenizer change).
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 /// Open (or create) the SQLite database and initialise the schema.
 pub fn open(path: &Path) -> Result<Connection> {
@@ -131,7 +131,7 @@ fn apply_migrations(conn: &Connection, from_version: u32) -> Result<()> {
         // Mark all previously indexed files as needing a re-index by zeroing mtime.
         // This forces the incremental check to re-ingest them on the next run.
         conn.execute_batch("UPDATE files SET mtime = 0;")?;
-        eprintln!(
+        say_err!(
             "Note: FTS index upgraded (tokenizer changed). \
              Run `oculus reindex` to restore full-text search."
         );
@@ -159,12 +159,11 @@ fn apply_migrations(conn: &Connection, from_version: u32) -> Result<()> {
         // short `term*` queries search sends, and drops idx_files_path, which
         // duplicated the index SQLite already keeps for UNIQUE(path).
         //
-        // The content is copied across rather than re-read from disk, into the
-        // word index's current (v7) form straight away, so a database coming
-        // from v3 isn't rebuilt a second time by v7.
+        // The content is copied across rather than re-read from disk; v9 then
+        // gives it its current form.
         conn.execute_batch(&format!(
             "BEGIN;
-             CREATE VIRTUAL TABLE file_index_v4 USING fts5({WORD_INDEX_COLUMNS});
+             CREATE VIRTUAL TABLE file_index_v4 USING fts5(content, tokenize = 'unicode61 remove_diacritics 1');
              INSERT INTO file_index_v4 (rowid, content)
                  SELECT f.id, fi.content FROM file_index fi JOIN files f ON f.path = fi.path
                  ORDER BY f.id;
@@ -202,36 +201,36 @@ fn apply_migrations(conn: &Connection, from_version: u32) -> Result<()> {
         set_flag(conn, SYMBOLS_READY_KEY, empty)?;
     }
 
-    if from_version < 7 {
-        // v6 → v7: the word index drops its 3-character prefix index. Search
-        // stopped using it when the substring index arrived (terms of three or
-        // more characters go there), and it was a third of the word index's
-        // size and of its indexing time. Changing it means a new table: an
-        // empty one is simply replaced; a full one is rebuilt in the background
-        // from its own text (see `indexer::rebuild_word_index`).
-        let sql: String =
-            conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'file_index'", [], |r| r.get(0))?;
-        // Created by v4 from a v3 database: already in the current form.
-        let current = !sql.contains("'2 3'");
-        let empty: bool = conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM file_index)", [], |r| r.get(0))?;
-        if empty && !current {
-            conn.execute_batch(&format!(
-                "DROP TABLE file_index; CREATE VIRTUAL TABLE file_index USING fts5({WORD_INDEX_COLUMNS});"
-            ))?;
-        }
-        set_flag(conn, WORD_INDEX_READY_KEY, empty || current)?;
-    }
+    // (v6 → v7 dropped the word index's 3-character prefixes: v9 rebuilds it anyway.)
 
     if from_version < 8 {
         // v7 → v8: gentler merging of the full-text indexes' segments.
         tune_fts(conn)?;
     }
 
+    if from_version < 9 {
+        // v8 → v9: the files' text moves out of the word index into its own
+        // table, compressed (see `text`), and the word index keeps only which
+        // files a word is in, not where: nothing asked it for more, and the
+        // positions were most of its size. An empty index is simply replaced;
+        // a full one is converted in the background, from its own text (see
+        // `indexer::rebuild_word_index`), search reading the old form meanwhile.
+        conn.execute_batch(crate::text::TABLE_SQL)?;
+        let empty: bool = conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM file_index)", [], |r| r.get(0))?;
+        if empty {
+            conn.execute_batch(&format!(
+                "DROP TABLE file_index; CREATE VIRTUAL TABLE file_index USING fts5({WORD_INDEX_COLUMNS});"
+            ))?;
+            tune_fts(conn)?;
+        }
+        set_flag(conn, WORD_INDEX_READY_KEY, empty)?;
+    }
+
     Ok(())
 }
 
 /// Give back the space of pages left free — by a dropped table (the word
-/// index's v7 rebuild), a removed folder — once there is enough of it: at
+/// index's rebuild), a removed folder — once there is enough of it: at
 /// least `min_free_bytes`, and a fifth of the file. SQLite reuses free pages
 /// but never shrinks the file on its own. Returns whether it vacuumed.
 pub fn reclaim_free_space(conn: &Connection, min_free_bytes: u64) -> Result<bool> {
@@ -257,12 +256,14 @@ pub fn tune_fts(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Column spec of the word index (schema v7): prefix queries are only sent for
-/// terms of one or two characters.
-pub const WORD_INDEX_COLUMNS: &str = "content, tokenize = 'unicode61 remove_diacritics 1', prefix = '2'";
+/// Column spec of the word index (schema v9): which files a word is in, with no
+/// positions and no text of its own (see `text`). Prefix queries are only sent
+/// for terms of one or two characters.
+pub const WORD_INDEX_COLUMNS: &str = "content, tokenize = 'unicode61 remove_diacritics 1', prefix = '2', \
+     detail = 'none', content = '', contentless_delete = 1";
 
-/// schema_meta key: '1' once the word index has its v7 form.
-pub const WORD_INDEX_READY_KEY: &str = "word_index_v7";
+/// schema_meta key: '1' once the word index and the text have their v9 form.
+pub const WORD_INDEX_READY_KEY: &str = "word_index_v9";
 
 pub fn word_index_ready(conn: &Connection) -> bool {
     flag(conn, WORD_INDEX_READY_KEY)
