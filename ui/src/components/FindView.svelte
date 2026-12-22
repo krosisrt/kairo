@@ -1006,7 +1006,7 @@
     border: none;
     background: none;
     padding: 0;
-    color: var(--accent, #007aff);
+    color: var(--accent-line, #007aff);
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
@@ -1095,7 +1095,7 @@
     color: var(--orange, #ff9500);
     flex-shrink: 0;
   }
-  .tag.open { color: var(--accent, #007aff); }
+  .tag.open { color: var(--accent-line, #007aff); }
 
   .ln {
     flex-shrink: 0;

@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'url';
@@ -30,6 +31,9 @@ export default defineConfig(async () => ({
 
   // Use env variables that Tauri injects at build time.
   envPrefix: ['VITE_', 'TAURI_'],
+
+  // Tests read stylesheets as they are: by default Vitest hands over empty ones, even with ?raw.
+  test: { css: true },
 
   build: {
     // Tauri uses Chromium on macOS — target a modern baseline.

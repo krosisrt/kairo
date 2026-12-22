@@ -82,6 +82,7 @@ fn main() {
             "read_file_content",
             "follow_read",
             "file_mtimes",
+            "recent_files",
             "read_image",
             "save_file_content",
             "save_file_as",

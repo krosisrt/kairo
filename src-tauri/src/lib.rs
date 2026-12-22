@@ -180,6 +180,7 @@ pub fn run() {
             commands::read_file_content,
             commands::follow_read,
             commands::file_mtimes,
+            commands::recent_files,
             commands::read_image,
             commands::save_file_content,
             commands::save_file_as,

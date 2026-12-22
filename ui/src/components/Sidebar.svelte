@@ -6,6 +6,7 @@
   import { DEFAULT_SETTINGS } from '$lib/settings';
   import FileTree from './FileTree.svelte';
   import PinnedSection from './PinnedSection.svelte';
+  import RecentSection from './RecentSection.svelte';
   import { pinAt, unpin } from '$lib/pins';
   import ReferencesPanel from './ReferencesPanel.svelte';
   import FindView from './FindView.svelte';
@@ -243,6 +244,20 @@
       roots={folders.map((f) => f.path)}
       {selectedPath}
       {relativeDir}
+      onOpen={(p) => onSelect(p)}
+      onPins={(list) => onPins?.(list)}
+      onCopyPath={onCtxCopy}
+    />
+  {/if}
+  <!-- The newest files (OCU-62), when turned on in the settings. -->
+  {#if !isSearchMode && settings.showRecent}
+    <RecentSection
+      files={allFiles}
+      count={settings.recentCount}
+      folders={settings.recentFolders}
+      includeRepos={settings.recentRepos}
+      pins={pinned}
+      {selectedPath}
       onOpen={(p) => onSelect(p)}
       onPins={(list) => onPins?.(list)}
       onCopyPath={onCtxCopy}

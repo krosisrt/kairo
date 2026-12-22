@@ -448,7 +448,7 @@
   .pat { flex: 1; min-width: 0; border: none; background: none; color: var(--text-primary); font: var(--font-size-md) var(--font-mono); padding: 3px 0; outline: none; }
   .flag { font: 500 11px/1 var(--font-mono); padding: 4px 6px; border-radius: 5px; border: 1px solid var(--border-subtle); background: none; color: var(--text-secondary); cursor: pointer; }
   .flag.on { background: var(--accent); border-color: transparent; color: var(--text-selected); }
-  .spin { color: var(--accent); font-size: 10px; }
+  .spin { color: var(--accent-line); font-size: 10px; }
   .chip { font-size: var(--font-size-xs); padding: 3px 8px; border-radius: 99px; border: 1px solid var(--border-subtle); background: none; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
   .chip.on { background: var(--bg-item-hover); color: var(--text-primary); border-color: transparent; }
   .chip .m { margin-left: 3px; font-size: 10px; color: var(--text-secondary); }

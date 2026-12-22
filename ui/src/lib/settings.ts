@@ -3,6 +3,7 @@
  * Both the main window and the settings window import from here.
  */
 import { cleanPins } from './pins';
+import { DEFAULT_RECENT_FOLDERS, recentCountFrom, recentFoldersFrom } from './recent';
 import { DEFAULT_DIAGRAM_LOOKS, diagramLooksFrom, type DiagramLooks } from './diagramLooks';
 
 import { DEFAULT_ACCENT, DEFAULT_OPACITY, clampOpacity, clampStrength, opacityFromMaterial } from '@krosis/theme-kit';
@@ -31,6 +32,14 @@ export interface AppSettings {
   sidebarMaxWidth:     number;  // px, default 560
   treeSort:    'name' | 'size' | 'type' | 'modified';  // file tree sort field
   treeSortDir: 'asc' | 'desc';                         // sort direction
+  /** The Recent section: the newest files, by creation date (OCU-62; lib/recent.ts). */
+  showRecent: boolean;
+  /** How many it lists. */
+  recentCount: number;
+  /** Where it looks, with what is in them; `~` is the home folder. */
+  recentFolders: string[];
+  /** Files in git repositories too: a checkout makes them all new. */
+  recentRepos: boolean;
   toolbarPosition: 'top' | 'bottom';                   // content toolbar position
   /**
    * Collapse the document toolbar behind a ⋯ button once its buttons would take
@@ -200,6 +209,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarMaxWidth:     560,
   treeSort:    'name',
   treeSortDir: 'asc',
+  showRecent:    false,
+  recentCount:   8,
+  recentFolders: [...DEFAULT_RECENT_FOLDERS],
+  recentRepos:   false,
   toolbarPosition: 'top',
   toolbarCollapseThreshold: 25,
 
@@ -306,6 +319,8 @@ export function loadSettings(): AppSettings {
       if (!['off', 'logs', 'everywhere'].includes(merged.valueHints)) merged.valueHints = 'off';
       if (!Array.isArray(merged.pinnedTools)) merged.pinnedTools = [];
       merged.pinnedPaths = cleanPins(merged.pinnedPaths);
+      merged.recentCount = recentCountFrom(merged.recentCount);
+      merged.recentFolders = recentFoldersFrom(stored.recentFolders);
       merged.pinnedTools = merged.pinnedTools.filter((id) => typeof id === 'string').slice(0, 12);
       if (!Array.isArray(merged.regexFlavours)) merged.regexFlavours = [];
       if (!merged.regexPaths || typeof merged.regexPaths !== 'object') merged.regexPaths = {};

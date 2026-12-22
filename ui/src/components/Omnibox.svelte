@@ -165,7 +165,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .om-label b { font-weight: 700; color: var(--accent, #007aff); }
+  .om-label b { font-weight: 700; color: var(--accent-line, #007aff); }
   .om-item.selected .om-label b { color: inherit; }
   .om-desc {
     flex: 1;

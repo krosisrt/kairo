@@ -527,7 +527,7 @@
      page reacts the same way to the pointer. */
   .chip:hover { border-color: var(--accent); }
   .chip-label { font-family: var(--font-mono, monospace); font-size: 0.92em; }
-  .chip-kind { font-family: var(--font-mono, monospace); font-size: 0.85em; color: var(--accent); }
+  .chip-kind { font-family: var(--font-mono, monospace); font-size: 0.85em; color: var(--accent-line); }
   .chip-x {
     display: flex;
     align-items: center;

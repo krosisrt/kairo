@@ -151,7 +151,7 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--accent);
+    color: var(--accent-line);
     font: inherit;
     font-style: normal;
     cursor: pointer;
@@ -234,6 +234,6 @@
     padding: 1px 4px;
     border-radius: 3px;
     background: rgba(0, 122, 255, 0.12);
-    color: var(--accent);
+    color: var(--accent-line);
   }
 </style>

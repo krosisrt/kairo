@@ -621,6 +621,12 @@
           "markdownDescription": "Enables the read_image command without any pre-configured scope."
         },
         {
+          "description": "Enables the recent_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-recent-files",
+          "markdownDescription": "Enables the recent_files command without any pre-configured scope."
+        },
+        {
           "description": "Enables the recipe_apply command without any pre-configured scope.",
           "type": "string",
           "const": "allow-recipe-apply",
@@ -1177,6 +1183,12 @@
           "type": "string",
           "const": "deny-read-image",
           "markdownDescription": "Denies the read_image command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the recent_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-recent-files",
+          "markdownDescription": "Denies the recent_files command without any pre-configured scope."
         },
         {
           "description": "Denies the recipe_apply command without any pre-configured scope.",

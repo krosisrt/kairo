@@ -2795,7 +2795,7 @@ ${body}
   }
   .md-view :global(pre.kairo-runnable:hover .kairo-run-block),
   .md-view :global(.kairo-run-block:focus-visible) { opacity: 1; }
-  .md-view :global(.kairo-run-block:hover) { color: var(--accent); border-color: var(--accent); }
+  .md-view :global(.kairo-run-block:hover) { color: var(--content-link); border-color: var(--content-link); }
   .md-view :global(blockquote) {
     border-left: 3px solid var(--border-subtle);
     margin: 0; padding: 0 0 0 16px; color: var(--text-secondary);
@@ -2806,7 +2806,7 @@ ${body}
   .md-view :global(li:has(> p:first-child > input[type="checkbox"]:first-child)) { list-style: none; }
   .md-view :global(li > input[type="checkbox"]:first-child),
   .md-view :global(li > p:first-child > input[type="checkbox"]:first-child) { margin: 0 0.45em 0 -1.35em; }
-  .md-view :global(a) { color: var(--accent); }
+  .md-view :global(a) { color: var(--content-link); }
   .md-view :global(hr) { border: none; border-top: 1px solid var(--border-divider); margin: 1.5em 0; }
   /* width:max-content lets the table grow to fit its cells and overflow the view
      (which scrolls) instead of wrapping every cell to stay within the measure. */

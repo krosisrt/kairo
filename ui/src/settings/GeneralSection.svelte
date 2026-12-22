@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { pickDirectory, type AppConfig } from '$lib/tauri';
+  import { pickDirectory, recentFiles, type AppConfig } from '$lib/tauri';
+  import { RECENT_COUNTS } from '$lib/recent';
   import type { AppSettings } from '$lib/settings';
   import Checkbox from './Checkbox.svelte';
 
@@ -37,6 +38,22 @@
     // Picking it in the dialog is also what lets the app create documents there.
     const selected = await pickDirectory('Choose default folder', draft.newDocPath || undefined).catch(() => null);
     if (selected) draft.newDocPath = selected;
+  }
+
+  // ── Recent (OCU-62) ───────────────────────────────────────────────────────
+  /** Its folders that hold no indexed file: said under the list. */
+  let notIndexed = $state<string[]>([]);
+  $effect(() => {
+    const folders = [...draft.recentFolders];
+    if (!draft.showRecent || !folders.length) { notIndexed = []; return; }
+    let stale = false;
+    recentFiles(folders, true, 1).then((r) => { if (!stale) notIndexed = r.empty; }).catch(() => {});
+    return () => { stale = true; };
+  });
+
+  async function addRecentFolder() {
+    const chosen = await pickDirectory('Choose a folder for Recent').catch(() => null);
+    if (chosen && !draft.recentFolders.includes(chosen)) draft.recentFolders = [...draft.recentFolders, chosen];
   }
 </script>
 
@@ -111,6 +128,62 @@
           </select>
         </div>
       </div>
+
+    </div>
+  </section>
+
+  <!-- ── Recent (OCU-62) ────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">Recent files</h3>
+    <div class="section-body">
+
+      <div class="setting-row">
+        <span class="setting-label">Show in the sidebar</span>
+        <Checkbox bind:checked={draft.showRecent} label="Show recent files in the sidebar" />
+      </div>
+
+      {#if draft.showRecent}
+        <div class="setting-row">
+          <span class="setting-label">Files listed</span>
+          <div class="input-row">
+            <select class="select-input" bind:value={draft.recentCount}>
+              {#each RECENT_COUNTS as n (n)}<option value={n}>{n}</option>{/each}
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">Include git repositories</span>
+          <Checkbox bind:checked={draft.recentRepos} label="Include files in git repositories" />
+        </div>
+
+        <div class="setting-row span-full">
+          <span class="setting-label">Folders</span>
+          <div class="template-wrap">
+            <div class="folder-chips">
+              {#each draft.recentFolders as folder (folder)}
+                <span class="folder-chip" title={folder}>
+                  <span class="folder-path">{folder}</span>
+                  <button
+                    class="folder-x"
+                    title="Remove"
+                    aria-label="Remove {folder}"
+                    onclick={() => (draft.recentFolders = draft.recentFolders.filter((f) => f !== folder))}
+                  >&times;</button>
+                </span>
+              {/each}
+              <button class="browse-btn" onclick={addRecentFolder}>Add folder…</button>
+            </div>
+            <p class="token-hint">
+              {#if notIndexed.length}
+                Nothing indexed in {notIndexed.join(', ')}: add it in Paths &amp; files.
+              {:else}
+                The newest files by creation date, of the indexed types.
+              {/if}
+            </p>
+          </div>
+        </div>
+      {/if}
 
     </div>
   </section>
@@ -442,6 +515,39 @@
     min-width: 0;
   }
   .template-line.custom > .select-input { flex: 0 0 104px; }
+
+  /* Recent's folders. */
+  .folder-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .folder-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    height: 22px;
+    box-sizing: border-box;
+    padding: 0 4px 0 8px;
+    background: var(--bg-sidebar);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+  }
+  .folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder-x {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-secondary);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .folder-x:hover { background: var(--bg-item-hover); color: var(--text-primary); }
 
   /* A control and the caption that explains it, kept together in one grid
      cell — a caption spanning the row read as if it belonged to the row's

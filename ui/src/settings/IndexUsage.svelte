@@ -193,7 +193,8 @@
   .total { font-size: var(--font-size-xs); color: var(--text-secondary); white-space: nowrap; }
 
   .way { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--font-size-xs); color: var(--text-secondary); }
-  .crumb { padding: 0; border: none; background: none; font: inherit; color: var(--accent); cursor: pointer; }
+  .crumb { padding: 0; border: none; background: none; font: inherit; color: inherit; cursor: pointer; }
+  .crumb:hover:enabled { text-decoration: underline; }
   .crumb:disabled { color: var(--text-primary); cursor: default; }
 
   .rows {
@@ -223,7 +224,7 @@
     color: var(--text-primary);
   }
   .opens { cursor: pointer; }
-  .opens:hover .name { color: var(--accent); }
+  .opens:hover .name { text-decoration: underline; }
   .names { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .name { flex-shrink: 0; max-width: 70%; font-size: var(--font-size-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .where { min-width: 0; font-size: var(--font-size-xs); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

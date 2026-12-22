@@ -35,6 +35,7 @@ import {
   mix,
   resolve,
   windowOpacity,
+  ensureContrast,
 } from '@krosis/theme-kit';
 
 export interface NotesColors extends ContentColors {
@@ -248,6 +249,8 @@ export function notesPaint(
     fontKind: 'text',
   });
   if (resolved.selectionFromAccent) props['--content-selection'] = ACCENT_SELECTION;
+  // Links: the accent, moved until it reads as text on what the notes are painted on.
+  props['--content-link'] = ensureContrast((accent && hex6(accent)) || '#007aff', bg, 4.5);
   props['--content-color-scheme'] = own ? resolved.appearance : mode;
 
   if (own) {

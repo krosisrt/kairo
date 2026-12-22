@@ -161,7 +161,7 @@
   .preview-badge {
     display: flex;
     align-items: center;
-    color: var(--accent, #007aff);
+    color: var(--accent-line, #007aff);
     flex-shrink: 0;
   }
 
@@ -180,7 +180,7 @@
     align-items: center;
     width: 12px;
     flex-shrink: 0;
-    color: var(--accent, #007aff);
+    color: var(--accent-line, #007aff);
   }
   .list-name {
     flex: 0 1 auto;

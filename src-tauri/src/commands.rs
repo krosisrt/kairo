@@ -510,6 +510,23 @@ pub async fn get_files(folder_prefix: Option<String>) -> Result<FileColumns, Str
     .await
 }
 
+/// The newest files in `folders`, by creation date (see `oculus::recent`).
+#[tauri::command]
+pub async fn recent_files(
+    folders: Vec<String>,
+    include_repos: bool,
+    limit: usize,
+) -> Result<oculus::recent::Recent, String> {
+    blocking(move || {
+        with_read_conn(|conn| {
+            let home = oculus::recent::home();
+            oculus::recent::newest(conn, &folders, home.as_deref(), include_repos, limit.min(50))
+                .map_err(|e| e.to_string())
+        })
+    })
+    .await
+}
+
 /// Each search bumps this; a running search whose number is no longer current
 /// stops scanning logs — the user has typed on and its results are moot.
 static SEARCHES: search::SearchGeneration = search::SearchGeneration::new();

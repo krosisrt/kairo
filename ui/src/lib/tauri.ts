@@ -113,6 +113,20 @@ export const getFiles = async (folderPrefix?: string): Promise<{ files: FileEntr
   return { files: fileRows(c), truncated: c.truncated };
 };
 
+/** A file of the sidebar's Recent section (src/recent.rs); `created` in ms. */
+export interface RecentFile {
+  path: string;
+  file_kind: string;
+  created: number;
+}
+
+/** The newest indexed files in `folders` (`~` is the home folder), by creation date.
+ *  `empty`: the folders that hold no indexed file. */
+export const recentFiles = (
+  folders: string[], includeRepos: boolean, limit: number,
+): Promise<{ files: RecentFile[]; empty: string[] }> =>
+  invoke('recent_files', { folders, includeRepos, limit });
+
 export const searchFiles = (query: string, options: SearchOptions): Promise<SearchOutcome> =>
   invoke('search_files', { query, options });
 

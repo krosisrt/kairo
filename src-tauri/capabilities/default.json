@@ -50,6 +50,7 @@
     "allow-read-file-content",
     "allow-follow-read",
     "allow-file-mtimes",
+    "allow-recent-files",
     "allow-read-image",
     "allow-save-file-content",
     "allow-save-file-as",

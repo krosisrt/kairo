@@ -374,7 +374,7 @@
     border: none;
     background: none;
     cursor: pointer;
-    color: var(--accent);
+    color: var(--accent-line);
     font-size: var(--font-size-xs);
     padding: 3px 2px;
     border-radius: var(--radius-sm);

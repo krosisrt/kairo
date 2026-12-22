@@ -639,7 +639,7 @@
     flex-shrink: 0;
     border: none;
     background: none;
-    color: var(--accent);
+    color: var(--accent-line);
     font: inherit;
     font-weight: 600;
     cursor: pointer;

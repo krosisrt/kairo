@@ -16,6 +16,7 @@
     "allow-list-terminals",
     "allow-set-config-value",
     "allow-set-ignore-patterns",
+    "allow-recent-files",
     "allow-index-usage",
     "allow-index-usage-folder",
     "allow-exclusion-preview",

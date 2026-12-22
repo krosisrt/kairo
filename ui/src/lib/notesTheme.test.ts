@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAMILY_SURFACES, TEXT_RAMP, classicSyntax, fontStack } from '@krosis/theme-kit';
+import { FAMILY_SURFACES, contrastRatio, TEXT_RAMP, classicSyntax, fontStack } from '@krosis/theme-kit';
 import {
   ACCENT_SELECTION,
   type NotesSettings,
@@ -225,5 +225,32 @@ describe('the defaults are Skein\'s style (owner, 2026-12-12)', () => {
     const v = notesColorsFrom({ background: 'window', code: 'classic', dark: { scheme: 'kairo-classic-dark' } });
     expect(v).toMatchObject({ background: 'window', code: 'classic', dark: { scheme: 'kairo-classic-dark' } });
     expect(v.light).toEqual({ scheme: 'graphite-light' });
+  });
+});
+
+describe('links read whatever the accent', () => {
+  // A dark blue vanished on the dark window (owner, 2026-12-23).
+  for (const accent of ['#2B2B8C', '#FFE066', '#636E72']) {
+    for (const mode of ['light', 'dark'] as const) {
+      it(`${accent} on the ${mode} window`, () => {
+        const link = notesPaint(settings(), mode, mac(mode === 'dark'), accent).props['--content-link']!;
+        expect(contrastRatio(link, FAMILY_SURFACES[mode].panel)).toBeGreaterThanOrEqual(4.5);
+      });
+    }
+  }
+
+  it('on a scheme of its own, against that background', () => {
+    const own = settings({ background: 'scheme', follow: 'fixed', fixed: { scheme: 'kairo-classic-light' } });
+    const { props } = notesPaint(own, 'dark', mac(true), '#FFE066');
+    expect(contrastRatio(props['--content-link']!, '#ffffff')).toBeGreaterThanOrEqual(4.4);
+  });
+
+  it('no stylesheet uses the raw accent as text (theme-kit STYLE.md)', () => {
+    const files = import.meta.glob('../**/*.{svelte,css}', { query: '?raw', import: 'default', eager: true });
+    const bad = Object.entries(files).filter(([, css]) => /(?<![-\w])color:\s*var\(--accent[,)]/.test(css as string));
+    expect(Object.keys(files).length).toBeGreaterThan(20);
+    // Vitest hands over empty .css files unless vite.config.ts sets test.css.
+    expect(files['../app.css']).toContain('--accent');
+    expect(bad.map(([f]) => f)).toEqual([]);
   });
 });

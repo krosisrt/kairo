@@ -189,7 +189,7 @@
   .node-name { flex: 1; min-width: 0; }
   .tree-row:has(.dir-hint) .node-name { flex: 0 1 auto; }
   /* The part of a file name that matches the search. */
-  .name-hit { color: var(--accent, #007aff); font-weight: 600; }
+  .name-hit { color: var(--accent-line, #007aff); font-weight: 600; }
   .file-row.selected .name-hit { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .dir-hint {
     flex: 1;
@@ -251,7 +251,7 @@
     color: var(--text-secondary);
     flex-shrink: 0;
   }
-  .snippet-source.fts { background: rgba(0, 122, 255, 0.12); color: var(--accent); }
+  .snippet-source.fts { background: rgba(0, 122, 255, 0.12); color: var(--accent-line); }
 
   .snippet-text {
     font-size: var(--font-size-xs);
