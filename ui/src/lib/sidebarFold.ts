@@ -3,10 +3,10 @@
  * 2026-12-13, the same words in Skein). Every menu in the sidebar's content ends with "Expand
  * All" and "Collapse All", for the whole sidebar; a folder, an indexed folder or the Pinned
  * section starts its own with "Expand" and "Collapse", for it and everything in it. "Collapse
- * All" keeps the indexed folders open (the owner's choice) and the Pinned section as it is. An
- * entry that would change nothing is greyed.
+ * All" closes everything, the indexed folders and Recent included (owner, 2026-12-23), but the
+ * Pinned section, whose folders alone close. An entry that would change nothing is greyed.
  *
- * Each part of the sidebar (the tree, Pinned) says here what it can do, while it is mounted.
+ * Each part of the sidebar (the tree, Pinned, Recent) says here what it can do, while it is mounted.
  */
 import type { MenuEntry } from './contextMenu';
 

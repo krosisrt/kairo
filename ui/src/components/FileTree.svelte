@@ -1,6 +1,6 @@
 <script lang="ts">
   import { X, FolderPlus } from 'lucide-svelte';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { revealInFinder, type FileEntry, type FolderEntry, type SearchResult } from '$lib/tauri';
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import { addFoldPart, allEntries, closeUnder, foldEntries, withAll } from '$lib/sidebarFold';
@@ -14,6 +14,8 @@
     resultMap: Map<string, SearchResult[]>;
     /** True whenever a search query is active — independent of how many hits it got. */
     searchActive: boolean;
+    /** Drawn over the folders and scrolled with them: the Recent section. */
+    top?: Snippet;
     selectedPath: string | null;
     settings?: AppSettings;
     /** Expand the tree to this file and scroll it into view (new `seq` = again). */
@@ -51,6 +53,7 @@
     allFiles,
     resultMap,
     searchActive,
+    top,
     selectedPath,
     settings = DEFAULT_SETTINGS,
     reveal = null,
@@ -227,7 +230,7 @@
         // The row may not be drawn yet (only those in view are): scroll to where it is.
         const i = rows.findIndex((row) => (row.kind === 'node' || row.kind === 'root') && row.node.path === r.path);
         if (i >= 0 && scrollerEl) {
-          scrollerEl.scrollTop = Math.max(0, offsets[i] - (viewHeight - ROW_HEIGHT.node) / 2);
+          scrollerEl.scrollTop = Math.max(0, topHeight + offsets[i] - (viewHeight - ROW_HEIGHT.node) / 2);
         }
       });
     }
@@ -252,8 +255,8 @@
 
   // ---------------------------------------------------------------------------
   // Folding from the menu (OCU-47, $lib/sidebarFold): "Expand" / "Collapse" a folder or an
-  // indexed folder with everything in it; "Expand All" / "Collapse All" the tree, whose
-  // indexed folders Collapse All leaves as they are (owner, 2026-12-13).
+  // indexed folder with everything in it; "Expand All" / "Collapse All" the tree, its indexed
+  // folders included (owner, 2026-12-23; they stayed open before).
   // ---------------------------------------------------------------------------
   /** A folder and every folder in it, as paths. */
   function dirsOf(n: TreeNode, out: string[] = []): string[] {
@@ -291,21 +294,16 @@
 
   onMount(() => {
     const allDirs = () => trees.flatMap((r) => dirsOf(r));
-    const roots = () => new Set(folders.map((f) => f.path));
     return addFoldPart('tree', {
       canExpand: () => allDirs().some((d) => !expanded.has(d)),
-      canCollapse: () => {
-        const top = roots();
-        return [...expanded].some((d) => !top.has(d));
-      },
+      canCollapse: () => allDirs().some((d) => expanded.has(d)),
       expandAll: () => {
         adopt();
         expanded = new Set([...expanded, ...allDirs()]);
       },
       collapseAll: () => {
         adopt();
-        const top = roots();
-        expanded = new Set([...expanded].filter((d) => top.has(d)));
+        expanded = new Set();
       },
     });
   });
@@ -407,6 +405,16 @@
 
   let scrollTop = $state(0);
   let viewHeight = $state(600);
+  /** The height of what is over the rows (`top`), in the same scroller. */
+  let topHeight = $state(0);
+
+  // It grows and shrinks (a new recent file): the rows in view stay where they are.
+  let lastTop = 0;
+  $effect(() => {
+    const by = topHeight - lastTop;
+    if (scrollerEl && by && untrack(() => scrollTop) > lastTop) scrollerEl.scrollTop += by;
+    lastTop = topHeight;
+  });
 
   /** The row at height `y`. */
   function rowAt(y: number): number {
@@ -418,8 +426,8 @@
     return Math.max(0, lo);
   }
 
-  const firstRow = $derived(Math.max(0, rowAt(scrollTop) - OVERSCAN));
-  const lastRow = $derived(Math.min(rows.length, rowAt(scrollTop + viewHeight) + OVERSCAN + 1));
+  const firstRow = $derived(Math.max(0, rowAt(scrollTop - topHeight) - OVERSCAN));
+  const lastRow = $derived(Math.min(rows.length, rowAt(scrollTop - topHeight + viewHeight) + OVERSCAN + 1));
   const shown = $derived(rows.slice(firstRow, lastRow));
 
   // Auto-expand folders that have matching files in search mode.
@@ -450,6 +458,7 @@
   onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
   oncontextmenu={spaceMenu}
 >
+  <div bind:clientHeight={topHeight}>{@render top?.()}</div>
   {#if folders.length === 0}
     <div class="empty-state tk-empty">
       <FolderPlus size={32} strokeWidth={1.5} />
@@ -554,6 +563,7 @@
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
+    overflow-anchor: none; /* kept in place by the script (topHeight), not twice */
     padding-bottom: 16px;
   }
 

@@ -1,9 +1,9 @@
 <script lang="ts">
   /**
    * The sidebar's Recent section (OCU-62, $lib/recent): the newest documents in the folders chosen
-   * in the settings, between Pinned and the tree; off until turned on. A row opens its file, and
-   * drags as a file from the tree does (onto a pane, or into Pinned). The look is theme-kit's, as
-   * Pinned's (.tk-side-pinned, .tk-side-row).
+   * in the settings, the first section of the tree's list, scrolling and folding with its folders;
+   * off until turned on. A row opens its file, and drags as a file from the tree does (onto a
+   * pane, or into Pinned). The look is theme-kit's (.tk-side-heading, .tk-side-row).
    */
   import { onMount } from 'svelte';
   import { beginDrag } from '@krosis/theme-kit/svelte';
@@ -72,9 +72,9 @@
     const tick = setInterval(() => { now = Date.now(); }, 60_000);
     const unfold = addFoldPart('recent', {
       canExpand: () => collapsed,
-      canCollapse: () => false,
+      canCollapse: () => !collapsed,
       expandAll: () => setCollapsed(false),
-      collapseAll: () => {},
+      collapseAll: () => setCollapsed(true),
     });
     return () => { clearInterval(tick); clearTimeout(pending); unfold(); };
   });
@@ -114,7 +114,7 @@
   }
 </script>
 
-<section class="recent tk-side-pinned" aria-label="Recent">
+<section class="recent" aria-label="Recent">
   <button
     class="recent-heading tk-side-heading"
     aria-expanded={!collapsed}
@@ -152,12 +152,6 @@
 </section>
 
 <style>
-  .recent {
-    flex-shrink: 0;
-    max-height: 40%;
-    overflow-y: auto;
-  }
-  .recent-heading { padding-top: 4px; }
   /* A button, reset as Pinned's rows are; its look is theme-kit's .tk-side-row. */
   .recent-row {
     border: none;

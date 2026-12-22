@@ -249,21 +249,25 @@
       onCopyPath={onCtxCopy}
     />
   {/if}
-  <!-- The newest files (OCU-62), when turned on in the settings. -->
-  {#if !isSearchMode && settings.showRecent}
-    <RecentSection
-      files={allFiles}
-      count={settings.recentCount}
-      folders={settings.recentFolders}
-      includeRepos={settings.recentRepos}
-      pins={pinned}
-      {selectedPath}
-      onOpen={(p) => onSelect(p)}
-      onPins={(list) => onPins?.(list)}
-      onCopyPath={onCtxCopy}
-    />
-  {/if}
+  <!-- The newest files (OCU-62), when turned on in the settings: the list's first section, it
+       scrolls with the folders (owner, 2026-12-23). -->
+  {#snippet recentSection()}
+    {#if !isSearchMode && settings.showRecent}
+      <RecentSection
+        files={allFiles}
+        count={settings.recentCount}
+        folders={settings.recentFolders}
+        includeRepos={settings.recentRepos}
+        pins={pinned}
+        {selectedPath}
+        onOpen={(p) => onSelect(p)}
+        onPins={(list) => onPins?.(list)}
+        onCopyPath={onCtxCopy}
+      />
+    {/if}
+  {/snippet}
   <FileTree
+    top={recentSection}
     {folders}
     {allFiles}
     {resultMap}
