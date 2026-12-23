@@ -26,6 +26,9 @@ pub struct UpdateInfo {
     pub notes: String,
     /// The day it was published, `YYYY-MM-DD`.
     pub date: Option<String>,
+    /// Linux: the system installs it once Kairo is closed (apt.rs); there is nothing to install from here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
 }
 
 impl UpdateInfo {
@@ -35,6 +38,7 @@ impl UpdateInfo {
             current: u.current_version.clone(),
             notes: u.body.clone().unwrap_or_default(),
             date: u.date.map(|d| d.date().to_string()),
+            waits: false,
         }
     }
 }
@@ -206,6 +210,7 @@ mod tests {
             current: "0.23.1".into(),
             notes: "Fixes.".into(),
             date: Some("2026-12-17".into()),
+            waits: false,
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap(),

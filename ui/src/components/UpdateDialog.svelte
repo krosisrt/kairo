@@ -5,6 +5,7 @@
    */
   import { fadeMotion } from '@krosis/theme-kit/svelte';
   import { dialog } from '$lib/dialog.svelte';
+  import { quitApp } from '$lib/tauri';
   import { downloadFraction, downloadText, updates } from '$lib/updates.svelte';
 
   const step = $derived(updates.step);
@@ -12,9 +13,16 @@
   // own dialog, and this one comes back only if a window keeps them.
   const shown = $derived(step.kind !== 'closed' && step.kind !== 'restarting');
 
+  /** Quit, so that the waiting version installs; unsaved edits are asked about first. */
+  function quit() {
+    updates.close();
+    void quitApp();
+  }
+
   /** Enter: the default button of the step, if it has one. */
   function primary() {
-    if (step.kind === 'available') void updates.install();
+    if (step.kind === 'available' && !step.info.waits) void updates.install();
+    else if (step.kind === 'available') updates.close();
     else if (step.kind === 'latest' || step.kind === 'installed' || step.kind === 'error') updates.close();
   }
 
@@ -56,6 +64,14 @@
       {:else if step.kind === 'latest'}
         <h2 id="update-title">Kairo {step.version} is the latest version.</h2>
         <div class="tk-dialog-actions">
+          <button class="tk-btn tk-dialog tk-primary" onclick={() => updates.close()}>OK</button>
+        </div>
+      {:else if step.kind === 'available' && step.info.waits}
+        <!-- Linux: the system installs it, and only while Kairo is closed. -->
+        <h2 id="update-title">Kairo {step.info.version} is ready</h2>
+        <p class="update-line">You have {step.info.current}. The new version installs by itself within a few minutes of closing every Kairo window.</p>
+        <div class="tk-dialog-actions">
+          <button class="tk-btn tk-dialog" onclick={quit}>Quit Kairo</button>
           <button class="tk-btn tk-dialog tk-primary" onclick={() => updates.close()}>OK</button>
         </div>
       {:else if step.kind === 'available'}

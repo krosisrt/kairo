@@ -92,6 +92,7 @@
     "allow-take-handed-files",
     "allow-update-check",
     "allow-update-install",
-    "allow-update-restart"
+    "allow-update-restart",
+    "allow-update-system"
   ]
 }

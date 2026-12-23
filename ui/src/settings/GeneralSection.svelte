@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { pickDirectory, recentFiles, type AppConfig } from '$lib/tauri';
+  import { pickDirectory, recentFiles, updateSystem, type AppConfig } from '$lib/tauri';
   import { RECENT_COUNTS } from '$lib/recent';
   import type { AppSettings } from '$lib/settings';
   import Checkbox from './Checkbox.svelte';
@@ -18,9 +18,11 @@
   }
   let { draft = $bindable(), config = $bindable() }: Props = $props();
 
-  // Updates come for the Mac only (the releases are built for Apple silicon), so only there is
-  // there something to turn off.
+  // Kairo updates itself on the Mac only (the releases are built for Apple silicon), so only there
+  // is there something to turn off. On Linux the system does it (OCU-66): said, when it does.
   const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+  let system = $state<Awaited<ReturnType<typeof updateSystem>> | null>(null);
+  if (!isMac) updateSystem().then((s) => { system = s; }).catch(() => {});
 
   // The select shows the current template if it's a preset, otherwise 'custom'
   const selectValue = $derived(
@@ -333,6 +335,15 @@
           </p>
         </div>
 
+      </div>
+    </section>
+  {:else if system?.managed}
+    <section>
+      <h3 class="section-title">Updates</h3>
+      <div class="section-body">
+        <div class="setting-cell">
+          <p class="token-hint">{system.update ? `Kairo ${system.update.version} is ready: it installs within a few minutes of closing Kairo.` : 'New versions install by themselves, while Kairo is closed. The title bar says when one is waiting.'}</p>
+        </div>
       </div>
     </section>
   {/if}

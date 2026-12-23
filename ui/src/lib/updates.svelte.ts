@@ -18,6 +18,7 @@ import {
   updateCheck,
   updateInstall,
   updateRestart,
+  updateSystem,
   type UpdateInfo,
 } from './tauri';
 
@@ -91,13 +92,14 @@ class UpdateStore {
   /** Later, OK, Cancel or Escape. Later puts the offered update off, so its chip goes too. */
   close(): void {
     if (this.busy) return;
-    if (this.step.kind === 'available') this.offered = null;
+    // One the system installs (Linux) keeps its chip: it is there until Kairo is closed.
+    if (this.step.kind === 'available' && !this.step.info.waits) this.offered = null;
     this.step = { kind: 'closed' };
   }
 
   /** Install and Restart. */
   async install(): Promise<void> {
-    if (this.step.kind !== 'available') return;
+    if (this.step.kind !== 'available' || this.step.info.waits) return;
     const info = this.step.info;
     this.offered = null;
     this.step = { kind: 'downloading', info, downloaded: 0, total: null };
@@ -145,6 +147,8 @@ class UpdateStore {
       await onUpdateInstalling(() => this.installing()),
       await onRestartCancelled(() => this.restartCancelled()),
     ];
+    // Linux: a window that opens asks once; the backend tells it again every ten minutes.
+    void updateSystem().then((s) => { if (s?.update) this.available(s.update); }).catch(() => {});
     return () => offs.forEach((off) => off());
   }
 }

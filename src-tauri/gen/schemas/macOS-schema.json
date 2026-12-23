@@ -903,6 +903,12 @@
           "markdownDescription": "Enables the update_restart command without any pre-configured scope."
         },
         {
+          "description": "Enables the update_system command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-system",
+          "markdownDescription": "Enables the update_system command without any pre-configured scope."
+        },
+        {
           "description": "Enables the workspace_symbols command without any pre-configured scope.",
           "type": "string",
           "const": "allow-workspace-symbols",
@@ -1471,6 +1477,12 @@
           "type": "string",
           "const": "deny-update-restart",
           "markdownDescription": "Denies the update_restart command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_system command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-system",
+          "markdownDescription": "Denies the update_system command without any pre-configured scope."
         },
         {
           "description": "Denies the workspace_symbols command without any pre-configured scope.",

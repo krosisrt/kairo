@@ -735,6 +735,8 @@ export interface UpdateInfo {
   notes: string;
   /** The day it was published, `YYYY-MM-DD`. */
   date: string | null;
+  /** Linux: the system installs it once Kairo is closed (src-tauri/src/apt.rs). */
+  waits?: boolean;
 }
 
 /** How much of an update has come, in bytes; `total` is null when the server did not say. */
@@ -760,6 +762,9 @@ export const updateInstall = (): Promise<void> => invoke('update_install');
 
 /** Restart into the update just installed, asking each window about unsaved changes as Quit does. */
 export const updateRestart = (): Promise<void> => invoke('update_restart');
+
+/** Linux: whether the system looks after Kairo's updates, and the version waiting (apt.rs). */
+export const updateSystem = (): Promise<{ managed: boolean; update: UpdateInfo | null }> => invoke('update_system');
 
 /** The daily check found a new version (sent to every window). */
 export const onUpdateAvailable = (handler: (u: UpdateInfo) => void): Promise<UnlistenFn> =>

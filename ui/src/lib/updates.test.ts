@@ -17,6 +17,7 @@ vi.mock('./tauri', async (importOriginal) => ({
   appVersion: vi.fn(async () => '0.24.9'),
   updateInstall: vi.fn(),
   updateRestart: vi.fn(async () => {}),
+  updateSystem: vi.fn(async () => ({ managed: false, update: null })),
   onUpdateAvailable: listener('update-available'),
   onMenuCheckUpdates: listener('menu-check-updates'),
   onUpdateProgress: listener('update-progress'),
@@ -175,5 +176,34 @@ describe('the download’s words', () => {
     expect(downloadFraction(5, 20)).toBe(0.25);
     expect(downloadFraction(30, 20)).toBe(1);
     expect(downloadFraction(5, null)).toBe(0);
+  });
+});
+
+describe('a version the system installs (Linux, OCU-66)', () => {
+  const waiting: UpdateInfo = { version: '1.0.1', current: '1.0.0', notes: '', date: null, waits: true };
+
+  it('is offered by the chip, which stays after the dialog closes', () => {
+    emit('update-available', waiting);
+    updates.showOffered();
+    expect(updates.step).toEqual({ kind: 'available', info: waiting });
+    updates.close();
+    expect(updates.step).toEqual({ kind: 'closed' });
+    expect(updates.offered).toEqual(waiting);
+  });
+
+  it('is never installed from here', async () => {
+    emit('update-available', waiting);
+    updates.showOffered();
+    await updates.install();
+    expect(tauri.updateInstall).not.toHaveBeenCalled();
+    expect(updates.step.kind).toBe('available');
+  });
+
+  it('is asked for when a window opens', async () => {
+    stop();
+    updates.offered = null;
+    vi.mocked(tauri.updateSystem).mockResolvedValueOnce({ managed: true, update: waiting });
+    stop = await updates.listen();
+    await vi.waitFor(() => expect(updates.offered).toEqual(waiting));
   });
 });

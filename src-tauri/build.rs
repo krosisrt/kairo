@@ -117,6 +117,7 @@ fn main() {
             "update_check",
             "update_install",
             "update_restart",
+            "update_system",
             "run_in_terminal",
             "list_terminals",
             "skein_list",

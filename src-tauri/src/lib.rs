@@ -1,3 +1,4 @@
+mod apt;
 mod backups;
 pub mod commands;
 mod dock;
@@ -150,6 +151,9 @@ pub fn run() {
             // built for Apple silicon Macs only).
             #[cfg(target_os = "macos")]
             updates::start_background_checks(app.handle().clone());
+            // Linux: the system installs a new version (apt.rs); the windows only say that one waits.
+            #[cfg(target_os = "linux")]
+            apt::start_background_checks(app.handle().clone());
 
             Ok(())
         })
@@ -219,6 +223,7 @@ pub fn run() {
             updates::update_check,
             updates::update_install,
             updates::update_restart,
+            apt::update_system,
             terminal::run_in_terminal,
             terminal::list_terminals,
             skein::skein_list,
