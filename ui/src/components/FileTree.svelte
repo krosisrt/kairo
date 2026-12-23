@@ -7,6 +7,7 @@
   import type { AppSettings } from '$lib/settings';
   import { DEFAULT_SETTINGS } from '$lib/settings';
   import FileNode from './FileNode.svelte';
+  import { drag } from '@krosis/theme-kit/svelte';
 
   interface Props {
     folders: FolderEntry[];
@@ -16,6 +17,9 @@
     searchActive: boolean;
     /** Drawn over the folders and scrolled with them: the Recent section. */
     top?: Snippet;
+    /** The Pinned section, first of all. It scrolls too, but comes back to the top of the view
+     *  while something that can be pinned is dragged, or there would be nowhere to drop it. */
+    pins?: Snippet;
     selectedPath: string | null;
     settings?: AppSettings;
     /** Expand the tree to this file and scroll it into view (new `seq` = again). */
@@ -54,6 +58,7 @@
     resultMap,
     searchActive,
     top,
+    pins,
     selectedPath,
     settings = DEFAULT_SETTINGS,
     reveal = null,
@@ -405,8 +410,26 @@
 
   let scrollTop = $state(0);
   let viewHeight = $state(600);
-  /** The height of what is over the rows (`top`), in the same scroller. */
-  let topHeight = $state(0);
+  /** The heights of what is over the rows (`pins`, `top`), in the same scroller. */
+  let pinsHeight = $state(0);
+  let recentHeight = $state(0);
+  const topHeight = $derived(pinsHeight + recentHeight);
+  /** A file or folder is dragged with Pinned scrolled (at least partly) out of view, or with
+   *  nothing pinned yet. Pinned is then drawn over the top of the view, and its place in the list
+   *  keeps the height it had: no row moves under the pointer. */
+  const pinsHeld = $derived(
+    !isSearchMode &&
+      !!onPin &&
+      (drag.source?.kind === 'file' || drag.source?.kind === 'folder') &&
+      (scrollTop > 0 || pinned.length === 0),
+  );
+  let pinsBox = $state<HTMLDivElement | undefined>();
+  // Partly in view when it is lifted: it goes on showing the part that was in view.
+  $effect(() => {
+    if (!pinsHeld || !pinsBox) return;
+    const at = untrack(() => scrollTop);
+    pinsBox.scrollTop = at < untrack(() => pinsHeight) ? at : 0;
+  });
 
   // It grows and shrinks (a new recent file): the rows in view stay where they are.
   let lastTop = 0;
@@ -458,7 +481,11 @@
   onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
   oncontextmenu={spaceMenu}
 >
-  <div bind:clientHeight={topHeight}>{@render top?.()}</div>
+  <!-- Beside `top`, not in it: a sticky box stays inside its parent, here the whole list. -->
+  <div class="pins" class:held={pinsHeld} style:height={pinsHeld ? `${pinsHeight}px` : null} bind:clientHeight={pinsHeight}>
+    <div class="pins-box" bind:this={pinsBox} style:max-height={pinsHeld ? `${Math.round(viewHeight * 0.4)}px` : null}>{@render pins?.()}</div>
+  </div>
+  <div bind:clientHeight={recentHeight}>{@render top?.()}</div>
   {#if folders.length === 0}
     <div class="empty-state tk-empty">
       <FolderPlus size={32} strokeWidth={1.5} />
@@ -565,6 +592,23 @@
     overflow-x: hidden;
     overflow-anchor: none; /* kept in place by the script (topHeight), not twice */
     padding-bottom: 16px;
+  }
+
+  .pins-box { display: flow-root; } /* the section's bottom margin counts in the height */
+  .pins.held {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  /* Over the rows, on a solid ground: they pass under it. */
+  .pins.held .pins-box {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    overflow-y: auto; /* a long list of pins leaves room for the rows under it */
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-popover);
   }
 
   /* "Named …" / "Mention it": the two groups of a search. */

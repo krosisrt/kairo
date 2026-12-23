@@ -27,6 +27,9 @@
     importLegacyGrants,
     openSettingsWindow,
     type SettingsPlace,
+    openMainWindow,
+    quitApp,
+    SHOW_HIDDEN_CHANGED,
     onFileSaved,
     onQuitRequested,
     confirmQuit,
@@ -60,7 +63,9 @@
   import { renamePins } from '$lib/pins';
   import { backups, wantedBackups } from '$lib/backups.svelte';
   import { hitTest, type Hit } from '@krosis/theme-kit';
-  import { BarChips, SplitButton } from '@krosis/theme-kit/svelte';
+  import { AppMenu, BarChips, SplitButton, WindowButtons } from '@krosis/theme-kit/svelte';
+  import { appMenu, linuxShortcut, paneShortcut } from '$lib/appMenu';
+  import { EDIT_COMMANDS, editCommand, type EditCommand } from '$lib/editCommands';
   import { checkFileDrop, focusFileDrop, isSide } from '$lib/paneDrop';
   import { documents } from '$lib/documents.svelte';
   import { dialog } from '$lib/dialog.svelte';
@@ -167,7 +172,7 @@
   async function onTitleBarMouseDown(e: MouseEvent) {
     if (e.button !== 0) return;
     // Buttons and the search field keep their own behaviour.
-    if ((e.target as HTMLElement).closest('.title-actions, .title-search, .tk-bar-chip')) return;
+    if ((e.target as HTMLElement).closest('.title-actions, .title-search, .tk-bar-chip, .tk-winbtns, .tk-appmenu-btn, .tk-menu')) return;
 
     const now = performance.now();
     const isDouble =
@@ -548,6 +553,61 @@
     el?.select();
   }
 
+  /** Close the active tab; in an empty pane beside others, the pane. False: nothing to close. */
+  function closeActiveTab(): boolean {
+    const p = layout.activePane;
+    if (p.activeTabId) closeTab(p.id, p.activeTabId, { autoSave: appSettings.autoSaveOnBlur });
+    else if (p.tabs.length === 0 && layout.panes.length > 1) layout.closePane(p.id);
+    else return false;
+    return true;
+  }
+
+  // ── Linux: no system frame or menu bar (OCU-65; lib/appMenu.ts) ─────────
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
+  let hiddenShown = $state(false);
+  const menuGroups = $derived(isMac ? [] : appMenu({ editor: !!codeNav.active, showHidden: hiddenShown }, runMenuItem));
+
+  async function windowAction(action: 'close' | 'minimize' | 'toggleMaximize' | 'fullscreen') {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      const w = getCurrentWindow();
+      if (action === 'fullscreen') await w.setFullscreen(!(await w.isFullscreen()));
+      else await w[action]();
+    } catch (err) {
+      console.error(`Window ${action} failed:`, err);
+    }
+  }
+
+  /** An item of the header's menu, by a click or its key. */
+  function runMenuItem(id: string) {
+    if (EDIT_COMMANDS.includes(id)) void editCommand(id as EditCommand);
+    else if (id === 'newWindow') void openMainWindow().catch((e) => { statusText = `New Window: ${e}`; });
+    else if (id === 'closeTab') closeActiveTab();
+    else if (id === 'closeWindow') void windowAction('close');
+    else if (id === 'quit') void quitApp();
+    else if (id === 'fullscreen') void windowAction('fullscreen');
+    else if (id === 'minimise') void windowAction('minimize');
+    else if (id === 'maximise') void windowAction('toggleMaximize');
+    else if (id === 'about') void openSettings({ section: 'about' });
+    else runCommand(id);
+  }
+
+  /** The menu's keys, before the editor's own, as a menu bar's are. Not over a dialog. */
+  function handleLinuxKeydown(e: KeyboardEvent) {
+    if (isMac || document.querySelector('.tk-backdrop, [aria-modal="true"]')) return;
+    const pane = paneShortcut(e);
+    if (pane !== null) {
+      if (layout.focusPaneAt(pane)) e.preventDefault();
+      return;
+    }
+    const id = linuxShortcut(e, !!(e.target as Element | null)?.closest?.('.cm-editor'));
+    if (!id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Holding Ctrl+W must not close a run of tabs.
+    if (!e.repeat || id === 'back' || id === 'forward') runMenuItem(id);
+  }
+
   function handleAppKeydown(e: KeyboardEvent) {
     // Taken by the editor already (a key it handled isn't also a window shortcut).
     if (e.defaultPrevented) return;
@@ -577,9 +637,7 @@
     }
     // Close the active tab; in an empty pane beside others, the pane.
     if (e.metaKey && e.key === 'w') {
-      const p = layout.activePane;
-      if (p.activeTabId) { e.preventDefault(); closeTab(p.id, p.activeTabId, { autoSave: appSettings.autoSaveOnBlur }); }
-      else if (p.tabs.length === 0 && layout.panes.length > 1) { e.preventDefault(); layout.closePane(p.id); }
+      if (closeActiveTab()) e.preventDefault();
       return;
     }
     // ⌘1–4: the pane at that place in reading order (Kairo's ⌘1–3 for columns, now that the
@@ -1305,6 +1363,12 @@
       }));
       keep(await onMenuNewDocument(() => { void handleNewDoc(); }));
       keep(await onMenuGo(runMenuAction));
+      if (!isMac) {
+        const { listen } = await import('@tauri-apps/api/event');
+        const read = () => getConfig().then((c) => { hiddenShown = c.show_hidden; }).catch(() => {});
+        keep(await listen(SHOW_HIDDEN_CHANGED, () => void read()));
+        void read();
+      }
       // Updates (OCU-56): Check for Updates…, the daily check's chip, the download's progress.
       keep(await updates.listen());
       if (windowInit.check_updates) void updates.check();
@@ -1426,14 +1490,22 @@
   }
 </script>
 
-<svelte:window onkeydown={handleAppKeydown} bind:innerWidth={windowWidth} />
+<svelte:window onkeydowncapture={handleLinuxKeydown} onkeydown={handleAppKeydown} bind:innerWidth={windowWidth} />
 
 <div class="app-layout">
   <!-- Custom title bar (macOS overlay traffic lights).
        One mousedown handler on the bar itself: it bubbles from the drag zones,
        and skips the buttons/search via a target check. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="title-bar tk-topbar tk-mac" onmousedown={onTitleBarMouseDown} bind:clientWidth={barWidth}>
+  <div class="title-bar tk-topbar" class:tk-mac={isMac} onmousedown={onTitleBarMouseDown} bind:clientWidth={barWidth}>
+    {#if !isMac}
+      <WindowButtons
+        onclose={() => void windowAction('close')}
+        onminimise={() => void windowAction('minimize')}
+        onmaximise={() => void windowAction('toggleMaximize')}
+      />
+      <AppMenu groups={menuGroups} />
+    {/if}
     <!-- Left drag zone -->
     <div class="title-drag"></div>
 
@@ -1443,7 +1515,7 @@
         bind:value={query}
         onchange={() => {}}
         placeholder={namesOnly ? 'Search file and folder names' : 'Search, or > @ # :'}
-        shortcut="⌘K"
+        shortcut={isMac ? '⌘K' : 'Ctrl+K'}
         toggles
         names
         onShiftEnter={() => { if (parsed.mode === 'search' && !namesOnly) sendQueryToFind(parsed.text); }}
@@ -1469,7 +1541,7 @@
     <!-- Action buttons -->
     <div class="title-actions tk-bar-actions" bind:clientWidth={actionsWidth}>
       <button class="tk-icon-btn new-doc-btn" onclick={handleNewDoc} title="New document" aria-label="New document"><Plus size={14} /></button>
-      <button class="tk-icon-btn" class:tk-on={sidebarVisible} onclick={toggleSidebar} title="Toggle sidebar (⌘B)">
+      <button class="tk-icon-btn" class:tk-on={sidebarVisible} onclick={toggleSidebar} title={isMac ? 'Toggle sidebar (⌘B)' : 'Toggle sidebar (Ctrl+B)'}>
         <PanelLeft size={14} />
       </button>
       <!-- The family's split button: ⌘\ (a second view on the right); its arrow holds ⌘⇧\ and
@@ -1478,6 +1550,8 @@
         onsplit={() => layout.split('right')}
         splitLabel="New Pane on the Right"
         ondown={() => layout.split('down')}
+        rightKey={isMac ? '⌘\\' : 'Ctrl+\\'}
+        downKey={isMac ? '⌘⇧\\' : 'Ctrl+Shift+\\'}
         current={layout.currentLayout}
         onlayout={(name) => layout.applyLayout(name)}
         oneven={() => layout.evenOut()}
@@ -1575,8 +1649,8 @@
   }
 
   /* Custom title bar */
-  /* The family's top bar (theme-kit .tk-topbar.tk-mac: 30 px, the toolbar surface, 80 px clear
-     of the traffic lights); only what is Kairo's own is here. */
+  /* The family's top bar (theme-kit .tk-topbar: 30 px, the toolbar surface; on macOS .tk-mac,
+     80 px clear of the traffic lights); only what is Kairo's own is here. */
   .title-bar {
     position: relative;
     max-height: 30px;

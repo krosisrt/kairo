@@ -9,7 +9,7 @@
    * dimmed, until unpinned. The look is theme-kit's (.tk-side-pinned, .tk-side-row,
    * .tk-side-dropline).
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { Folder, FolderOpen } from 'lucide-svelte';
   import { listInsertionIndex, type Box } from '@krosis/theme-kit';
   import { addDropZone, beginDrag, drag, type DragSource } from '@krosis/theme-kit/svelte';
@@ -109,21 +109,35 @@
     });
   }
 
+  /** Where the pointer was when the drag began. */
+  let from: { x: number; y: number } | null = null;
+  $effect(() => { from = drag.source ? untrack(() => ({ x: drag.x, y: drag.y })) : null; });
+
+  /** Whether the section takes a drop here: only where it can be seen (its list clips it), and a
+   *  file or folder only a row's height or more from where it was picked up, since the section may
+   *  have come up right under the pointer and a slip while clicking must not pin. */
+  function takesAt(source: DragSource, x: number, y: number): boolean {
+    if (!takes(source) || !section?.contains(document.elementFromPoint(x, y))) return false;
+    return source.kind === 'pin' || (!!from && Math.hypot(x - from.x, y - from.y) >= 22);
+  }
+
+  /** Folded, the rows are not there to aim between: a drop goes to the end. */
+  const indexAt = (y: number) => (collapsed ? pins.length : listInsertionIndex(y, rowBoxes()));
+
   // The section takes drops while it is shown; theme-kit's drag asks it on every move.
   $effect(() => {
     const el = section;
     if (!el) return;
     return addDropZone({
       el,
-      // Folded, the rows are not there to aim between: a drop goes to the end.
-      check: (source, _x, y) => {
-        if (!takes(source)) return null;
-        dropAt = collapsed ? pins.length : listInsertionIndex(y, rowBoxes());
+      check: (source, x, y) => {
+        if (!takesAt(source, x, y)) return null;
+        dropAt = indexAt(y);
         return { ok: true };
       },
       drop: (source, _x, y) => {
         if (!takes(source)) return;
-        onPins(pinAt(pins, source.id, collapsed ? pins.length : listInsertionIndex(y, rowBoxes())));
+        onPins(pinAt(pins, source.id, indexAt(y)));
         dropAt = null;
       },
     });
@@ -171,6 +185,9 @@
     void showContextMenu(withAll(entries), { x: e.clientX, y: e.clientY });
   }
 </script>
+
+<!-- The list scrolled under a still pointer: the line follows. -->
+<svelte:document onscrollcapture={() => { if (over) dropAt = indexAt(drag.y); }} />
 
 <!-- One row: a pin (depth 0) or an entry of an open folder (deeper), and an open folder's own
      entries under it. -->
@@ -235,11 +252,6 @@
 {/if}
 
 <style>
-  .pinned {
-    flex-shrink: 0;
-    max-height: 40%;
-    overflow-y: auto;
-  }
   /* The heading folds the section: a button, reset by theme-kit (button.tk-side-heading, 0.7.0). */
   .pinned-heading { padding-top: 4px; }
   .pin-row {

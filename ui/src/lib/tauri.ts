@@ -654,6 +654,9 @@ export const confirmQuit = (): Promise<void> =>
 export const cancelQuit = (): Promise<void> =>
   invoke('cancel_quit');
 
+/** Quit, from the page's menu (Linux): each window is asked about its unsaved edits first. */
+export const quitApp = (): Promise<void> => invoke('quit_app');
+
 /** Open a new document window, empty or holding one tab. */
 export const openMainWindow = (open?: { path: string; mode: 'source' | 'preview' }): Promise<void> =>
   invoke('open_main_window', { open: open ?? null });

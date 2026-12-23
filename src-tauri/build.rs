@@ -124,6 +124,7 @@ fn main() {
             "open_settings_window",
             "confirm_quit",
             "cancel_quit",
+            "quit_app",
             "open_main_window",
             "drop_tab_outside",
             "backup_write",

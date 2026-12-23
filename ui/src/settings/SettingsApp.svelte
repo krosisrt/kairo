@@ -33,6 +33,9 @@
   ];
   const ABOUT: Entry = { id: 'about', label: 'About', icon: icon(Info) };
 
+  /** Linux: no system frame, so the header has the close button (OCU-65). */
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
+
   /** Where the window was asked to open (`open_settings_window`). */
   let place = $state<SettingsPlace | null>((window as { __SETTINGS_SHOW__?: SettingsPlace }).__SETTINGS_SHOW__ ?? null);
   // svelte-ignore state_referenced_locally
@@ -211,7 +214,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="win" onclick={handleRootClick}>
 
-  <SettingsShell sections={SECTIONS} pinned={ABOUT} bind:selected={activeSection} saved={savedVisible} label="Settings sections">
+  <SettingsShell sections={SECTIONS} pinned={ABOUT} bind:selected={activeSection} saved={savedVisible} label="Settings sections" onclose={isMac ? undefined : closeWindow}>
     {#snippet panel(id)}
       {#if id === 'appearance'}
         <AppearanceSection bind:draft />

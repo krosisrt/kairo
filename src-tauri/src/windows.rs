@@ -160,6 +160,9 @@ pub fn build(app: &AppHandle, label: &str, init: WindowInit) -> tauri::Result<We
         .transparent(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
+    // Elsewhere the page draws the window's buttons in its own header (OCU-65).
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
     let window = builder.build()?;
 
     let matte = app.state::<AppState>().app_cfg.lock().unwrap().matte_window;
@@ -257,12 +260,19 @@ fn handle_drops(window: &WebviewWindow) {
     });
 }
 
+/// What is kept of a window between runs: everything but whether the system draws its frame. That is
+/// the app's choice (`build`), and a state saved by a version with a frame would bring it back.
+pub fn saved_state() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    StateFlags::all() & !StateFlags::DECORATIONS
+}
+
 /// tauri-plugin-window-state only flushes to disk on a clean exit, so a crash —
 /// or a kill, which is how the dev server restarts the app — loses the
 /// geometry entirely. Persist shortly after any move/resize instead,
 /// coalescing the event flood of a drag into a single write.
 fn save_geometry_on_change(window: &WebviewWindow) {
-    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+    use tauri_plugin_window_state::AppHandleExt;
 
     let handle = window.app_handle().clone();
     let pending = Arc::new(AtomicBool::new(false));
@@ -285,7 +295,7 @@ fn save_geometry_on_change(window: &WebviewWindow) {
             // (reproducible by opening the settings window mid-save).
             let inner = handle.clone();
             let _ = handle.run_on_main_thread(move || {
-                let _ = inner.save_window_state(StateFlags::all());
+                let _ = inner.save_window_state(saved_state());
             });
         });
     });

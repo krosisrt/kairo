@@ -3164,7 +3164,7 @@ dependencies = [
 
 [[package]]
 name = "oculus-gui"
-version = "0.26.1"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "fontdb",

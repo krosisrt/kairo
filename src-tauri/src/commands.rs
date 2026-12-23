@@ -2875,6 +2875,9 @@ pub async fn open_settings_window(show: Option<serde_json::Value>, app: AppHandl
         .transparent(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
+    // Elsewhere the page's own header has the close button (OCU-65).
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
     builder.build().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -2890,6 +2893,13 @@ pub fn confirm_quit(window: WebviewWindow, app: AppHandle) {
 #[tauri::command]
 pub fn cancel_quit(app: AppHandle) {
     crate::windows::quit_cancelled(&app);
+}
+
+/// Quit chosen in the page's menu (Linux): each window is asked about its unsaved edits, as the
+/// menu bar's Quit does.
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    crate::windows::request_quit(&app);
 }
 
 /// Open a new document window, empty or holding one tab (Move to New Window).

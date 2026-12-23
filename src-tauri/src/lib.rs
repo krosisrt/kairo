@@ -3,6 +3,7 @@ pub mod commands;
 mod dock;
 mod fonts;
 mod indexing;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod menu;
 mod opened;
 mod paths;
@@ -65,6 +66,10 @@ pub fn run() {
         }
     }));
 
+    // The menu bar is macOS's. On Linux it would be a row inside the window: there the page has the
+    // same menu behind a button in its header (theme-kit STYLE.md, "The menu on Linux"; OCU-65).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build);
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -76,12 +81,11 @@ pub fn run() {
                 .on_navigation(|_webview, url| is_app_url(url))
                 .build(),
         )
-        .menu(menu::build)
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
         // Restores the main window's size/position from the last session and
         // saves it on exit. Registered before setup so the restore applies to
         // the window declared in tauri.conf.json.
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(windows::saved_state()).build())
         .manage(AppState {
             conn: Mutex::new(conn),
             app_cfg: Mutex::new(app_cfg),
@@ -222,6 +226,7 @@ pub fn run() {
             commands::open_settings_window,
             commands::confirm_quit,
             commands::cancel_quit,
+            commands::quit_app,
             commands::open_main_window,
             commands::drop_tab_outside,
             backups::backup_write,

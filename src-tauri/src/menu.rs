@@ -1,4 +1,5 @@
-//! The menu bar.
+//! The menu bar (macOS). On Linux the page has it behind a button: ui/src/lib/appMenu.ts holds the
+//! same items; keep the two in step.
 //!
 //! Tauri's default macOS menu, plus Settings, Check for Updates (macOS), a File menu for windows and
 //! documents, a Go menu for moving around code, and with Quit as our own item: the predefined Quit calls

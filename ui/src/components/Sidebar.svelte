@@ -236,20 +236,23 @@
     />
   </div>
   <div class="tree-slot" class:hidden={!!references || finding}>
-  <!-- Pinned files (TK11): above the tree, not while searching (the tree shows results then). -->
-  {#if !isSearchMode && onPins}
-    <PinnedSection
-      pins={pinned}
-      files={allFiles}
-      roots={folders.map((f) => f.path)}
-      {selectedPath}
-      {relativeDir}
-      onOpen={(p) => onSelect(p)}
-      onPins={(list) => onPins?.(list)}
-      onCopyPath={onCtxCopy}
-    />
-  {/if}
-  <!-- The newest files (OCU-62), when turned on in the settings: the list's first section, it
+  <!-- Pinned files (TK11): the list's first section, not while searching (the tree shows results
+       then). It scrolls with the rest (owner, 2026-12-23; OCU-64). -->
+  {#snippet pinnedSection()}
+    {#if !isSearchMode && onPins}
+      <PinnedSection
+        pins={pinned}
+        files={allFiles}
+        roots={folders.map((f) => f.path)}
+        {selectedPath}
+        {relativeDir}
+        onOpen={(p) => onSelect(p)}
+        onPins={(list) => onPins?.(list)}
+        onCopyPath={onCtxCopy}
+      />
+    {/if}
+  {/snippet}
+  <!-- The newest files (OCU-62), when turned on in the settings: under Pinned, it
        scrolls with the folders (owner, 2026-12-23). -->
   {#snippet recentSection()}
     {#if !isSearchMode && settings.showRecent}
@@ -267,6 +270,7 @@
     {/if}
   {/snippet}
   <FileTree
+    pins={pinnedSection}
     top={recentSection}
     {folders}
     {allFiles}
