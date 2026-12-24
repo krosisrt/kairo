@@ -241,6 +241,18 @@ describe('saving the layout', () => {
     expect(layout.panes[2].tabs[0].pinned).toBe(true);
   });
 
+  it("keeps how a CSV's table was shown, without what is malformed in it", () => {
+    const table = { sort: { col: 1, dir: -1 as const }, filters: { 0: { not: ['x'] } } };
+    layout.openFile('/a.csv', 'preview');
+    layout.setTable(layout.activePane.tabs[0].id, table);
+    layout.restore(JSON.parse(JSON.stringify(layout.serialize())));
+    expect(layout.activePane.tabs[0].table).toEqual(table);
+    layout.restore({ activePane: 0, panes: [{ active: 0, tabs: [
+      { path: '/a.csv', mode: 'preview', table: { ...table, filters: { 0: { not: ['x'], min: 3 } }, hidden: ['a'] } as never },
+    ] }] });
+    expect(layout.activePane.tabs[0].table).toEqual(table);
+  });
+
   it('heals an old snapshot that saved an empty column', () => {
     layout.restore({
       activePane: 1,

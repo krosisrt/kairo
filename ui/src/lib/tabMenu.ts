@@ -10,6 +10,7 @@ import { dialog } from './dialog.svelte';
 import { closeTab, closeTabs, copyTabToNewWindow, moveTabToNewWindow, saveDocument, saveDocumentAs } from './docActions';
 import { revealInFinder, openWithDefaultApp } from './tauri';
 import type { CompareSource } from './compare';
+import { isTableFile } from './table/csv';
 
 /** What the menu needs from the app around it. Set once by App. */
 export interface TabMenuHooks {
@@ -33,8 +34,8 @@ export function configureTabMenu(h: TabMenuHooks): void {
   hooks = h;
 }
 
-/** Files that have a rendered preview. */
-const PREVIEWABLE = /\.(md|puml|plantuml|iuml|pu|wsd|mmd|mermaid)$/i;
+/** Files that have a rendered preview (a CSV's is its table). */
+const PREVIEWABLE = /\.(md|puml|plantuml|iuml|pu|wsd|mmd|mermaid|csv|tsv)$/i;
 
 function baseName(path: string): string {
   return path.split('/').pop() ?? path;
@@ -138,6 +139,15 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
           action: () => {
             layout.setActivePane(paneId);
             layout.openPreview(path);
+          },
+        }]
+      : []),
+    ...(isSource && isTableFile(path)
+      ? [{
+          label: 'Open as Table',
+          action: () => {
+            layout.setActivePane(paneId);
+            layout.openFile(path, 'preview');
           },
         }]
       : []),

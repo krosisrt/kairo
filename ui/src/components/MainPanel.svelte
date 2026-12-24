@@ -1,12 +1,15 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { Search, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon } from 'lucide-svelte';
+  import { Search, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon, Table2, Columns3, Rows3 } from 'lucide-svelte';
   import { fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
   import Minimap from './Minimap.svelte';
   import CodeEditor, { type Word } from './CodeEditor.svelte';
   import QuickPick, { type PickItem } from './QuickPick.svelte';
   import type { DecoConfig, Hit } from '$lib/editor/decorations';
   import Outline from './Outline.svelte';
+  import TableView from './TableView.svelte';
+  import { delimiterOf, isTableFile } from '$lib/table/csv';
+  import { historyOf } from '$lib/table/edit';
   import DiagramMap from './DiagramMap.svelte';
   import { renderPlantUml, splitPlantUmlPages } from '$lib/plantuml';
   import { renderMermaid } from '$lib/mermaid';
@@ -128,7 +131,8 @@
   const isPuml    = $derived(PUML_EXTS.includes(ext));
   const isMermaid = $derived(MERMAID_EXTS.includes(ext));
   // A file supports a rendered "preview" (markdown OR diagram).
-  const canPreview = $derived(isMarkdown || isPuml || isMermaid);
+  const isTable = $derived(isTableFile(fileName));
+  const canPreview = $derived(isMarkdown || isPuml || isMermaid || isTable);
 
   /**
    * What the panel is *showing*, as opposed to what the file *is*. The toolbar
@@ -138,6 +142,10 @@
    */
   const isDocPreview     = $derived(forcePreview && isMarkdown);
   const isDiagramPreview = $derived(forcePreview && (isPuml || isMermaid));
+  /** A CSV as a table (OCU-67). */
+  const isTablePreview   = $derived(forcePreview && isTable);
+  /** Views the document is changed in, so they say when it is unsaved, read-only or changed on disk. */
+  const isEditedHere     = $derived(!forcePreview || isTablePreview);
 
   // Keep the veil for a short tail after load to mask DOM/layout/highlight swaps.
   $effect(() => {
@@ -209,7 +217,7 @@
   /** The markdown renderer and the sanitizer, loaded with the first preview. */
   let renderer = $state.raw<typeof import('$lib/render') | null>(null);
   $effect(() => {
-    if (forcePreview && !renderer) void import('$lib/render').then((m) => (renderer = m));
+    if (forcePreview && !isTable && !renderer) void import('$lib/render').then((m) => (renderer = m));
   });
 
   const mdBaseHtml = $derived(
@@ -530,7 +538,8 @@
     });
   }
 
-  const isCsv = $derived(fileName.toLowerCase().endsWith('.csv'));
+  // The delimiter is read from the text only while its columns are coloured.
+  const csvDelimiter = $derived(isTable && !forcePreview && settings.rainbowCsv ? delimiterOf(editContent) : null);
 
   function escHtml(s: string): string {
     return s
@@ -615,7 +624,9 @@
   let currentMatchIdx = $state(0);
   /** What the CodeMirror editor reports about find hits (it finds them itself). */
   let cmHits = $state<{ count: number; lines: number[]; currentLine: number }>({ count: 0, lines: [], currentLine: -1 });
-  const totalMatches  = $derived(isDocPreview ? docHits.length : cmHits.count);
+  let tableView = $state<ReturnType<typeof TableView> | undefined>();
+  let tableHits = $state(0);
+  const totalMatches  = $derived(isDocPreview ? docHits.length : isTablePreview ? tableHits : cmHits.count);
 
   // Reset cursor on query / file change
   $effect(() => { void docQuery; void query; void filePath; void searchState.options; currentMatchIdx = 0; });
@@ -626,6 +637,11 @@
     const req = revealLine.pending;
     if (!req || !active || req.path !== shownPath || doc?.status !== 'ready') return;
     revealLine.pending = null;
+    if (isTablePreview) {
+      const line = req.line;
+      requestAnimationFrame(() => { if (tableView?.showLine(line) === false) flash('That row is hidden by the filters'); });
+      return;
+    }
     // After the editor has taken the document (its own effects run alongside).
     requestAnimationFrame(() => {
       if (req.col !== undefined) {
@@ -676,7 +692,7 @@
   // ---------------------------------------------------------------------------
   /** Whether the find bar can replace here: see FindBar's `editable`. */
   const findEditable = $derived<'yes' | 'readonly' | 'none'>(
-    isDocPreview || isDiagramPreview ? 'none' : readOnly ? 'readonly' : 'yes'
+    isDocPreview || isDiagramPreview || isTablePreview ? 'none' : readOnly ? 'readonly' : 'yes'
   );
   // Over a preview there is no editor to keep a selection scope in.
   $effect(() => { if (findEditable === 'none') inSelection = false; });
@@ -1337,6 +1353,7 @@ ${body}
       { label: 'Copy Reference', enabled: !isUntitled(shownPath), action: () => {
         if (shownPath) writeText(`${shownPath}:${line}`).catch(() => {});
       } },
+      ...(isTable ? [{ label: 'Show Row in Table', action: () => showRowInTable(line) }] : []),
       'separator',
       ...addMenus(),
       'separator',
@@ -1348,6 +1365,37 @@ ${body}
       ...(followable ? [{ label: following ? 'Stop Following' : 'Follow (tail -f)', action: () => void toggleFollow() }] : []),
     );
     void showContextMenu(entries, at);
+  }
+
+  async function saveTableRows(csv: string) {
+    try { await saveTauriFileAs(exportPath(ext, '-rows'), csv); }
+    catch (err) { flash(`Couldn't save the rows: ${errorMessage(err)}`); }
+  }
+
+  // ── From a table to its text and back (OCU-67) ─────────────────────────────
+  /** Show a line of the file in its text: the tab open on it, else a new one beside. */
+  function goToTextLine(line: number) {
+    const path = shownPath;
+    if (!path) return;
+    // One in view before one behind another tab.
+    const open = layout.panes.flatMap((p) => p.tabs
+      .filter((t) => t.path === path && t.mode === 'source')
+      .map((t) => ({ pane: p.id, tab: t.id, inView: t.id === p.activeTabId })));
+    const at = open.find((o) => o.inView) ?? open[0];
+    if (at) layout.selectTab(at.pane, at.tab);
+    else layout.openBeside(path);
+    revealLine.request(path, line);
+  }
+  /** Show the row a line of the text belongs to, in the table beside. */
+  function showRowInTable(line: number) {
+    const path = shownPath;
+    if (!path) return;
+    layout.openPreview(path);
+    for (const p of layout.panes) {
+      const t = p.tabs.find((x) => x.path === path && x.mode === 'preview');
+      if (t) { layout.selectTab(p.id, t.id); break; }
+    }
+    revealLine.request(path, line);
   }
 
   // ── Add Markdown / Mermaid / PlantUML (OCU-27; lib/components/catalog) ──────
@@ -1924,7 +1972,7 @@ ${body}
       ? [...pinnedHighlights].map(([text, ci]) => ({ text, background: hexToRgba(PINNED_COLORS[ci], 0.85) }))
       : [],
     indentRainbow: settings.indentRainbow,
-    csv: settings.rainbowCsv && isCsv,
+    csv: csvDelimiter,
     matcher: hasTerms ? activeMatcher : null,
     current: totalMatches > 0 ? currentMatchIdx : -1,
     errorLine: jsonErrorLine,
@@ -1992,15 +2040,15 @@ ${body}
           </button>
         {/if}
 
-        <!-- Save / Save As belong to the editable buffer, which only the source
-             view has; a preview offers an export of what it renders instead. -->
-        {#if canSave && !forcePreview && !readOnly}
+        <!-- Save / Save As belong to the editable buffer, which the source view
+             and a CSV's table have; another preview offers an export of what it renders instead. -->
+        {#if canSave && isEditedHere && !readOnly}
           <button class="tk-icon-btn tk-small" onclick={saveFile} title="Save (⌘S)">
             <Save size={14} />
           </button>
         {/if}
 
-        {#if filePath && !forcePreview && !readOnly}
+        {#if filePath && isEditedHere && !readOnly}
           <button class="tk-icon-btn tk-small" onclick={saveAs} title="Save As… (⌘⇧S)">
             <SaveAll size={14} />
           </button>
@@ -2110,9 +2158,23 @@ ${body}
           <button
             class="tk-icon-btn tk-small"
             onclick={() => onOpenPreview?.()}
-            title={isMarkdown ? 'Open markdown preview in another column' : 'Open diagram preview in another column'}
+            title={isTable ? 'Open as a table in another column' : isMarkdown ? 'Open markdown preview in another column' : 'Open diagram preview in another column'}
           >
-            <Eye size={14} />
+            {#if isTable}<Table2 size={14} />{:else}<Eye size={14} />{/if}
+          </button>
+        {/if}
+
+        <!-- A table's columns, and the selected row as a card. -->
+        {#if isTablePreview}
+          <button
+            class="tk-icon-btn tk-small"
+            onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); tableView?.columnsMenu({ x: r.left, y: r.bottom + 2 }); }}
+            title="Columns: show, hide, keep in place"
+          >
+            <Columns3 size={14} />
+          </button>
+          <button class="tk-icon-btn tk-small" onclick={() => tableView?.toggleCard()} title="Show the selected row as a card (Space)">
+            <Rows3 size={14} />
           </button>
         {/if}
 
@@ -2152,21 +2214,23 @@ ${body}
             <ListTree size={14} />
           </button>
         {/if}
-        <!-- Navigation rail: minimap, outline or diagram map depending on view. -->
-        <button
-          class="tk-icon-btn tk-small"
-          class:tk-on={showRail}
-          onclick={() => (showRail = !showRail)}
-          title={showRail ? `Hide ${railName}` : `Show ${railName}`}
-        >
-          {#if isDocPreview}
-            <ListTree size={14} />
-          {:else if isDiagramPreview}
-            <MapIcon size={14} />
-          {:else}
-            <PanelRight size={14} />
-          {/if}
-        </button>
+        <!-- Navigation rail: minimap, outline or diagram map depending on view; a table has none. -->
+        {#if !isTablePreview}
+          <button
+            class="tk-icon-btn tk-small"
+            class:tk-on={showRail}
+            onclick={() => (showRail = !showRail)}
+            title={showRail ? `Hide ${railName}` : `Show ${railName}`}
+          >
+            {#if isDocPreview}
+              <ListTree size={14} />
+            {:else if isDiagramPreview}
+              <MapIcon size={14} />
+            {:else}
+              <PanelRight size={14} />
+            {/if}
+          </button>
+        {/if}
 
         <!-- Document info drawer toggle (last in the toolbar) -->
         <button
@@ -2216,7 +2280,7 @@ ${body}
 
     <!-- Unsaved edits a backup brought back after Kairo closed without saving them: until the
          document is saved, reverted or closed (OCU-34) -->
-    {#if !forcePreview && restored}
+    {#if isEditedHere && restored}
       <div class="notice-bar tk-banner restored-bar" transition:heightMotion>
         <ArchiveRestore size={13} />
         {#if isUntitled(shownPath)}
@@ -2231,7 +2295,7 @@ ${body}
         {/if}
       </div>
     <!-- An untitled document (a conversion's result): where it came from, and how to keep it -->
-    {:else if !forcePreview && isUntitled(shownPath) && doc?.status === 'ready'}
+    {:else if isEditedHere && isUntitled(shownPath) && doc?.status === 'ready'}
       <div class="notice-bar tk-banner" transition:heightMotion>
         <FilePlus size={13} />
         <span class="tk-banner-text">{documents.untitled[shownPath!]?.note ?? 'Untitled'} · not saved yet</span>
@@ -2240,7 +2304,7 @@ ${body}
     {/if}
 
     <!-- Following the file as it grows (OCU-32) -->
-    {#if !forcePreview && following && doc?.follow}
+    {#if isEditedHere && following && doc?.follow}
       <div class="notice-bar tk-banner" transition:heightMotion>
         <Logs size={13} />
         <span class="tk-banner-text">
@@ -2257,7 +2321,7 @@ ${body}
     {/if}
 
     <!-- Why the document can't be edited (an unreadable file shows its error as the text) -->
-    {#if !forcePreview && (readOnly === 'truncated' || readOnly === 'lossy' || readOnly === 'handed')}
+    {#if isEditedHere && (readOnly === 'truncated' || readOnly === 'lossy' || readOnly === 'handed')}
       <div class="notice-bar tk-banner" transition:heightMotion>
         <Lock size={13} />
         <span class="tk-banner-text">
@@ -2273,14 +2337,14 @@ ${body}
     {/if}
 
     <!-- Something else changed or deleted the file while this buffer has unsaved edits -->
-    {#if !forcePreview && shownPath && doc?.disk === 'changed'}
+    {#if isEditedHere && shownPath && doc?.disk === 'changed'}
       <div class="notice-bar tk-banner tk-warn" transition:heightMotion>
         <CircleAlert size={13} />
         <span class="tk-banner-text">Changed on disk since you opened it · saving would overwrite that change</span>
         <button class="tk-btn" onclick={reloadFromDisk}>Reload</button>
         <button class="tk-btn" onclick={() => shownPath && documents.keepMine(shownPath)}>Keep Mine</button>
       </div>
-    {:else if !forcePreview && shownPath && doc?.disk === 'deleted'}
+    {:else if isEditedHere && shownPath && doc?.disk === 'deleted'}
       <div class="notice-bar tk-banner tk-warn" transition:heightMotion>
         <CircleAlert size={13} />
         <span class="tk-banner-text">Deleted on disk · this window has the only copy</span>
@@ -2377,6 +2441,44 @@ ${body}
         {/if}
       </div>
 
+    <!-- Interface, not notes: outside .view-body, whose text colours are the notes' own. -->
+    {:else if isTablePreview}
+      <div class="table-body">
+        {#if doc?.status === 'error'}
+          <pre class="puml-error selectable">{editContent}</pre>
+        {:else if doc?.status === 'ready'}
+          {#key `${tabId}\n${shownPath}`}
+            <TableView
+              bind:this={tableView}
+              text={renderSource}
+              saved={tabId ? layout.tabById(tabId)?.table : undefined}
+              onView={(v) => { if (tabId) layout.setTable(tabId, v); }}
+              matcher={hasTerms ? activeMatcher : null}
+              current={currentMatchIdx}
+              onHits={(n) => (tableHits = n)}
+              zoom={zoomScale}
+              lineBase={doc.follow?.lineBase ?? 0}
+              truncated={readOnly === 'truncated'}
+              {following}
+              onEdit={readOnly || following ? undefined : (next) => {
+                // Shown at once, not after the pause that follows typing in the text.
+                renderSource = next;
+                setEditContent(next);
+              }}
+              history={historyOf(shownPath ?? '')}
+              onSaveRows={saveTableRows}
+              onLeave={autoSave}
+              onGoToLine={goToTextLine}
+              onFlash={flash}
+              onWheel={onZoomWheel}
+            />
+          {/key}
+        {/if}
+        {#if notice}
+          <div class="nav-notice" role="status">{notice}</div>
+        {/if}
+      </div>
+
     {:else}
       <div class="view-body">
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -2388,7 +2490,7 @@ ${body}
             text={editContent}
             readOnly={!!readOnly}
             lineBase={doc?.follow?.lineBase ?? 0}
-            language={isCsv ? null : hlLanguage}
+            language={isTable ? null : hlLanguage}
             {fileName}
             fontSize={effectiveFontSize}
             rowHeight={rowH}
@@ -3061,6 +3163,8 @@ ${body}
   }
 
   /* ---------- code view ---------- */
+  .table-body { position: relative; display: flex; flex: 1; min-height: 0; }
+
   .view-body {
     display: flex;
     flex: 1;

@@ -28,7 +28,8 @@ export interface DecoConfig {
   rules: ColorRule[];
   pinned: PinnedTerm[];
   indentRainbow: boolean;
-  csv: boolean;
+  /** The delimiter of a CSV whose columns are coloured; null otherwise. */
+  csv: string | null;
   /** What to find (the find bar's query, else the sidebar's), or null. */
   matcher: Matcher | null;
   /** Index of the current hit, or -1. */
@@ -38,7 +39,7 @@ export interface DecoConfig {
 }
 
 export const NO_DECORATIONS: DecoConfig = {
-  rules: [], pinned: [], indentRainbow: false, csv: false, matcher: null, current: -1, errorLine: -1,
+  rules: [], pinned: [], indentRainbow: false, csv: null, matcher: null, current: -1, errorLine: -1,
 };
 
 export const setDecoConfig = StateEffect.define<DecoConfig>();
@@ -174,9 +175,9 @@ function paintIndent(text: string, from: number, tabSize: number, out: Range<Dec
   }
 }
 
-/** CSV columns (quotes respected) in rotating colours, commas dimmed. */
-function paintCsv(text: string, from: number, out: Range<Decoration>[]) {
-  if (!text.includes(',')) return;
+/** CSV columns (quotes respected) in rotating colours, delimiters dimmed. */
+function paintCsv(text: string, delim: string, from: number, out: Range<Decoration>[]) {
+  if (!text.includes(delim)) return;
   let start = 0;
   let col = 0;
   let quoted = false;
@@ -192,7 +193,7 @@ function paintCsv(text: string, from: number, out: Range<Decoration>[]) {
     if (ch === '"') {
       if (quoted && text[i + 1] === '"') i++;
       else quoted = !quoted;
-    } else if (ch === ',' && !quoted) {
+    } else if (ch === delim && !quoted) {
       column(i);
       out.push(csvSep.range(from + i, from + i + 1));
       start = i + 1;
@@ -268,7 +269,7 @@ function build(view: EditorView): DecorationSet {
       lastLine = line.number;
       const text = line.text;
       if (cfg.indentRainbow) paintIndent(text, line.from, tabSize, out);
-      if (cfg.csv) paintCsv(text, line.from, out);
+      if (cfg.csv) paintCsv(text, cfg.csv, line.from, out);
       if (cfg.rules.length) paintRules(text, line.from, cfg.rules, out);
       if (cfg.pinned.length) paintPinned(text, line.from, cfg.pinned, out);
 

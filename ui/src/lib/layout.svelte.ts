@@ -44,8 +44,9 @@ import {
   splitPane,
   type Tree,
 } from '@krosis/theme-kit';
+import { readView, type TableView } from './table/model';
 
-/** A tab shows either the file's source, or its rendered preview (md / PlantUML). */
+/** A tab shows either the file's source, or its rendered preview (md / PlantUML / a CSV's table). */
 export type TabMode = 'source' | 'preview';
 
 export interface Tab {
@@ -56,6 +57,8 @@ export interface Tab {
   pinned?: boolean;
   /** Lines (from 1) where a folded block starts, kept across relaunches. */
   folds?: number[];
+  /** A CSV's table: its filters, sort and columns, kept across relaunches (OCU-67). */
+  table?: TableView;
 }
 
 /** A pane as the app reads it: a live view of the model's pane. */
@@ -88,6 +91,7 @@ export interface SavedTab {
   mode?: TabMode;
   pinned?: boolean;
   folds?: number[];
+  table?: TableView;
 }
 
 /** The saved layout (0.20.0 on): theme-kit's tree, each pane's tabs, the focused pane. */
@@ -103,12 +107,14 @@ function loadTab(t: SavedTab | string): Tab | null {
   if (typeof t === 'string') return t ? newTab(t) : null;
   if (!t || typeof t.path !== 'string' || !t.path) return null;
   const folds = Array.isArray(t.folds) ? t.folds.filter((n) => Number.isInteger(n) && n > 0) : [];
+  const table = readView(t.table);
   return {
     id: uid('tab'),
     path: t.path,
     mode: t.mode === 'preview' ? 'preview' : 'source',
     ...(t.pinned ? { pinned: true } : {}),
     ...(folds.length ? { folds } : {}),
+    ...(table ? { table } : {}),
   };
 }
 
@@ -120,6 +126,7 @@ function saveTab(t: Tab): SavedTab | null {
     mode: t.mode,
     ...(t.pinned ? { pinned: true } : {}),
     ...(t.folds?.length ? { folds: t.folds } : {}),
+    ...(t.table ? { table: t.table } : {}),
   };
 }
 
@@ -400,6 +407,14 @@ class LayoutStore {
     if (!t) return;
     if (lines.length) t.folds = lines;
     else delete t.folds;
+  }
+
+  /** Remember how a tab shows its table (see TableView). */
+  setTable(tabId: string, view: TableView | undefined): void {
+    const t = this.tabById(tabId);
+    if (!t) return;
+    if (view) t.table = view;
+    else delete t.table;
   }
 
   // ── Saving ───────────────────────────────────────────────────────────────

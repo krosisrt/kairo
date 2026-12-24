@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn allowed_extensions_accepted() {
         let allowed = default_allowed();
-        for ext in ["txt", "log", "md", "json", "yaml", "yml", "csv", "conf", "ini"] {
+        for ext in ["txt", "log", "md", "json", "yaml", "yml", "csv", "tsv", "conf", "ini"] {
             let path = std::path::PathBuf::from(format!("file.{}", ext));
             assert!(is_allowed_extension(&path, &allowed, false), "{} should be allowed", ext);
         }

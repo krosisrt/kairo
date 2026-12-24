@@ -9,6 +9,8 @@
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import { withAll } from '$lib/sidebarFold';
   import { beginDrag } from '@krosis/theme-kit/svelte';
+  import { layout } from '$lib/layout.svelte';
+  import { isTableFile } from '$lib/table/csv';
   import { openWithDefaultApp, revealInFinder, type SearchResult } from '$lib/tauri';
   import type { TreeNode } from '$lib/types';
 
@@ -77,6 +79,7 @@
         ]
       : [
           { label: 'Open', action: () => onSelect(p) },
+          ...(isTableFile(p) ? [{ label: 'Open as Table', action: () => layout.openFile(p, 'preview') }] : []),
           { label: 'Open with Default App', action: () => quiet(openWithDefaultApp(p)) },
           { label: 'Reveal in Finder', action: () => quiet(revealInFinder(p)) },
           ...(onPin ? [{ label: pinned ? 'Unpin' : 'Pin', action: () => onPin(p, !pinned) }] : []),

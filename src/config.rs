@@ -13,7 +13,7 @@ pub const STREAM_TAIL_BYTES: u64 = 20 * 1024 * 1024; // 20 MB
 /// Default file extensions that are eligible for indexing.
 /// Users can override this list via `config.toml` / the Settings → Files pane.
 pub const ALLOWED_EXTENSIONS: &[&str] = &[
-    "txt", "log", "md", "json", "yaml", "yml", "csv", "conf", "ini",
+    "txt", "log", "md", "json", "yaml", "yml", "csv", "tsv", "conf", "ini",
     // Diagram sources rendered in-app (PlantUML via @plantuml/core, Mermaid via mermaid)
     "puml", "plantuml", "iuml", "mmd", "mermaid",
 ];

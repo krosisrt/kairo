@@ -8,6 +8,7 @@ configuration files: it indexes them and finds what you are looking for as you t
 - **Search** every indexed folder as you type, and find and replace across files.
 - **Preview** Markdown as you write, with Mermaid and PlantUML diagrams and Marp slides, in light
   or dark.
+- **Open CSV files as a table**: sort, filter, search, total and edit them, with the text a click away.
 - **Read logs**: highlight the lines that matter with your own rules, and see in the title bar
   when a log has changed.
 - **Navigate** code and traces: go to a definition, find references, open the file a stack trace
