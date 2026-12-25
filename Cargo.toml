@@ -63,6 +63,13 @@ memchr = "2"
 # Find & Replace: include / exclude patterns (src/find.rs)
 globset = "0.4"
 
+# Excel files, read-only (src/workbook.rs): the cells, what a number format writes, and the parts
+# calamine doesn't read (hidden rows and columns), with the zip and XML readers it uses itself.
+calamine = "0.41"
+ssfmt = "0.1.2"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
+
 # Code symbols: outline, definitions, references (src/symbols.rs)
 tree-sitter = "0.27"
 tree-sitter-python = "0.25"
@@ -94,6 +101,15 @@ tempfile = "3"
 
 # The grammars are C parsers: unoptimised, as a dev build leaves them, they
 # parse several times slower, which the dev app's indexing would feel.
+# (So does reading an Excel file: calamine, quick-xml and the unpacking.)
+[profile.dev.package.calamine]
+opt-level = 3
+[profile.dev.package.quick-xml]
+opt-level = 3
+[profile.dev.package.zip]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
 [profile.dev.package.tree-sitter]
 opt-level = 3
 [profile.dev.package.tree-sitter-python]

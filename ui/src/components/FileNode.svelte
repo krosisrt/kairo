@@ -10,6 +10,7 @@
   import { withAll } from '$lib/sidebarFold';
   import { beginDrag } from '@krosis/theme-kit/svelte';
   import { layout } from '$lib/layout.svelte';
+  import { isWorkbook } from '$lib/preview';
   import { canPreviewFile } from '$lib/previewFile';
   import { openWithDefaultApp, revealInFinder, type SearchResult } from '$lib/tauri';
   import type { TreeNode } from '$lib/types';
@@ -118,9 +119,11 @@
     onclick={() => onSelect(node.path, hit.source === 'Fts' ? hit.line : null)}
     tabindex="-1"
   >
-    <span class="snippet-source" class:fts={hit.source === 'Fts'}>
-      {hit.source === 'Fts' ? (hit.line ?? '') : 'log'}
-    </span>
+    {#if !isWorkbook(node.path)}
+      <span class="snippet-source" class:fts={hit.source === 'Fts'}>
+        {hit.source === 'Fts' ? (hit.line ?? '') : 'log'}
+      </span>
+    {/if}
     <span class="snippet-text truncate">
       {#each snippetParts(hit.snippet, hit.highlights) as part, k (k)}{#if part.hit}<mark class="snippet-hit">{part.text}</mark>{:else}{part.text}{/if}{/each}
     </span>

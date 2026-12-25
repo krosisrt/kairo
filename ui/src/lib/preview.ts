@@ -10,6 +10,7 @@ const KINDS: Record<string, PreviewKind> = {
   puml: 'plantuml', plantuml: 'plantuml', iuml: 'plantuml', pu: 'plantuml', wsd: 'plantuml',
   csv: 'table', tsv: 'table',
   jsonl: 'table', ndjson: 'table',
+  xlsx: 'table', xlsm: 'table',
 };
 
 const extOf = (path: string | null | undefined): string => {
@@ -28,13 +29,21 @@ export function previewKind(path: string | null | undefined, text?: string): Pre
   return ext === 'json' && text !== undefined && isJsonList(text) ? 'table' : null;
 }
 
+/**
+ * An Excel file: it has no text, so its table is the file as it opens, not a preview beside it
+ * (the layout makes every tab of one a rendered view, and no menu offers "Open Preview").
+ */
+export const isWorkbook = (path: string | null | undefined): boolean => ['xlsx', 'xlsm'].includes(extOf(path));
+
 export const isJson = (path: string | null | undefined): boolean => extOf(path) === 'json';
 /** JSON Lines: an entry on each line. */
 export const isJsonLines = (path: string | null | undefined): boolean => ['jsonl', 'ndjson'].includes(extOf(path));
 /** Whether a text starts as a list of objects. Its start is enough: this is asked at every keystroke. */
 export const isJsonList = (text: string): boolean => /^\ufeff?\s*\[\s*\{/.test(text);
 
-export const canPreview = (path: string | null | undefined, text?: string): boolean => previewKind(path, text) !== null;
+/** Whether a rendered view is offered beside the text. */
+export const canPreview = (path: string | null | undefined, text?: string): boolean =>
+  !isWorkbook(path) && previewKind(path, text) !== null;
 
 /** A preview the document can be changed in, so its tab says when it is unsaved. */
 export const editsInPreview = (path: string | null | undefined): boolean => ['csv', 'tsv'].includes(extOf(path));

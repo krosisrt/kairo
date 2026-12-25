@@ -22,9 +22,20 @@ export interface TableData {
   width: number;
   /** Rows with fewer or more cells than the header (or, without one, than the first row). */
   uneven: Set<number>;
+  /** A row that ends early has empty cells, not missing ones (an Excel sheet). */
+  loose?: boolean;
+  /** What a cell shows where that is not its value ("25%" for 0.25), laid out as `rows`. */
+  shown?: (string | null)[][];
+  /** The formulas the values come from, laid out as `rows`. */
+  formulas?: (string | null)[][];
+  /** Rows left out because they are hidden in Excel. */
+  hiddenRows?: number;
   /** Why there are no rows, when the source could not be read as a table. */
   error?: string;
 }
+
+/** What a cell shows: its value, or how Excel writes it. Sorting and totals use the value. */
+export const shownText = (t: TableData, r: number, c: number): string | undefined => t.shown?.[r]?.[c] ?? t.rows[r]?.[c];
 
 /** One column's filter: all the parts given must hold. */
 export interface ColumnFilter {
@@ -52,6 +63,9 @@ export interface TableView {
   frozen?: number;
   /** Set by hand; absent: guessed. */
   header?: boolean;
+  /** An Excel sheet: the number of the row chosen as its header, and its hidden rows shown. */
+  headerRow?: number;
+  showHidden?: boolean;
 }
 
 /** Plain numbers only: "007" and "1,234" stay text, as codes and amounts must not change. */
@@ -59,7 +73,7 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 /** ISO dates only: in 03/04/2026 nothing says which is the month. */
 const DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 /** Ways to write "no value", which do not make a number column a text one. */
-const NOTHING = /^(?:|-|n\/?a|nan|null|none)$/i;
+const NOTHING = /^(?:|-|n\/?a|nan|null|none|#(?:n\/a|div\/0!|ref!|value!|num!|null!|name\?))$/i;
 
 export const looksTyped = (cell: string): boolean => NUMBER.test(cell.trim()) || DATE.test(cell.trim());
 
@@ -79,7 +93,7 @@ export function cellValue(v: string | undefined, kind: ColumnKind): number {
   return NUMBER.test(t) ? Number(t) : NaN;
 }
 
-function columnKind(rows: string[][], col: number): ColumnKind {
+export function columnKind(rows: string[][], col: number): ColumnKind {
   let kind: ColumnKind | null = null;
   for (const r of rows) {
     const v = r[col]?.trim();
@@ -115,19 +129,23 @@ export function makeTable(names: string[] | null, rows: string[][], lines: numbe
 export const isFilterEmpty = (f: ColumnFilter | undefined): boolean =>
   !f || (!f.has && !f.in && !f.not?.length && !f.min && !f.max);
 
-/** The test a filter makes of a cell. */
-function filterTest(f: ColumnFilter, kind: ColumnKind): (v: string | undefined) => boolean {
+/** A limit as typed; "25%" is 0.25, as in the cells of an Excel sheet. */
+const limit = (v: string, kind: ColumnKind): number =>
+  kind === 'number' && v.trim().endsWith('%') ? cellValue(v.trim().slice(0, -1), kind) / 100 : cellValue(v, kind);
+
+/** The test a filter makes of a cell: its value, and the text it shows. */
+function filterTest(f: ColumnFilter, kind: ColumnKind): (v: string | undefined, shown: string | undefined) => boolean {
   const has = f.has?.toLowerCase();
   const only = f.in && new Set(f.in);
   const not = f.not?.length ? new Set(f.not) : null;
-  const lo = f.min ? cellValue(f.min, kind) : NaN;
-  let hi = f.max ? cellValue(f.max, kind) : NaN;
+  const lo = f.min ? limit(f.min, kind) : NaN;
+  let hi = f.max ? limit(f.max, kind) : NaN;
   // "To" a day means to its end.
   if (kind === 'date' && f.max?.trim().length === 10) hi += 86_400_000 - 1;
   const ranged = !Number.isNaN(lo) || !Number.isNaN(hi);
-  return (v) => {
+  return (v, shown) => {
     const s = v ?? '';
-    if (has && !s.toLowerCase().includes(has)) return false;
+    if (has && !(shown ?? s).toLowerCase().includes(has)) return false;
     if (only && !only.has(s)) return false;
     if (not?.has(s)) return false;
     if (ranged) {
@@ -147,7 +165,7 @@ export function filterRows(t: TableData, filters: TableView['filters'] = {}, ski
   const out: number[] = [];
   for (let i = 0; i < t.rows.length; i++) {
     const r = t.rows[i];
-    if (tests.every(([c, test]) => test(r[c]))) out.push(i);
+    if (tests.every(([c, test]) => test(r[c], shownText(t, i, c)))) out.push(i);
   }
   return out;
 }
@@ -191,7 +209,7 @@ export function matchingRows(t: TableData, rows: number[], cols: number[], m: Ma
   return rows.filter((i) => {
     const found = m.regexes.map(() => false);
     for (const c of cols) {
-      const v = t.rows[i][c];
+      const v = shownText(t, i, c);
       if (v) tests(m, v).forEach((hit, k) => { if (hit) found[k] = true; });
       if (found.every(Boolean)) return true;
     }
@@ -210,9 +228,8 @@ export function findCells(t: TableData, rows: number[], cols: number[], m: Match
   const out: Cell[] = [];
   if (!m.regexes.length) return out;
   for (let r = 0; r < rows.length; r++) {
-    const row = t.rows[rows[r]];
     for (let c = 0; c < cols.length; c++) {
-      const v = row[cols[c]];
+      const v = shownText(t, rows[r], cols[c]);
       if (v && tests(m, v).some(Boolean)) {
         out.push({ r, c });
         if (out.length >= MAX_HITS) return out;
@@ -257,14 +274,14 @@ const averageText = (n: number, decimals: number | null): string =>
  */
 export function groupTable(t: TableData, rows: number[], col: number, cols: number[]): TableData {
   const sums = cols.filter((c) => c !== col && t.kinds[c] === 'number');
-  const groups = new Map<string, { rows: number; n: number[]; sum: number[] }>();
+  const groups = new Map<string, { first: number; rows: number; n: number[]; sum: number[] }>();
   /** The most digits after the point in each summed column. */
   const decimals: (number | null)[] = sums.map(() => 0);
   for (const i of rows) {
     const r = t.rows[i];
     const v = r[col] ?? '';
     let g = groups.get(v);
-    if (!g) groups.set(v, (g = { rows: 0, n: sums.map(() => 0), sum: sums.map(() => 0) }));
+    if (!g) groups.set(v, (g = { first: i, rows: 0, n: sums.map(() => 0), sum: sums.map(() => 0) }));
     g.rows++;
     for (let k = 0; k < sums.length; k++) {
       const x = cellValue(r[sums[k]], 'number');
@@ -287,6 +304,7 @@ export function groupTable(t: TableData, rows: number[], col: number, cols: numb
     columns,
     kinds: columns.map((_, c) => (c ? 'number' : t.kinds[col])),
     rows: out,
+    ...(t.shown ? { shown: [...groups.values()].map((g) => [t.shown?.[g.first]?.[col] ?? null]) } : {}),
     lines: out.map((_, i) => i + 1),
     header: true,
     width: columns.length,
@@ -315,7 +333,7 @@ export function duplicateSets(t: TableData, rows: number[], cols: number[], skip
     const r = t.rows[i];
     let key = '';
     // Each cell with its length before it, so that no two different rows make one key.
-    for (const c of cols) { const v = r[c]; key += v === undefined ? '-' : `${v.length}:${v}`; }
+    for (const c of cols) { const v = r[c] ?? (t.loose ? '' : undefined); key += v === undefined ? '-' : `${v.length}:${v}`; }
     if (skipEmpty && cols.every((c) => !r[c])) continue;
     const s = same.get(key);
     if (s) s.push(i);
@@ -472,7 +490,18 @@ export function readView(raw: unknown): TableView | undefined {
   }
   if (isColumn(raw.frozen) && raw.frozen > 0) v.frozen = raw.frozen;
   if (typeof raw.header === 'boolean') v.header = raw.header;
+  if (isColumn(raw.headerRow) && raw.headerRow > 0) v.headerRow = raw.headerRow;
+  if (raw.showHidden === true) v.showHidden = true;
   return Object.keys(v).some((k) => k !== 'names') ? v : undefined;
+}
+
+/** A workbook's saved state. A sheet left with nothing set is kept too: its hidden columns were shown. */
+export function readBook(raw: unknown): { sheet?: string; views?: Record<string, TableView> } | undefined {
+  if (!isObject(raw)) return undefined;
+  const views = isObject(raw.views) ? Object.entries(raw.views).filter(([, v]) => isObject(v)).map(([n, v]) => [n, readView(v) ?? {}]) : [];
+  const sheet = typeof raw.sheet === 'string' ? raw.sheet : undefined;
+  if (sheet === undefined && !views.length) return undefined;
+  return { ...(sheet === undefined ? {} : { sheet }), ...(views.length ? { views: Object.fromEntries(views) } : {}) };
 }
 
 /**

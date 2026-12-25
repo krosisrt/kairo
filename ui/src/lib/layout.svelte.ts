@@ -44,7 +44,9 @@ import {
   splitPane,
   type Tree,
 } from '@krosis/theme-kit';
-import { readView, type TableView } from './table/model';
+import { isWorkbook } from './preview';
+import { readBook, readView, type TableView } from './table/model';
+import type { BookView } from './table/sheet';
 
 /** A tab shows either the file's source, or its rendered preview (md / PlantUML / a CSV's table). */
 export type TabMode = 'source' | 'preview';
@@ -59,6 +61,8 @@ export interface Tab {
   folds?: number[];
   /** A CSV's table: its filters, sort and columns, kept across relaunches (OCU-67). */
   table?: TableView;
+  /** An Excel file: its sheet shown, and each sheet's view. */
+  book?: BookView;
 }
 
 /** A pane as the app reads it: a live view of the model's pane. */
@@ -81,8 +85,11 @@ function uid(prefix: string): string {
   return `${prefix}_${rnd}${_seq}`;
 }
 
+/** An Excel file has no text to show: it is always its table. */
+const modeFor = (path: string, mode: TabMode): TabMode => (isWorkbook(path) ? 'preview' : mode);
+
 function newTab(path: string, mode: TabMode = 'source'): Tab {
-  return { id: uid('tab'), path, mode };
+  return { id: uid('tab'), path, mode: modeFor(path, mode) };
 }
 
 /** A tab as it is saved. Plain strings are an older form. */
@@ -92,6 +99,7 @@ export interface SavedTab {
   pinned?: boolean;
   folds?: number[];
   table?: TableView;
+  book?: BookView;
 }
 
 /** The saved layout (0.20.0 on): theme-kit's tree, each pane's tabs, the focused pane. */
@@ -108,13 +116,15 @@ function loadTab(t: SavedTab | string): Tab | null {
   if (!t || typeof t.path !== 'string' || !t.path) return null;
   const folds = Array.isArray(t.folds) ? t.folds.filter((n) => Number.isInteger(n) && n > 0) : [];
   const table = readView(t.table);
+  const book = readBook(t.book);
   return {
     id: uid('tab'),
     path: t.path,
-    mode: t.mode === 'preview' ? 'preview' : 'source',
+    mode: modeFor(t.path, t.mode === 'preview' ? 'preview' : 'source'),
     ...(t.pinned ? { pinned: true } : {}),
     ...(folds.length ? { folds } : {}),
     ...(table ? { table } : {}),
+    ...(book ? { book } : {}),
   };
 }
 
@@ -127,6 +137,7 @@ function saveTab(t: Tab): SavedTab | null {
     ...(t.pinned ? { pinned: true } : {}),
     ...(t.folds?.length ? { folds: t.folds } : {}),
     ...(t.table ? { table: t.table } : {}),
+    ...(t.book ? { book: t.book } : {}),
   };
 }
 
@@ -227,7 +238,8 @@ class LayoutStore {
   // ── Opening ──────────────────────────────────────────────────────────────
   /** Open a file in the focused pane (or show its tab there, if it is open there already). */
   openFile(path: string, mode: TabMode = 'source'): void {
-    openTab(this.m, newTab(path, mode), { match: (t) => t.path === path && t.mode === mode });
+    const tab = newTab(path, mode);
+    openTab(this.m, tab, { match: (t) => t.path === path && t.mode === tab.mode });
   }
 
   /**
@@ -285,10 +297,11 @@ class LayoutStore {
    *  slot (`at`), else the focused pane's end. A document already open there the same way is
    *  shown instead of opened twice. That pane gets the focus. */
   receiveTab(path: string, mode: TabMode, at: { paneId: string; index?: number } | null): void {
-    openTab(this.m, newTab(path, mode), {
+    const tab = newTab(path, mode);
+    openTab(this.m, tab, {
       pane: at?.paneId,
       index: at?.index,
-      match: (t) => t.path === path && t.mode === mode,
+      match: (t) => t.path === path && t.mode === tab.mode,
     });
   }
 
@@ -397,6 +410,7 @@ class LayoutStore {
     mapTabs(this.m, (t) => {
       if (t.path === oldPath) t.path = newPath;
       else if (t.path.startsWith(prefix)) t.path = newPath + t.path.slice(oldPath.length);
+      t.mode = modeFor(t.path, t.mode);
       return t;
     });
   }
@@ -415,6 +429,12 @@ class LayoutStore {
     if (!t) return;
     if (view) t.table = view;
     else delete t.table;
+  }
+
+  /** Remember an Excel file's sheet and its views (see WorkbookView). */
+  setBook(tabId: string, book: BookView): void {
+    const t = this.tabById(tabId);
+    if (t) t.book = book;
   }
 
   // ── Saving ───────────────────────────────────────────────────────────────

@@ -5,13 +5,14 @@ import App from './App.svelte';
 import { mount } from 'svelte';
 import { loadSettings } from '$lib/settings';
 import { applyTheme } from '$lib/theme';
-import { repairPresses } from '$lib/lostPress';
+import { repairPresses } from '@krosis/theme-kit';
 
 // Set <html data-theme> before the first paint: the stylesheet's :root defaults
 // are the light palette, so without this a dark-theme user sees a light flash.
 const s0 = loadSettings();
 applyTheme(s0);
 
+// The first press after a native menu, which WebKit on macOS sends without its pointerdown.
 repairPresses(window);
 
 const app = mount(App, { target: document.getElementById('app')! });

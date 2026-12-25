@@ -253,6 +253,18 @@ describe('saving the layout', () => {
     expect(layout.activePane.tabs[0].table).toEqual(table);
   });
 
+  it('shows an Excel file only as its table, and keeps its sheet and views', () => {
+    layout.openFile('/a.xlsx');
+    layout.openFile('/a.xlsx', 'preview');
+    expect(layout.activePane.tabs.filter((t) => t.path === '/a.xlsx').map((t) => t.mode)).toEqual(['preview']);
+    const book = { sheet: 'Rates', views: { Costs: { headerRow: 3, showHidden: true }, Rates: {} } };
+    layout.setBook(layout.activePane.tabs.find((t) => t.path === '/a.xlsx')!.id, book);
+    layout.restore(JSON.parse(JSON.stringify(layout.serialize())));
+    expect(layout.activePane.tabs.find((t) => t.path === '/a.xlsx')).toMatchObject({ mode: 'preview', book });
+    layout.restore({ activePane: 0, panes: [{ active: 0, tabs: [{ path: '/a.xlsx', mode: 'source' }] }] });
+    expect(layout.activePane.tabs[0].mode).toBe('preview');
+  });
+
   it('heals an old snapshot that saved an empty column', () => {
     layout.restore({
       activePane: 1,

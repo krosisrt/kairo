@@ -90,6 +90,9 @@ pub fn is_secret_name(name: &str) -> bool {
 /// "local").
 pub fn is_eligible(path: &Path, cfg: &crate::config::IndexConfig) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    if crate::workbook::is_lock_file(&name) {
+        return false;
+    }
     if is_hidden_name(&name) {
         if !cfg.show_hidden {
             return false;

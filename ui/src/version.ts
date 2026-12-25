@@ -1,4 +1,4 @@
 // App version info — build = YYYYMMDD.<git-commit-count>
 export const APP_NAME    = 'Kairo';
-export const APP_VERSION = '1.2.0';
-export const APP_BUILD   = '20261225.506';
+export const APP_VERSION = '1.3.0';
+export const APP_BUILD   = '20261225.515';

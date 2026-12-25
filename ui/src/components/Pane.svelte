@@ -5,7 +5,7 @@
    * drags); this draws the inside of Kairo's tabs and does what its callbacks ask.
    */
   import { Eye, Pin } from 'lucide-svelte';
-  import { editsInPreview } from '$lib/preview';
+  import { editsInPreview, isWorkbook } from '$lib/preview';
   import { TabRow } from '@krosis/theme-kit/svelte';
   import RegexChecker from './regex/RegexChecker.svelte';
   import { isRegexChecker } from '$lib/regexcheck/store.svelte';
@@ -57,6 +57,8 @@
     return t.path;
   }
 
+  /** A rendered view of a file that opens as text (an Excel file opens as its table). */
+  const isPreview = (t: Tab) => t.mode === 'preview' && !isWorkbook(t.path);
   /** An empty pane beside others can be closed (its ×, ⌘W, its bar's menu). */
   const closable = $derived(tabs.length === 0 && layout.paneCount > 1);
 
@@ -74,13 +76,13 @@
     <!-- Like a browser's pinned tab: the icon only, in the colour of the file's row in the
          sidebar; close or unpin it from its menu. -->
     <span class="pin-icon {kindClass(kind)}">
-      {#if t.mode === 'preview'}<Eye size={13} />{:else}<Icon size={13} />{/if}
+      {#if isPreview(t)}<Eye size={13} />{:else}<Icon size={13} />{/if}
     </span>
     {#if (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
       <span class="tk-tab-dot" aria-label="Unsaved changes"></span>
     {/if}
   {:else}
-    {#if t.mode === 'preview'}
+    {#if isPreview(t)}
       <span class="preview-badge" title="Live preview"><Eye size={11} /></span>
     {/if}
     {#if (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
@@ -93,7 +95,7 @@
 
 {#snippet listRow(t: Tab)}
   <span class="list-badge">
-    {#if t.mode === 'preview' && !(editsInPreview(t.path) && documents.isDirty(t.path))}<Eye size={11} />{:else if documents.isDirty(t.path)}<span class="dirty-dot" aria-label="Unsaved changes"></span>{:else if t.pinned}<Pin size={10} />{/if}
+    {#if isPreview(t) && !(editsInPreview(t.path) && documents.isDirty(t.path))}<Eye size={11} />{:else if documents.isDirty(t.path)}<span class="dirty-dot" aria-label="Unsaved changes"></span>{:else if t.pinned}<Pin size={10} />{/if}
   </span>
   <span class="list-name">{fileName(t.path)}</span>
   <span class="tk-tabrow-list-detail">{parentDir(t.path)}</span>

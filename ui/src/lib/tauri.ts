@@ -1,3 +1,4 @@
+import type { SheetData } from './table/sheet';
 import type { IndexUsage, UsageRow } from './indexUsage';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
@@ -442,6 +443,16 @@ export interface FileContent {
 /** `limit`: at most this many bytes, from the start. */
 export const readFileContent = (path: string, limit?: number): Promise<FileContent> =>
   invoke('read_file_content', { path, limit });
+
+export interface SheetInfo { name: string; hidden: boolean }
+
+/** An Excel file's sheets (see src/workbook.rs); `readSheet` reads one. */
+export const openWorkbook = (path: string): Promise<{ sheets: SheetInfo[]; size: number; mtime: number | null }> =>
+  invoke('open_workbook', { path });
+export const readSheet = (path: string, sheet: string): Promise<SheetData> => invoke('read_sheet', { path, sheet });
+/** Where a search hit's line is in an Excel file: the sheet, and the row's number (null: the sheet's name). */
+export const workbookPlace = (path: string, line: number): Promise<[string, number | null] | null> =>
+  invoke('workbook_place', { path, line });
 
 /** What a Follow read found (see `follow_read` in Rust; OCU-32). */
 export interface FollowRead {

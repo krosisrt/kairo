@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workbook-place"
+description = "Enables the workbook_place command without any pre-configured scope."
+commands.allow = ["workbook_place"]
+
+[[permission]]
+identifier = "deny-workbook-place"
+description = "Denies the workbook_place command without any pre-configured scope."
+commands.deny = ["workbook_place"]

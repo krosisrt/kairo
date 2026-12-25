@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-sheet"
+description = "Enables the read_sheet command without any pre-configured scope."
+commands.allow = ["read_sheet"]
+
+[[permission]]
+identifier = "deny-read-sheet"
+description = "Denies the read_sheet command without any pre-configured scope."
+commands.deny = ["read_sheet"]

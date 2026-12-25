@@ -66,6 +66,7 @@ pub mod syntax_scope;
 pub mod text;
 pub mod usage;
 pub mod watcher;
+pub mod workbook;
 
 // Convenience re-exports — the types most callers will need.
 pub use config::{AppConfig, IndexConfig};

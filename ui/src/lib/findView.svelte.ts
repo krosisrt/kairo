@@ -3,6 +3,7 @@
  * the running search and what it has found. The search itself runs in the
  * backend (src/find.rs), which sends its results in batches.
  */
+import { isWorkbook } from './preview';
 import {
   findStart, findCancel, findReport, writeFindReport, onFindBatch, onFindDone, onFindProgress, saveFileAs, errorMessage,
   replacePlan, replacePreviewFile, pickDirectory, recipePlan, recipePreviewFile,
@@ -48,6 +49,9 @@ export function formatWhen(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+/** Searched but never changed: a large log, an Excel file. */
+export const isFixed = (f: { path: string; source: string }): boolean => f.source === 'log' || isWorkbook(f.path);
 
 /** A hit's identity in the exclusion set. */
 export function hitKey(path: string, line: number, col: number): string {
@@ -218,7 +222,7 @@ class FindView {
       ? {
           kind: 'open',
           docs: Object.values(documents.docs)
-            .filter((d) => d.status === 'ready')
+            .filter((d) => d.status === 'ready' && d.readOnly !== 'workbook')
             .map((d) => ({ path: d.path, text: d.text })),
         }
       : { kind: 'indexed' };
@@ -323,7 +327,7 @@ class FindView {
   get replaceCount(): number {
     let n = 0;
     for (const f of this.files) {
-      if (this.excludedFiles.has(f.path) || f.source === 'log') continue;
+      if (this.excludedFiles.has(f.path) || isFixed(f)) continue;
       n += f.total - f.hits.filter((h) => this.excludedHits.has(hitKey(f.path, h.line, h.col))).length;
     }
     return n;

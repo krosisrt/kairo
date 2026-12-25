@@ -14,15 +14,20 @@ pub const STREAM_TAIL_BYTES: u64 = 20 * 1024 * 1024; // 20 MB
 /// Users can override this list via `config.toml` / the Settings → Files pane.
 pub const ALLOWED_EXTENSIONS: &[&str] = &[
     "txt", "log", "md", "json", "jsonl", "ndjson", "yaml", "yml", "csv", "tsv", "conf", "ini",
+    // Excel, read-only (src/workbook.rs)
+    "xlsx", "xlsm",
     // Diagram sources rendered in-app (PlantUML via @plantuml/core, Mermaid via mermaid)
     "puml", "plantuml", "iuml", "mmd", "mermaid",
 ];
 
 /// Defaults added after lists were first saved: (revision, extension, the one it goes with). A
 /// saved `allowed_extensions` holds every type, so it would never get them (`with_new_extensions`).
-const ADDED_EXTENSIONS: &[(u32, &str, &str)] = &[(1, "tsv", "csv"), (1, "jsonl", "json"), (1, "ndjson", "json")];
+const ADDED_EXTENSIONS: &[(u32, &str, &str)] = &[
+    (1, "tsv", "csv"), (1, "jsonl", "json"), (1, "ndjson", "json"),
+    (2, "xlsx", "csv"), (2, "xlsm", "csv"),
+];
 /// The newest revision in `ADDED_EXTENSIONS`.
-const EXTENSIONS_REVISION: u32 = 1;
+const EXTENSIONS_REVISION: u32 = 2;
 
 /// The default allowed-extension list as owned `String`s (for `AppConfig::default`).
 fn default_extensions() -> Vec<String> {
@@ -341,11 +346,13 @@ mod tests {
     #[test]
     fn a_saved_list_gets_the_new_types_once() {
         let mut cfg = loaded("allowed_extensions = [\"md\", \"json\", \"csv\", \"p8\"]\n");
-        assert_eq!(cfg.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "jsonl", "ndjson"]);
+        assert_eq!(cfg.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "jsonl", "ndjson", "xlsx", "xlsm"]);
         // Removed by the user, saved and read again: it stays out.
         cfg.allowed_extensions.retain(|e| e != "jsonl");
         let again = loaded(&toml::to_string_pretty(&cfg).unwrap());
-        assert_eq!(again.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "ndjson"]);
+        assert_eq!(again.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "ndjson", "xlsx", "xlsm"]);
+        // Saved by a version that knew the first revision: only what came since.
+        assert_eq!(loaded("extensions_revision = 1\nallowed_extensions = [\"csv\"]\n").allowed_extensions, ["csv", "xlsx", "xlsm"]);
     }
 
     #[test]

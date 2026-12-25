@@ -3,12 +3,12 @@
    * A CSV as a table (OCU-67): sort, a filter per column, find, totals of the cells selected,
    * grouping by a column, duplicate rows,
    * copying, one row as a card, and editing, which changes the file's text ($lib/table/edit). It draws a `TableData` and knows nothing of CSV beyond
-   * the one call that reads it ($lib/table/csv); the rules are in $lib/table/model.
+   * the one call that reads it ($lib/table/csv, json or sheet); the rules are in $lib/table/model.
    *
    * Only the rows and columns in view are drawn. Each row holds a strip that stays at the left (the
    * line number and the columns kept in place); its other cells sit at their column's offset.
    */
-  import { onDestroy, tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Copy, EyeOff, Funnel, Plus, Table2, TriangleAlert, X } from 'lucide-svelte';
   import { fadeMotion } from '@krosis/theme-kit/svelte';
   import { writeText } from '@tauri-apps/plugin-clipboard-manager';
@@ -16,11 +16,12 @@
   import type { Matcher } from '$lib/searchQuery';
   import { csvTable, delimiterOf } from '$lib/table/csv';
   import { jsonTable } from '$lib/table/json';
+  import { sheetTable, type SheetData } from '$lib/table/sheet';
   import { addRow, deleteRows, duplicateRows, setCells, type TableHistory, type TextEdit } from '$lib/table/edit';
   import { toCsv } from '$lib/tools/csv';
   import {
     cellParts, copyText, duplicateSets, filterRows, filterWords, findCells, fitView, groupTable, isFilterEmpty, isTicked, matchingRows,
-    sortRows, spread, toggleValue, totals, valueCounts,
+    shownText, sortRows, spread, toggleValue, totals, valueCounts,
     type Cell, type ColumnFilter, type CopyFormat, type TableView as View,
   } from '$lib/table/model';
 
@@ -28,6 +29,10 @@
     text: string;
     /** The text is JSON, not CSV: one list, or an entry on each line. Read-only. */
     json?: 'list' | 'lines';
+    /** An Excel sheet, instead of a text. Read-only; its "lines" are the rows' numbers in Excel. */
+    sheet?: SheetData;
+    /** The workbook's other sheets, drawn over the status line. */
+    sheetStrip?: Snippet;
     /** How this tab showed the table last (read once), and where to keep it. */
     saved?: View;
     onView: (view: View | undefined) => void;
@@ -55,7 +60,7 @@
     onWheel?: (e: WheelEvent) => void;
   }
   let {
-    text, json, saved, onView, matcher, current, onHits, zoom = 1, lineBase = 0, truncated = false, following = false,
+    text, json, sheet, sheetStrip, saved, onView, matcher, current, onHits, zoom = 1, lineBase = 0, truncated = false, following = false,
     onEdit, history, onSaveRows, onLeave, onGoToLine, onFlash, onWheel,
   }: Props = $props();
 
@@ -64,8 +69,13 @@
   // neither reads the text again nor sorts again.
   let own = $state.raw<View>(untrack(() => $state.snapshot(saved) as View | undefined) ?? {});
   const header = $derived(own.header);
+  const headerRow = $derived(own.headerRow);
+  const showHidden = $derived(own.showHidden);
+  /** The first row can be told to name the columns, or not: a JSON list's keys always do. */
+  const headed = $derived(!json);
   /** The file's rows. `table`, below, is what is drawn: these, or their groups. */
-  const data = $derived(json ? jsonTable(text, json === 'lines', truncated) : csvTable(text, header));
+  const data = $derived(sheet ? sheetTable(sheet, { header, headerRow, showHidden })
+    : json ? jsonTable(text, json === 'lines', truncated) : csvTable(text, header));
   const view = $derived(fitView(own, data.columns));
   const filters = $derived(view.filters);
   const sort = $derived(view.sort);
@@ -119,7 +129,7 @@
 
   function change(patch: Partial<View>, keepSelection = false) {
     if (!keepSelection) held = null;
-    own = { ...view, ...patch, names: 'header' in patch ? undefined : data.columns };
+    own = { ...view, ...patch, names: 'header' in patch || 'headerRow' in patch ? undefined : data.columns };
     if (!keepSelection) selection = null;
     const { names: _, ...rest } = own;
     const empty = Object.values(rest).every((v) => v === undefined || v === 0 || (typeof v === 'object' && !Object.keys(v).length));
@@ -193,7 +203,7 @@
   function fitWidth(c: number, rows: number, max: number): number {
     // The longest texts by length, then measured: measuring every cell would be slow.
     const texts: string[] = [];
-    for (let i = 0; i < Math.min(rows, table.rows.length); i++) texts.push((table.rows[i][c] ?? '').slice(0, 120));
+    for (let i = 0; i < Math.min(rows, table.rows.length); i++) texts.push((shownText(table, i, c) ?? '').slice(0, 120));
     texts.sort((a, b) => b.length - a.length);
     const cells = Math.max(0, ...texts.slice(0, 8).map(textWidth));
     return Math.round(Math.min(max, Math.max(60, cells + 18, textWidth(table.columns[c]) * 1.08 + 46)));
@@ -386,7 +396,7 @@
   }
   function startEdit(r: number, c: number) {
     if (grouped) return;
-    if (!onEdit || !table.starts) { onFlash(json ? 'A JSON list is changed in its text' : 'This file is read-only'); return; }
+    if (!onEdit || !table.starts) { onFlash(sheet ? 'Excel files are read-only in Kairo' : json ? 'A JSON list is changed in its text' : 'This file is read-only'); return; }
     select(r, c);
     draft = table.rows[shown[r]][cols[c]] ?? '';
     draftOf = text;
@@ -494,7 +504,7 @@
   /** The rows shown, with the columns shown, as a CSV of their own. */
   function saveRows() {
     const body = shown.map((r) => cols.map((c) => table.rows[r][c] ?? ''));
-    onSaveRows(toCsv(table.header ? [cols.map((c) => table.columns[c]), ...body] : body, json ? ',' : delimiterOf(text)));
+    onSaveRows(toCsv(table.header ? [cols.map((c) => table.columns[c]), ...body] : body, json || sheet ? ',' : delimiterOf(text)));
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -598,7 +608,7 @@
       'separator',
       { label: 'Show All Columns', enabled: off.size > 0, action: () => change({ hidden: undefined }) },
       { label: 'Keep First Column in Place', checked: (view.frozen ?? 0) > 0, enabled: !grouped, action: () => change({ frozen: view.frozen ? 0 : 1 }, true) },
-      ...(json ? [] : [{ label: 'First Row Is a Header', checked: data.header, action: () => setHeader(!data.header) }]),
+      ...(!headed ? [] : [{ label: 'First Row Is a Header', checked: data.header, action: () => setHeader(!data.header) }]),
     ], at);
   }
   /** Rows by group, or only those that come twice: the toolbar's button. */
@@ -613,7 +623,7 @@
     ], at);
   }
   /** The columns get other names but stay where they are, and so do their settings. */
-  const setHeader = (on: boolean) => change({ header: on });
+  const setHeader = (on: boolean) => change({ header: on, headerRow: undefined });
 
   /** Where a right-click was: the menu opens just below, so the click's release chooses nothing. */
   const pointOf = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY });
@@ -650,7 +660,7 @@
         ? { label: 'Stop Keeping Columns in Place', action: () => change({ frozen: 0 }, true) }
         : { label: 'Keep in Place up to Here', action: () => change({ frozen: k + 1 }, true) },
       'separator',
-      ...(json ? [] : [{ label: 'First Row Is a Header', checked: data.header, action: () => setHeader(!data.header) }]),
+      ...(!headed ? [] : [{ label: 'First Row Is a Header', checked: data.header, action: () => setHeader(!data.header) }]),
     ], pointOf(e));
   }
 
@@ -692,7 +702,8 @@
         'separator' as const,
       ] : []),
       { label: 'Show Row', action: () => { selection = { from: at, to: at }; card = true; } },
-      { label: `Go to Line ${(line + lineBase).toLocaleString()} in the Text`, action: () => onGoToLine(line) },
+      sheet ? { label: 'Use This Row as Header', action: () => change({ headerRow: line, header: undefined }) }
+        : { label: `Go to Line ${(line + lineBase).toLocaleString()} in the Text`, action: () => onGoToLine(line) },
     ], pointOf(e));
   }
   const rowsWord = (verb: string) => (selected.rows.length > 1 ? `${verb} ${selected.rows.length.toLocaleString()} Rows` : `${verb} Row`);
@@ -740,10 +751,19 @@
     };
   });
   const menuFilter = $derived(menu ? filters?.[menu.col] : undefined);
+  /** How the open filter's values are written in their cells ("25%" for 0.25). */
+  const written = $derived.by(() => {
+    const out = new Map<string, string>();
+    if (menu && facts?.list && data.shown) {
+      const c = menu.col;
+      data.shown.forEach((r, i) => { const s = r[c]; if (s && !out.has(data.rows[i][c])) out.set(data.rows[i][c], s); });
+    }
+    return out;
+  });
   const listed = $derived.by(() => {
     if (!facts?.list) return [];
     const has = menuFilter?.has?.toLowerCase();
-    return has ? facts.values.filter(([v]) => v.toLowerCase().includes(has)) : facts.values;
+    return has ? facts.values.filter(([v]) => (written.get(v) ?? v).toLowerCase().includes(has)) : facts.values;
   });
   const setPart = (part: 'has' | 'min' | 'max', v: string) => {
     if (menu) setFilter(menu.col, { ...menuFilter, [part]: v || undefined });
@@ -764,17 +784,23 @@
   });
   const cardRow = $derived(card && box ? shown[box.at.r] : -1);
 
-  /** Select the row a line of the text belongs to; false when it isn't shown. */
-  export function showLine(line: number): boolean {
+  /**
+   * Show the row a line of the text belongs to; false when it isn't shown. Its first cell with a
+   * hit is selected, and the hit's place among all returned; without one, the row is.
+   */
+  export function showLine(line: number): boolean | number {
     if (grouped) groupBy(null);
+    // A search finds the rows hidden in Excel too: then they are shown.
+    if (sheet?.hidden_rows.some((i) => sheet.numbers[i] === line)) change({ showHidden: true });
     let row = -1;
     for (let i = 0; i < table.lines.length && table.lines[i] <= line; i++) row = i;
     const r = shown.indexOf(Math.max(0, row));
     if (r < 0) return false;
-    selection = { from: { r, c: 0 }, to: { r, c: cols.length - 1 } };
-    bringIntoView(r, 0, true);
+    const hit = hits.findIndex((h) => h.r === r);
+    selection = hit < 0 ? { from: { r, c: 0 }, to: { r, c: cols.length - 1 } } : { from: hits[hit], to: hits[hit] };
+    bringIntoView(r, hit < 0 ? 0 : hits[hit].c, true);
     grid?.focus();
-    return true;
+    return hit < 0 ? true : hit;
   }
   export function focus() { grid?.focus(); }
 
@@ -818,7 +844,17 @@
     const set = grouped ? undefined : copies?.set.get(shown[r]);
     return (set ?? r) % 2 === 1;
   };
-  const showBar = $derived(chips.length > 0 || grouped || !!doubles || hiddenCount > 0 || unevenOnly || !!matcher || stale);
+  /** The one selected cell, when what it shows is not all there is: its formula, or its exact value. */
+  const behind = $derived.by(() => {
+    if (!box || several || grouped) return null;
+    const r = selected.rows[0];
+    const c = selected.cols[0];
+    const formula = table.formulas?.[r]?.[c];
+    if (formula) return { name: 'Formula', text: formula };
+    return table.shown?.[r]?.[c] ? { name: 'Value', text: table.rows[r][c] } : null;
+  });
+  const hiddenRows = $derived(data.hiddenRows ?? 0);
+  const showBar = $derived(hiddenRows > 0 || !!showHidden || !!headerRow || chips.length > 0 || grouped || !!doubles || hiddenCount > 0 || unevenOnly || !!matcher || stale);
 </script>
 
 <svelte:window onpointerdown={onWindowPointerDown} />
@@ -868,19 +904,19 @@
 
 {#snippet cell(r: number, k: number, left: number)}
   {@const c = cols[k]}
-  {@const v = table.rows[shown[r]]?.[c]}
+  {@const v = shownText(table, shown[r], c)}
   {@const isEdited = editing?.r === r && editing.c === k}
   <div
     class="td"
     class:num={table.kinds[c] === 'number'}
-    class:missing={v === undefined}
+    class:missing={v === undefined && !table.loose}
     class:sel={inBox(r, k)}
     class:at={box?.at.r === r && box.at.c === k}
     class:hit={currentHit?.r === r && currentHit.c === k}
     style="left:{left}px; width:{offsets[k + 1] - offsets[k]}px"
     role="gridcell"
     aria-selected={inBox(r, k)}
-    title={v === undefined ? 'This row has no such cell' : undefined}
+    title={v === undefined && !table.loose ? 'This row has no such cell' : undefined}
     class:edited={isEdited}
   >{#if isEdited}
       <textarea class="draft" rows={Math.min(8, draft.split('\n').length)} spellcheck="false" aria-label={table.columns[c]}
@@ -916,6 +952,14 @@
       {#if hiddenCount}
         <span class="chip"><span class="chip-text">{count(hiddenCount, 'hidden column')}</span>
           <button class="chip-x" aria-label="Show all columns" onclick={() => change({ hidden: undefined })}><X size={11} /></button></span>
+      {/if}
+      {#if headerRow}
+        <span class="chip"><span class="chip-text">Header in row {headerRow.toLocaleString()}</span>
+          <button class="chip-x" aria-label="Start at the first row again" onclick={() => change({ headerRow: undefined })}><X size={11} /></button></span>
+      {/if}
+      {#if hiddenRows || showHidden}
+        <span class="chip"><span class="chip-text">{showHidden ? 'Rows hidden in Excel shown' : `${count(hiddenRows, 'row')} hidden in Excel`}</span>
+          <button class="chip-x" onclick={() => change({ showHidden: showHidden ? undefined : true })}>{showHidden ? 'Hide' : 'Show'}</button></span>
       {/if}
       {#if matcher}
         <label class="only"><input type="checkbox" bind:checked={onlyMatching} onchange={() => { held = null; selection = null; }} /> Only matching rows</label>
@@ -996,7 +1040,7 @@
     {#if card}
       <aside class="card" aria-label="Row">
         <div class="card-head">
-          <span class="card-title">{cardRow < 0 ? 'Row' : grouped ? 'Group' : `Line ${(table.lines[cardRow] + lineBase).toLocaleString()}`}</span>
+          <span class="card-title">{cardRow < 0 ? 'Row' : grouped ? 'Group' : `${sheet ? 'Row' : 'Line'} ${(table.lines[cardRow] + lineBase).toLocaleString()}`}</span>
           <button class="tk-icon-btn tk-small" title="Previous row" aria-label="Previous row" disabled={!box || box.at.r === 0}
             onclick={() => box && select(box.at.r - 1, box.at.c)}><ChevronUp size={14} /></button>
           <button class="tk-icon-btn tk-small" title="Next row" aria-label="Next row" disabled={!box || box.at.r >= shown.length - 1}
@@ -1008,15 +1052,18 @@
         {:else}
           <dl class="card-body selectable">
             {#each table.columns as name, c (c)}
-              {@const v = table.rows[cardRow][c]}
+              {@const v = shownText(table, cardRow, c) ?? (table.loose ? '' : undefined)}
+              {@const formula = table.formulas?.[cardRow]?.[c]}
               <dt class:here={box && cols[box.at.c] === c}>{name}</dt>
-              <dd class:dim={!v}>{#if v === undefined}no cell{:else if v === ''}empty{:else}{#each cellParts(v, matcher) as p, i (i)}{#if p.hit}<mark class="find-hit">{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}</dd>
+              <dd class:dim={!v}>{#if v === undefined}no cell{:else if v === ''}empty{:else}{#each cellParts(v, matcher) as p, i (i)}{#if p.hit}<mark class="find-hit">{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}{#if formula && formula !== v}<span class="formula">{formula}</span>{/if}</dd>
             {/each}
           </dl>
-          <div class="card-foot">
-            {#if grouped}<button class="tk-btn" onclick={() => box && openGroup(box.at.r)}>Show the Rows of This Group</button>
-            {:else}<button class="tk-btn" onclick={() => onGoToLine(table.lines[cardRow])}>Go to Line in the Text</button>{/if}
-          </div>
+          {#if grouped || !sheet}
+            <div class="card-foot">
+              {#if grouped}<button class="tk-btn" onclick={() => box && openGroup(box.at.r)}>Show the Rows of This Group</button>
+              {:else}<button class="tk-btn" onclick={() => onGoToLine(table.lines[cardRow])}>Go to Line in the Text</button>{/if}
+            </div>
+          {/if}
         {/if}
       </aside>
     {/if}
@@ -1052,7 +1099,7 @@
               <label class="value">
                 <input type="checkbox" checked={isTicked(menuFilter, v)}
                   onchange={(e) => { if (menu && facts) setFilter(menu.col, toggleValue(menuFilter, v, e.currentTarget.checked, facts.values.length)); }} />
-                <span class="value-text" class:dim={!v}>{v ? oneLine(v.slice(0, 120)) : '(empty)'}</span>
+                <span class="value-text" class:dim={!v}>{v ? oneLine((written.get(v) ?? v).slice(0, 120)) : '(empty)'}</span>
                 <span class="value-bar"><i style="width:{(n / facts.top) * 100}%"></i></span>
                 <span class="value-count">{n.toLocaleString()}</span>
               </label>
@@ -1070,6 +1117,7 @@
     {/if}
   </div>
 
+  {@render sheetStrip?.()}
   <div class="status">
     <span class="fact">
       {#if grouped}{count(shown.length, 'group')} ·{/if}
@@ -1083,6 +1131,8 @@
       </button>
     {/if}
     {#if truncated}<span class="note" title="The file is larger than 8 MB: rows, filters and totals cover only its first part">First 8 MB only</span>{/if}
+    {#if sheet?.truncated}<span class="note" title="The sheet has more: rows, filters and totals cover only its first 5 million cells">First 5 million cells only</span>{/if}
+    {#if behind}<span class="behind selectable" title={behind.text}>{behind.name} <b>{oneLine(behind.text.slice(0, 500))}</b></span>{/if}
     <span class="grow"></span>
     {#if (grouped || shown.length < data.rows.length) && !sums}
       <button class="link" title={grouped ? 'Save the groups as a new file' : 'Save the rows and columns shown as a new file'} onclick={saveRows}>{grouped ? 'Save Groups As…' : 'Save Rows As…'}</button>
@@ -1180,6 +1230,7 @@
     background: none;
     color: var(--text-secondary);
   }
+  .chip-x:not(:has(svg)) { padding: 0 9px 0 5px; font: inherit; font-weight: 600; }
   .chip-x:hover { color: var(--text-primary); }
   .only { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 
@@ -1333,6 +1384,7 @@
   .card-body dt.here { color: var(--text-primary); font-weight: 600; }
   .card-body dd { margin: 1px 0 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .dim { color: var(--text-tertiary); font-style: italic; }
+  .formula { display: block; color: var(--text-secondary); font-size: 11px; font-style: normal; }
   .card-foot { padding: 8px 12px; border-top: 1px solid var(--border-divider); }
 
   /* ---------- the status line ---------- */
@@ -1353,6 +1405,8 @@
   }
   .totals { display: flex; gap: 12px; min-width: 0; overflow: hidden; }
   .totals b { color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .behind { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .behind b { color: var(--text-primary); font-weight: 600; }
   .warn {
     display: inline-flex;
     align-items: center;

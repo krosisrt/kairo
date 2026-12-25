@@ -597,6 +597,12 @@
           "markdownDescription": "Enables the open_with_default_app command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_workbook command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-workbook",
+          "markdownDescription": "Enables the open_workbook command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pick_directory command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pick-directory",
@@ -625,6 +631,12 @@
           "type": "string",
           "const": "allow-read-image",
           "markdownDescription": "Enables the read_image command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_sheet command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-sheet",
+          "markdownDescription": "Enables the read_sheet command without any pre-configured scope."
         },
         {
           "description": "Enables the recent_files command without any pre-configured scope.",
@@ -909,6 +921,12 @@
           "markdownDescription": "Enables the update_system command without any pre-configured scope."
         },
         {
+          "description": "Enables the workbook_place command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workbook-place",
+          "markdownDescription": "Enables the workbook_place command without any pre-configured scope."
+        },
+        {
           "description": "Enables the workspace_symbols command without any pre-configured scope.",
           "type": "string",
           "const": "allow-workspace-symbols",
@@ -1173,6 +1191,12 @@
           "markdownDescription": "Denies the open_with_default_app command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_workbook command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-workbook",
+          "markdownDescription": "Denies the open_workbook command without any pre-configured scope."
+        },
+        {
           "description": "Denies the pick_directory command without any pre-configured scope.",
           "type": "string",
           "const": "deny-pick-directory",
@@ -1201,6 +1225,12 @@
           "type": "string",
           "const": "deny-read-image",
           "markdownDescription": "Denies the read_image command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_sheet command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-sheet",
+          "markdownDescription": "Denies the read_sheet command without any pre-configured scope."
         },
         {
           "description": "Denies the recent_files command without any pre-configured scope.",
@@ -1483,6 +1513,12 @@
           "type": "string",
           "const": "deny-update-system",
           "markdownDescription": "Denies the update_system command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workbook_place command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workbook-place",
+          "markdownDescription": "Denies the workbook_place command without any pre-configured scope."
         },
         {
           "description": "Denies the workspace_symbols command without any pre-configured scope.",

@@ -932,9 +932,15 @@ struct Worked {
     disk: Option<(std::path::PathBuf, Option<i64>)>,
 }
 
+/// Text written over an Excel file would destroy it.
+const EXCEL_READ_ONLY: &str = "An Excel file: Kairo searches it but doesn't change it";
+
 /// A file's text for replacing in it: only what Kairo could write back whole.
 fn read_for_replace(path: &str, state: &AppState) -> Result<(String, std::path::PathBuf, Option<i64>), String> {
     let p = state.policy.check_write(path)?;
+    if oculus::workbook::is_workbook(&p) {
+        return Err(EXCEL_READ_ONLY.into());
+    }
     let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
     if meta.len() > MAX_READ_BYTES {
         return Err("Larger than 8 MB: Kairo searches it but doesn't change it".into());
@@ -1994,6 +2000,39 @@ mod follow_tests {
     }
 }
 
+/// An Excel file as the table opens it (OCU-67): its sheets; `read_sheet` reads one.
+#[derive(serde::Serialize)]
+pub struct WorkbookDto {
+    pub sheets: Vec<oculus::workbook::SheetInfo>,
+    pub size: u64,
+    pub mtime: Option<i64>,
+}
+
+#[tauri::command]
+pub async fn open_workbook(path: String, state: State<'_, AppState>) -> Result<WorkbookDto, String> {
+    let p = state.policy.check_read(&path)?;
+    blocking(move || {
+        // Before the content: a write in between shows as a change at the next check.
+        let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+        let sheets = oculus::workbook::sheets(&p).map_err(|e| e.to_string())?;
+        Ok(WorkbookDto { sheets, size: meta.len(), mtime: mtime_ms(&meta) })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn read_sheet(path: String, sheet: String, state: State<'_, AppState>) -> Result<oculus::workbook::Sheet, String> {
+    let p = state.policy.check_read(&path)?;
+    blocking(move || oculus::workbook::read_sheet(&p, &sheet).map_err(|e| e.to_string())).await
+}
+
+/// Where a search hit's line is in an Excel file: the sheet, and the row's number in it.
+#[tauri::command]
+pub async fn workbook_place(path: String, line: u32, state: State<'_, AppState>) -> Result<Option<(String, Option<u32>)>, String> {
+    let p = state.policy.check_read(&path)?;
+    blocking(move || oculus::workbook::place(&p, line).map_err(|e| e.to_string())).await
+}
+
 /// Current modification times (ms) of the given files, None where one is gone
 /// or out of reach. The UI polls this for its open documents to notice edits
 /// made outside the app.
@@ -2098,6 +2137,9 @@ pub fn save_file_content(
     state: State<AppState>,
 ) -> Result<SavedDto, SaveError> {
     let p = state.policy.check_write(&path)?;
+    if oculus::workbook::is_workbook(&p) {
+        return Err(EXCEL_READ_ONLY.to_string().into());
+    }
     if let Some(expected) = expected_mtime {
         if let Ok(meta) = std::fs::metadata(&p) {
             let disk = mtime_ms(&meta);

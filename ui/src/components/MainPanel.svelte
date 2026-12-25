@@ -8,8 +8,9 @@
   import type { DecoConfig, Hit } from '$lib/editor/decorations';
   import Outline from './Outline.svelte';
   import TableView from './TableView.svelte';
+  import WorkbookView from './WorkbookView.svelte';
   import { delimiterOf } from '$lib/table/csv';
-  import { editsInPreview, isJsonLines, previewKind } from '$lib/preview';
+  import { editsInPreview, isJsonLines, isWorkbook, previewKind } from '$lib/preview';
   import { historyOf } from '$lib/table/edit';
   import DiagramMap from './DiagramMap.svelte';
   import { renderPlantUml, splitPlantUmlPages } from '$lib/plantuml';
@@ -41,7 +42,7 @@
   import { DEFAULT_SETTINGS, type AppSettings } from '$lib/settings';
   import { PALETTE } from '$lib/palette';
   import {
-    saveFileAs as saveTauriFileAs, saveBytesAs, errorMessage, getFileInfo, openExternal, findDefinitions, fileSymbols, resolvePathHint,
+    saveFileAs as saveTauriFileAs, saveBytesAs, errorMessage, workbookPlace, getFileInfo, openExternal, findDefinitions, fileSymbols, resolvePathHint,
     confirmOutsideFile, runInTerminal, skeinList, openSkein, SKEIN_DECLINED, type SkeinState, type FileInfo, type Definition, type CodeSymbol, type PathCandidate,
   } from '$lib/tauri';
   import { toolHost } from '$lib/toolbox.svelte';
@@ -627,6 +628,7 @@
   /** What the CodeMirror editor reports about find hits (it finds them itself). */
   let cmHits = $state<{ count: number; lines: number[]; currentLine: number }>({ count: 0, lines: [], currentLine: -1 });
   let tableView = $state<ReturnType<typeof TableView> | undefined>();
+  let workbookView = $state<ReturnType<typeof WorkbookView> | undefined>();
   let tableHits = $state(0);
   const totalMatches  = $derived(isDocPreview ? docHits.length : isTablePreview ? tableHits : cmHits.count);
 
@@ -640,8 +642,16 @@
     if (!req || !active || req.path !== shownPath || doc?.status !== 'ready') return;
     revealLine.pending = null;
     if (isTablePreview) {
-      const line = req.line;
-      requestAnimationFrame(() => { if (tableView?.showLine(line) === false) flash('That row is hidden by the filters'); });
+      const { path, line } = req;
+      const landed = (at: boolean | number | undefined) => {
+        if (at === false) flash('That row is hidden by the filters');
+        else if (typeof at === 'number') currentMatchIdx = at;
+      };
+      if (isWorkbook(path)) {
+        void workbookPlace(path, line).then(async (place) => {
+          if (place && shownPath === path) landed(await workbookView?.showRow(...place));
+        }, (err) => flash(errorMessage(err)));
+      } else requestAnimationFrame(() => landed(tableView?.showLine(line)));
       return;
     }
     // After the editor has taken the document (its own effects run alongside).
@@ -2455,6 +2465,26 @@ ${body}
       <div class="table-body">
         {#if doc?.status === 'error'}
           <pre class="puml-error selectable">{editContent}</pre>
+        {:else if doc?.sheets && shownPath}
+          {#key `${tabId}\n${shownPath}`}
+            <WorkbookView
+              bind:this={workbookView}
+              bind:table={tableView}
+              path={shownPath}
+              generation={doc.generation}
+              sheets={doc.sheets}
+              saved={tabId ? layout.tabById(tabId)?.book : undefined}
+              onBook={(b) => { if (tabId) layout.setBook(tabId, b); }}
+              matcher={hasTerms ? activeMatcher : null}
+              current={currentMatchIdx}
+              onHits={(n) => (tableHits = n)}
+              zoom={zoomScale}
+              history={historyOf(shownPath)}
+              onSaveRows={saveTableRows}
+              onFlash={flash}
+              onWheel={onZoomWheel}
+            />
+          {/key}
         {:else if doc?.status === 'ready'}
           {#key `${tabId}\n${shownPath}`}
             <TableView

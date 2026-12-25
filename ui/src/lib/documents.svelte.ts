@@ -7,13 +7,14 @@
  * loaded once and kept while any tab shows it — or while it has unsaved edits;
  * tabs, panes and previews only point at it by path.
  */
-import { readFileContent, saveFile, saveFileAs, fileMtimes, followRead, isSaveConflict, errorMessage, type FollowRead } from './tauri';
+import { isWorkbook } from './preview';
+import { openWorkbook, readFileContent, saveFile, saveFileAs, fileMtimes, followRead, isSaveConflict, errorMessage, type FollowRead, type SheetInfo } from './tauri';
 
 /**
  * Why a document can't be edited. `handed`: another app handed the file over to view, and Kairo
- * may only read it (OCU-37).
+ * may only read it (OCU-37). `workbook`: an Excel file, which has no text here (OCU-67).
  */
-export type ReadOnlyReason = 'truncated' | 'lossy' | 'error' | 'following' | 'handed';
+export type ReadOnlyReason = 'truncated' | 'lossy' | 'error' | 'following' | 'handed' | 'workbook';
 
 /** A document followed as its file grows, like `tail -f` (OCU-32). */
 export interface FollowState {
@@ -95,6 +96,8 @@ export interface Doc {
    * closing it drops the document and this with it.
    */
   restored: boolean;
+  /** An Excel file's sheets; its `text` stays empty, and each view reads the sheet it shows. */
+  sheets: SheetInfo[] | null;
 }
 
 /**
@@ -122,6 +125,7 @@ function blank(path: string): Doc {
   return {
     path, status: 'loading', diskText: '', text: '', mtime: null, size: 0,
     readOnly: null, error: null, generation: 0, disk: 'same', diskMtime: null, follow: null, restored: false,
+    sheets: null,
   };
 }
 
@@ -138,6 +142,8 @@ export class DocumentStore {
   /** The load in flight for a path, so a restore can wait for it (see `restoreUnsaved`). */
   private loads = new Map<string, Promise<void>>();
   private checking = false;
+  /** Reloads of an Excel file that failed in a row (see `read`). */
+  private misses = new Map<string, number>();
 
   /**
    * Hold every load until `p` settles. App uses it to finish registering the
@@ -185,14 +191,17 @@ export class DocumentStore {
     await this.ready;
     this.reading.add(path);
     try {
-      const f = await readFileContent(path);
+      const book = isWorkbook(path) ? await openWorkbook(path) : null;
+      const f = book ? { ...book, text: '', truncated: false, lossy: false, read_only: false } : await readFileContent(path);
       const d = this.docs[path];
       if (!d) return; // closed while loading
+      this.misses.delete(path);
+      d.sheets = book?.sheets ?? null;
       d.diskText = f.text;
       d.text = f.text;
       d.mtime = f.mtime;
       d.size = f.size;
-      d.readOnly = f.truncated ? 'truncated' : f.lossy ? 'lossy' : f.read_only ? 'handed' : null;
+      d.readOnly = book ? 'workbook' : f.truncated ? 'truncated' : f.lossy ? 'lossy' : f.read_only ? 'handed' : null;
       d.error = null;
       d.status = 'ready';
       d.disk = 'same';
@@ -202,6 +211,11 @@ export class DocumentStore {
     } catch (e) {
       const d = this.docs[path];
       if (!d) return;
+      // An Excel file caught while it is being written: what was read stays, and as its time is
+      // still the old one, the next check reads it again. A few times, then it is damaged.
+      const misses = (this.misses.get(path) ?? 0) + 1;
+      if (d.sheets && d.status === 'ready' && misses < 4) { this.misses.set(path, misses); return; }
+      this.misses.delete(path);
       d.status = 'error';
       d.error = String(e);
       d.readOnly = 'error';
@@ -425,7 +439,7 @@ export class DocumentStore {
   canFollow(path: string | null | undefined): boolean {
     if (!path || isUntitled(path)) return false;
     const d = this.docs[path];
-    return !!d && d.status === 'ready' && d.readOnly !== 'error' && d.disk !== 'deleted' && !this.isDirty(path);
+    return !!d && d.status === 'ready' && d.readOnly !== 'error' && d.readOnly !== 'workbook' && d.disk !== 'deleted' && !this.isDirty(path);
   }
 
   /** Start following: the file as it is now (its end, when large), then what is appended. */

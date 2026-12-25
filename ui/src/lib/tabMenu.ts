@@ -10,7 +10,7 @@ import { dialog } from './dialog.svelte';
 import { closeTab, closeTabs, copyTabToNewWindow, moveTabToNewWindow, saveDocument, saveDocumentAs } from './docActions';
 import { revealInFinder, openWithDefaultApp } from './tauri';
 import type { CompareSource } from './compare';
-import { canPreview } from './preview';
+import { canPreview, isWorkbook } from './preview';
 
 /** What the menu needs from the app around it. Set once by App. */
 export interface TabMenuHooks {
@@ -84,7 +84,7 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
   const all = unpinned(pane.tabs);
 
   // Other open documents to compare with (each file once, wherever it is open).
-  const otherPaths = [...new Set(layout.panes.flatMap((p) => p.tabs.map((t) => t.path)))].filter((p) => p !== path);
+  const otherPaths = [...new Set(layout.panes.flatMap((p) => p.tabs.map((t) => t.path)))].filter((p) => p !== path && !isWorkbook(p));
   const sameName = (p: string) => otherPaths.filter((q) => baseName(q) === baseName(p)).length > 1 || baseName(p) === name;
 
   const entries: MenuEntry[] = [
@@ -186,6 +186,7 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
     },
     {
       label: 'Compare With',
+      enabled: !isWorkbook(path),
       submenu: [
         ...otherPaths.map((p) => ({
           label: sameName(p) ? `${baseName(p)} — ${parentName(p)}` : baseName(p),

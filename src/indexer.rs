@@ -404,13 +404,20 @@ struct IngestedFile {
 }
 
 fn read_file(p: &Pending, cfg: &IndexConfig) -> Option<IngestedFile> {
-    if file_utils::is_binary(&p.path) {
+    let workbook = crate::workbook::is_workbook(&p.path);
+    if !workbook && file_utils::is_binary(&p.path) {
         return None;
     }
     let kind = file_utils::classify(&p.path);
     // Large logs: store metadata only; they are searched by streaming instead.
     // Secrets: their name only, never their text.
-    let content = if p.size > cfg.log_threshold_bytes || kind == file_utils::FileKind::Secret {
+    // Excel files: their cells' text, bounded by itself rather than by the file's size. One that
+    // can't be read (a password, damage) is listed by its name.
+    let content = if workbook {
+        crate::workbook::index_text(&p.path, crate::workbook::MAX_INDEX_BYTES)
+            .map_err(|e| crate::say_err!("{}: {e}", p.path.display()))
+            .ok()
+    } else if p.size > cfg.log_threshold_bytes || kind == file_utils::FileKind::Secret {
         None
     } else {
         std::fs::read(&p.path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())

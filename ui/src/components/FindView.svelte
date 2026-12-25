@@ -14,7 +14,8 @@
   import { untrack } from 'svelte';
   import { ChevronDown, ChevronRight, FileText, MoreHorizontal, Square, ListCollapse, ReplaceAll, Pencil, X } from 'lucide-svelte';
   import SearchToggles from './SearchToggles.svelte';
-  import { findView, hitKey } from '$lib/findView.svelte';
+  import { isWorkbook } from '$lib/preview';
+  import { findView, hitKey, isFixed } from '$lib/findView.svelte';
   import { searchState } from '$lib/searchState.svelte';
   import { buildMatcher } from '$lib/searchQuery';
   import { parseTemplate, matchAt, replacementFor } from '$lib/replaceTemplate';
@@ -112,7 +113,7 @@
   type Row =
     | { kind: 'file'; key: string; file: FindFile }
     | { kind: 'hit'; key: string; file: FindFile; hit: FindHit; off: boolean; n: number; first: boolean }
-    | { kind: 'ctx'; key: string; line: number; text: string }
+    | { kind: 'ctx'; key: string; line: number | null; text: string }
     | { kind: 'gap'; key: string }
     | { kind: 'more'; key: string; file: FindFile };
 
@@ -135,11 +136,11 @@
         h.before.forEach((t, i) => {
           const n = first + i;
           if (n > shown && !hitLines.has(n)) {
-            out.push({ kind: 'ctx', key: `${f.path}#c${n}`, line: n, text: t });
+            out.push({ kind: 'ctx', key: `${f.path}#c${n}`, line: isWorkbook(f.path) ? null : n, text: t });
             shown = n;
           }
         });
-        const off = fileOff || f.source === 'log' || findView.excludedHits.has(hitKey(f.path, h.line, h.col));
+        const off = fileOff || isFixed(f) || findView.excludedHits.has(hitKey(f.path, h.line, h.col));
         if (!off) n++;
         out.push({ kind: 'hit', key: `${f.path}#${h.line}:${h.col}`, file: f, hit: h, off, n, first: h.line !== lastHitLine });
         lastHitLine = h.line;
@@ -147,7 +148,7 @@
         h.after.forEach((t, i) => {
           const n = h.line + 1 + i;
           if (n > shown && !hitLines.has(n)) {
-            out.push({ kind: 'ctx', key: `${f.path}#c${n}`, line: n, text: t });
+            out.push({ kind: 'ctx', key: `${f.path}#c${n}`, line: isWorkbook(f.path) ? null : n, text: t });
             shown = n;
           }
         });
@@ -208,7 +209,7 @@
 
   /** A file's box: on, off, or partly (some of its hits left out). */
   function fileState(f: FindFile): 'on' | 'off' | 'part' {
-    if (findView.excludedFiles.has(f.path) || f.source === 'log') return 'off';
+    if (findView.excludedFiles.has(f.path) || isFixed(f)) return 'off';
     return f.hits.some((h) => findView.excludedHits.has(hitKey(f.path, h.line, h.col))) ? 'part' : 'on';
   }
 
@@ -359,7 +360,7 @@
   }
 
   /** Whether a hit's line can be edited here: the whole line is shown, and the file can be written. */
-  const editable = (r: { file: FindFile; hit: FindHit; first: boolean }) => r.first && !r.hit.cut && r.file.source !== 'log';
+  const editable = (r: { file: FindFile; hit: FindHit; first: boolean }) => r.first && !r.hit.cut && !isFixed(r.file);
 
   async function applyEditsNow() {
     const edits = [...findView.edits.values()];
@@ -510,10 +511,10 @@
       [
         { label: 'Open', action: () => onOpenFile(f.path) },
         'separator',
-        { label: 'Preview Changes', enabled: findView.showReplace && findView.canReplace && f.source !== 'log', action: () => void previewChanges(f) },
+        { label: 'Preview Changes', enabled: findView.showReplace && findView.canReplace && !isFixed(f), action: () => void previewChanges(f) },
         {
           label: findView.excludedFiles.has(f.path) ? 'Include in Replace' : 'Leave Out of Replace',
-          enabled: f.source !== 'log',
+          enabled: !isFixed(f),
           action: () => findView.toggleFile(f.path),
         },
         'separator',
@@ -791,8 +792,8 @@
                   tabindex="-1"
                   aria-checked={st === 'on' ? 'true' : st === 'part' ? 'mixed' : 'false'}
                   aria-label="Include in Replace All"
-                  title={r.file.source === 'log' ? 'A large log: searched, not changed' : 'Include in Replace All'}
-                  onclick={(e) => { e.stopPropagation(); if (r.file.source !== 'log') findView.toggleFile(r.file.path); }}
+                  title={isFixed(r.file) ? `${isWorkbook(r.file.path) ? 'An Excel file' : 'A large log'}: searched, not changed` : 'Include in Replace All'}
+                  onclick={(e) => { e.stopPropagation(); if (!isFixed(r.file)) findView.toggleFile(r.file.path); }}
                   onkeydown={() => {}}
                 ></span>
               {/if}
@@ -822,7 +823,7 @@
               class="row hit tk-side-row"
               class:off={previewing && r.off}
               onclick={() => onOpenPlace({ path: r.file.path, line: r.hit.line, col: r.hit.col, len: r.hit.len })}
-              title="{where(r.file.path).name}:{r.hit.line}:{r.hit.col + 1}"
+              title={isWorkbook(r.file.path) ? where(r.file.path).name : `${where(r.file.path).name}:${r.hit.line}:${r.hit.col + 1}`}
               role="treeitem"
               aria-selected="false"
             >
@@ -835,12 +836,13 @@
                   aria-label="Include in Replace All"
                   onclick={(e) => {
                     e.stopPropagation();
-                    if (!findView.excludedFiles.has(r.file.path) && r.file.source !== 'log') findView.toggleHit(r.file.path, r.hit.line, r.hit.col);
+                    if (!findView.excludedFiles.has(r.file.path) && !isFixed(r.file)) findView.toggleHit(r.file.path, r.hit.line, r.hit.col);
                   }}
                   onkeydown={() => {}}
                 ></span>
               {/if}
-              <span class="ln">{r.hit.line}</span>
+              <!-- An Excel file's lines are the index's own: they are no row's number. -->
+              <span class="ln">{isWorkbook(r.file.path) ? '' : r.hit.line}</span>
               {#if previewing && !r.off}
                 <span class="text">{p[0]}<del>{p[1]}</del><ins>{previewOf(r.hit, r.n)}</ins>{p[2]}</span>
               {:else}
