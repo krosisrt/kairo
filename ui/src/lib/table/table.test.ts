@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseCsv } from '$lib/tools/csv';
 import { buildMatcher, DEFAULT_SEARCH_OPTIONS } from '$lib/searchQuery';
-import { csvTable, delimiterOf, isTableFile, readCsv } from './csv';
+import { csvTable, delimiterOf, readCsv } from './csv';
+import { entryLines, jsonTable } from './json';
 import {
-  cellParts, copyText, filterRows, filterWords, findCells, fitView, isTicked, letters, matchingRows, readView, sortRows,
+  cellParts, copyText, duplicateSets, filterRows, filterWords, findCells, fitView, groupTable, isTicked, letters, matchingRows, readView, sortRows,
   spread, toggleValue, totals, valueCounts,
 } from './model';
 
@@ -34,11 +35,9 @@ describe('reading a CSV', () => {
     expect(csvTable('\ufeffid,b\n1,2\n').columns).toEqual(['id', 'b']);
   });
 
-  it('finds the delimiter and the file types', () => {
+  it('finds the delimiter', () => {
     expect(delimiterOf('a\tb\n1\t2\n')).toBe('\t');
     expect(csvTable('a;b\n1;2\n').rows).toEqual([['1', '2']]);
-    expect(isTableFile('/x/A.TSV')).toBe(true);
-    expect(isTableFile('/x/a.csv.md')).toBe(false);
   });
 
   it('guesses the header, and takes a choice over the guess', () => {
@@ -113,10 +112,92 @@ describe('the table', () => {
   });
 });
 
+describe('JSON as a table', () => {
+  it('makes a row of each entry and knows its line', () => {
+    const text = '[\n  {"id": 1, "db": {"host": "a\\"]"}, "on": true},\n  {\n    "id": 2, "tags": ["x, y"]\n  }, {"id": 3.5, "note": null}\n]\n';
+    const j = jsonTable(text, false);
+    expect(j.columns).toEqual(['id', 'db.host', 'on', 'tags', 'note']);
+    expect(j.rows).toEqual([['1', 'a"]', 'true', '', ''], ['2', '', '', '["x, y"]', ''], ['3.5', '', '', '', '']]);
+    expect([j.kinds[0], j.lines, j.starts, j.error]).toEqual(['number', [2, 3, 5], undefined, undefined]);
+  });
+
+  it('counts the lines of entries of every kind', () => {
+    expect(entryLines('[1,\n"a,[",\n[2,3], {"a":[{}]},\nnull]')).toEqual([1, 2, 3, 3, 4]);
+    expect(entryLines('[]')).toEqual([]);
+  });
+
+  it('reads JSON Lines, keeping a line that is none', () => {
+    const j = jsonTable('{"a":1}\n\nstarting up\r\n{"a":2}\n{"a"', true, true);
+    expect([j.columns, j.rows, j.lines]).toEqual([['a', 'value'], [['1', ''], ['', 'starting up'], ['2', '']], [1, 3, 4]]);
+  });
+
+  it('says why there is no table', () => {
+    const why = (s: string, cut = false) => { const j = jsonTable(s, false, cut); return [j.columns.length, j.error?.split(':')[0]]; };
+    expect(why('[{"a":1},')).toEqual([0, 'This is not valid JSON']);
+    expect(why('{"a":1}')[1]).toBe('This JSON is not a list, so there are no rows to show');
+    expect(why('[]')[1]).toBe('This list is empty');
+    expect(why('[{"a":1}]', true)[1]).toBe('This list is larger than 8 MB');
+    // 3,000 entries with a key of their own each: 9 million cells.
+    expect(why(JSON.stringify(Array.from({ length: 3000 }, (_, i) => ({ [`k${i}`]: i }))))[1]).toMatch(/too many different keys/);
+  });
+});
+
+describe('grouping', () => {
+  const g = csvTable('host,mb,kind,s\nb,0.1,x,4\na,3,x,\nb,0.2,y,5\n,1,y,1\nb,n/a,x,6\n');
+
+  it('counts, sums and averages each other number column', () => {
+    const t2 = groupTable(g, all(g), 0, [0, 1, 2, 3]);
+    expect(t2.columns).toEqual(['host', 'rows', 'mb sum', 'mb average', 's sum', 's average']);
+    expect(t2.rows).toEqual([
+      ['b', '3', '0.3', '0.15', '15', '5'],
+      ['a', '1', '3', '3', '', ''],
+      ['', '1', '1', '1', '1', '1'],
+    ]);
+    expect(t2.kinds).toEqual(['text', 'number', 'number', 'number', 'number', 'number']);
+  });
+
+  it('takes only the rows and columns given', () => {
+    expect(groupTable(g, filterRows(g, { 2: { in: ['x'] } }), 0, [0, 3]).rows).toEqual([['b', '2', '10', '5'], ['a', '1', '', '']]);
+    // Grouped by a number: that column is the groups, not a total.
+    expect(groupTable(g, [0, 1], 1, [0, 1]).columns).toEqual(['mb', 'rows']);
+  });
+
+  it('keeps every digit of a large sum', () => {
+    const big = csvTable('a,n\nx,12345678901.25\nx,0.5\n');
+    expect(groupTable(big, [0, 1], 0, [0, 1]).rows[0].slice(2)).toEqual(['12345678901.75', '6172839450.875']);
+  });
+});
+
+describe('duplicates', () => {
+  const d = csvTable('id,a,b\n1,x,y\n2,x,\n3,x,y\n4,z,\n5,x,\n6,x\n7,x,y\n');
+
+  it('puts the copies of a row together, in the columns asked', () => {
+    expect(duplicateSets(d, all(d), [0, 1, 2]).rows).toEqual([]);
+    const two = duplicateSets(d, all(d), [1, 2]);
+    // Row 6 has no second cell: not the same as an empty one.
+    expect([two.rows, two.sets, two.set.get(4)]).toEqual([[0, 2, 6, 1, 4], 2, 1]);
+  });
+
+  it('looks only among the rows given, in their order', () => {
+    expect(duplicateSets(d, [6, 4, 3, 1, 0], [1, 2]).rows).toEqual([6, 0, 4, 1]);
+  });
+
+  it('does not take empty cells of one column for a value', () => {
+    expect(duplicateSets(d, all(d), [2], true).rows).toEqual([0, 2, 6]);
+  });
+
+  it('keeps cells apart', () => {
+    const e = csvTable('a,b\nx:1,y\nx,1:y\n', true);
+    expect(duplicateSets(e, all(e), [0, 1]).rows).toEqual([]);
+  });
+});
+
 describe('a saved view', () => {
   it('keeps what is well formed', () => {
     expect(readView({ sort: { col: 1, dir: -1 }, filters: { 0: { has: 'x', in: 3 }, z: { has: 'y' } }, hidden: ['a', 2], widths: { 1: 'x' } }))
       .toEqual({ sort: { col: 1, dir: -1 }, filters: { 0: { has: 'x' } }, hidden: [2] });
+    expect(readView({ group: { col: 2, sort: { col: 1, dir: 5 } } })).toEqual({ group: { col: 2, sort: { col: 1, dir: 1 } } });
+    expect(readView({ group: { col: 'x' } })).toBeUndefined();
     expect(readView({ names: ['a'] })).toBeUndefined();
     expect(readView('x')).toBeUndefined();
   });
@@ -125,5 +206,7 @@ describe('a saved view', () => {
     const v = { names: ['a', 'b', 'c'], sort: { col: 1, dir: 1 as const }, filters: { 2: { has: 'x' } }, hidden: [0] };
     expect(fitView(v, ['c', 'b'])).toMatchObject({ sort: { col: 1 }, filters: { 0: { has: 'x' } }, hidden: [] });
     expect(fitView(v, ['a', 'b', 'c'])).toBe(v);
+    expect(fitView({ names: ['a', 'b'], group: { col: 1, sort: { col: 3, dir: 1 } } }, ['b', 'c']).group).toEqual({ col: 0 });
+    expect(fitView({ names: ['a', 'b'], group: { col: 1 } }, ['a', 'c']).group).toBeUndefined();
   });
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
   /**
    * A CSV as a table (OCU-67): sort, a filter per column, find, totals of the cells selected,
+   * grouping by a column, duplicate rows,
    * copying, one row as a card, and editing, which changes the file's text ($lib/table/edit). It draws a `TableData` and knows nothing of CSV beyond
    * the one call that reads it ($lib/table/csv); the rules are in $lib/table/model.
    *
@@ -14,16 +15,19 @@
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import type { Matcher } from '$lib/searchQuery';
   import { csvTable, delimiterOf } from '$lib/table/csv';
+  import { jsonTable } from '$lib/table/json';
   import { addRow, deleteRows, duplicateRows, setCells, type TableHistory, type TextEdit } from '$lib/table/edit';
   import { toCsv } from '$lib/tools/csv';
   import {
-    cellParts, copyText, filterRows, filterWords, findCells, fitView, isFilterEmpty, isTicked, matchingRows,
+    cellParts, copyText, duplicateSets, filterRows, filterWords, findCells, fitView, groupTable, isFilterEmpty, isTicked, matchingRows,
     sortRows, spread, toggleValue, totals, valueCounts,
     type Cell, type ColumnFilter, type CopyFormat, type TableView as View,
   } from '$lib/table/model';
 
   interface Props {
     text: string;
+    /** The text is JSON, not CSV: one list, or an entry on each line. Read-only. */
+    json?: 'list' | 'lines';
     /** How this tab showed the table last (read once), and where to keep it. */
     saved?: View;
     onView: (view: View | undefined) => void;
@@ -51,7 +55,7 @@
     onWheel?: (e: WheelEvent) => void;
   }
   let {
-    text, saved, onView, matcher, current, onHits, zoom = 1, lineBase = 0, truncated = false, following = false,
+    text, json, saved, onView, matcher, current, onHits, zoom = 1, lineBase = 0, truncated = false, following = false,
     onEdit, history, onSaveRows, onLeave, onGoToLine, onFlash, onWheel,
   }: Props = $props();
 
@@ -60,40 +64,62 @@
   // neither reads the text again nor sorts again.
   let own = $state.raw<View>(untrack(() => $state.snapshot(saved) as View | undefined) ?? {});
   const header = $derived(own.header);
-  const table = $derived(csvTable(text, header));
-  const view = $derived(fitView(own, table.columns));
+  /** The file's rows. `table`, below, is what is drawn: these, or their groups. */
+  const data = $derived(json ? jsonTable(text, json === 'lines', truncated) : csvTable(text, header));
+  const view = $derived(fitView(own, data.columns));
   const filters = $derived(view.filters);
   const sort = $derived(view.sort);
   const hidden = $derived(view.hidden);
-  const cols = $derived.by(() => {
+  /** The file's columns not hidden. */
+  const dataCols = $derived.by(() => {
     const off = new Set(hidden);
-    return table.columns.map((_, c) => c).filter((c) => !off.has(c));
+    return data.columns.map((_, c) => c).filter((c) => !off.has(c));
   });
+  const groupCol = $derived(view.group && view.group.col < data.columns.length ? view.group.col : -1);
+  const grouped = $derived(groupCol >= 0);
 
   let unevenOnly = $state(false);
   let onlyMatching = $state(false);
 
-  const order = $derived(sortRows(table, table.rows.map((_, i) => i), sort));
+  /** Duplicates only: of whole rows (in the columns shown), or of one column's values. */
+  let doubles = $state.raw<{ col: number | null } | null>(null);
+
+  const order = $derived(sortRows(data, data.rows.map((_, i) => i), sort));
   const passing = $derived.by(() => {
     if (!unevenOnly && !Object.values(filters ?? {}).some((f) => !isFilterEmpty(f))) return order;
-    const pass = new Set(filterRows(table, filters));
-    return order.filter((i) => pass.has(i) && (!unevenOnly || table.uneven.has(i)));
+    const pass = new Set(filterRows(data, filters));
+    return order.filter((i) => pass.has(i) && (!unevenOnly || data.uneven.has(i)));
   });
-  const matching = $derived(onlyMatching && matcher ? matchingRows(table, passing, cols, matcher) : passing);
+  const found = $derived(onlyMatching && matcher ? matchingRows(data, passing, dataCols, matcher) : passing);
+  const copies = $derived(doubles ? findDoubles(doubles.col) : null);
+  const matching = $derived(copies ? copies.rows : found);
+  function findDoubles(col: number | null) {
+    return duplicateSets(data, found, col === null ? dataCols : [col], col !== null);
+  }
+
+  const table = $derived(grouped ? groupTable(data, matching, groupCol, dataCols) : data);
+  const cols = $derived(grouped ? table.columns.map((_, c) => c) : dataCols);
+  /** The groups, the largest first unless sorted otherwise. */
+  const groupSort = $derived(view.group?.sort && view.group.sort.col < table.columns.length ? view.group.sort : { col: 1, dir: -1 as const });
+  /** The sort of what is drawn. */
+  const drawnSort = $derived(grouped ? groupSort : sort);
+  const groups = $derived(grouped ? sortRows(table, table.rows.map((_, i) => i), groupSort) : null);
+  /** A summary is not edited: its rows are not the file's. */
+  const editable = $derived(!!onEdit && !grouped);
   /**
    * After an edit the rows stay where they are, as in Excel: a cell corrected in a filtered or
    * sorted column must not make its row jump away. Until the view changes, or the text elsewhere.
    */
   let held = $state.raw<{ text: string; rows: number[]; total: number } | null>(null);
   // `total`: an edit that left another number of rows than meant (a lone cell emptied is no row).
-  const shown = $derived(held?.text === text && held.total === table.rows.length ? held.rows : matching);
-  const stale = $derived(shown !== matching && (shown.length !== matching.length || shown.some((r, i) => r !== matching[i])));
+  const shown = $derived(groups ?? (held?.text === text && held.total === data.rows.length ? held.rows : matching));
+  const stale = $derived(!grouped && shown !== matching && (shown.length !== matching.length || shown.some((r, i) => r !== matching[i])));
   const hits = $derived(matcher ? findCells(table, shown, cols, matcher) : []);
   $effect(() => { const n = hits.length; untrack(() => onHits(n)); });
 
   function change(patch: Partial<View>, keepSelection = false) {
     if (!keepSelection) held = null;
-    own = { ...view, ...patch, names: 'header' in patch ? undefined : table.columns };
+    own = { ...view, ...patch, names: 'header' in patch ? undefined : data.columns };
     if (!keepSelection) selection = null;
     const { names: _, ...rest } = own;
     const empty = Object.values(rest).every((v) => v === undefined || v === 0 || (typeof v === 'object' && !Object.keys(v).length));
@@ -105,16 +131,45 @@
     else next[c] = f;
     change({ filters: next });
   }
+  /** Sort what is drawn by one of its columns. */
   function setSort(col: number, dir: 1 | -1 | 0) {
-    change({ sort: dir ? { col, dir } : undefined });
+    if (grouped) change({ group: { col: groupCol, sort: dir ? { col, dir } : undefined } });
+    else change({ sort: dir ? { col, dir } : undefined });
   }
   function hide(c: number) {
-    if (cols.length > 1) change({ hidden: [...(hidden ?? []), c] });
+    if (dataCols.length > 1) change({ hidden: [...(hidden ?? []), c] });
   }
   function clearAll() {
     unevenOnly = false;
     onlyMatching = false;
-    change({ filters: undefined, hidden: undefined });
+    doubles = null;
+    change({ filters: undefined, hidden: undefined, group: undefined });
+  }
+  /** Group by a column of the file, or stop. */
+  function groupBy(c: number | null) {
+    groupWidths = {};
+    menu = null;
+    change({ group: c === null ? undefined : { col: c } });
+    if (grid) grid.scrollTop = grid.scrollLeft = 0;
+  }
+  function showDoubles(col: number | null) {
+    if (doubles && doubles.col === col) doubles = null;
+    else if (findDoubles(col).sets) doubles = { col };
+    else {
+      onFlash(col !== null ? `No value of “${data.columns[col]}” comes twice`
+        : dataCols.length < data.columns.length ? 'No two rows are the same in the columns shown' : 'No duplicate rows');
+      return;
+    }
+    held = null;
+    selection = null;
+    if (grid) grid.scrollTop = 0;
+  }
+  /** From a group to its rows: the filter that leaves only them. */
+  function openGroup(r: number) {
+    const value = table.rows[shown[r]]?.[0];
+    if (value === undefined) return;
+    change({ group: undefined, filters: { ...filters, [groupCol]: { ...rest(filters?.[groupCol]), in: [value] } } });
+    if (grid) grid.scrollTop = grid.scrollLeft = 0;
   }
 
   // ── Where everything sits ──────────────────────────────────────────────────
@@ -146,7 +201,13 @@
   const autoWidths = $derived.by(() => { void grid; return table.columns.map((_, c) => fitWidth(c, 200, 320)); });
   let resizing = $state<{ col: number; width: number } | null>(null);
   const widthOf = (c: number) =>
-    Math.round((resizing?.col === c ? resizing.width : view.widths?.[c] ?? autoWidths[c]) * zoom);
+    Math.round((resizing?.col === c ? resizing.width : (grouped ? groupWidths : view.widths)?.[c] ?? autoWidths[c]) * zoom);
+  /** The summary's widths set by hand: until the grouping changes. */
+  let groupWidths = $state.raw<Record<number, number>>({});
+  function setWidth(c: number, width: number) {
+    if (grouped) groupWidths = { ...groupWidths, [c]: width };
+    else change({ widths: { ...view.widths, [c]: width } }, true);
+  }
 
   /** Where each shown column starts, and the end of the last. */
   const offsets = $derived.by(() => {
@@ -156,7 +217,7 @@
   });
   /** Columns kept in place, never more than leave room for the others. */
   const frozen = $derived.by(() => {
-    let n = Math.min(view.frozen ?? 0, cols.length);
+    let n = Math.min(grouped ? 1 : view.frozen ?? 0, cols.length);
     while (n > 0 && viewW && gutter + offsets[n] > viewW * 0.7) n--;
     return n;
   });
@@ -324,7 +385,8 @@
     onEdit(next);
   }
   function startEdit(r: number, c: number) {
-    if (!onEdit || !table.starts) { onFlash('This file is read-only'); return; }
+    if (grouped) return;
+    if (!onEdit || !table.starts) { onFlash(json ? 'A JSON list is changed in its text' : 'This file is read-only'); return; }
     select(r, c);
     draft = table.rows[shown[r]][cols[c]] ?? '';
     draftOf = text;
@@ -344,7 +406,7 @@
     if (dr || dc) select(at.r + dr, at.c + dc);
   }
   function clearCells() {
-    if (!onEdit || !table.starts || !box) return;
+    if (!editable || !table.starts || !box) return;
     const empty = new Map(selected.cols.map((c) => [c, '']));
     const delim = delimiterOf(text);
     const rows = [...selected.rows].sort((a, b) => a - b);
@@ -352,7 +414,7 @@
   }
   /** An empty row below the selection, or at the end; its first cell opens for typing. */
   function addOne() {
-    if (!onEdit || !table.starts || table.columns.length < 2) return;
+    if (!editable || !table.starts || table.columns.length < 2) return;
     const below = box ? shown[box.r1] : table.rows.length - 1;
     const at = box ? box.r1 + 1 : shown.length;
     const rows = shown.map((r) => (r > below ? r + 1 : r));
@@ -361,7 +423,7 @@
     void tick().then(() => startEdit(at, 0));
   }
   function duplicate() {
-    if (!onEdit || !table.starts || !box) return;
+    if (!editable || !table.starts || !box) return;
     const picked = [...selected.rows].sort((a, b) => a - b);
     const last = picked[picked.length - 1];
     const n = picked.length;
@@ -373,7 +435,7 @@
     selection = { from: { r: at, c: 0 }, to: { r: at + n - 1, c: c1 } };
   }
   function removeRows() {
-    if (!onEdit || !table.starts || !box) return;
+    if (!editable || !table.starts || !box) return;
     const gone = [...selected.rows].sort((a, b) => a - b);
     const drop = new Set(gone);
     // How many of the rows taken out come before each row that stays.
@@ -390,7 +452,7 @@
     onFlash(`Deleted ${count(gone.length, 'row')}`);
   }
   function undo(redo = false) {
-    if (!onEdit) return;
+    if (!onEdit || grouped) return;
     const total = table.rows.length;
     const rows = shown;
     const next = history.step(text, redo);
@@ -432,7 +494,7 @@
   /** The rows shown, with the columns shown, as a CSV of their own. */
   function saveRows() {
     const body = shown.map((r) => cols.map((c) => table.rows[r][c] ?? ''));
-    onSaveRows(toCsv(table.header ? [cols.map((c) => table.columns[c]), ...body] : body, delimiterOf(text)));
+    onSaveRows(toCsv(table.header ? [cols.map((c) => table.columns[c]), ...body] : body, json ? ',' : delimiterOf(text)));
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -445,13 +507,15 @@
       if (!box) return;
       void copy('cells');
     } else if (mod && !e.altKey && e.code === 'KeyZ') {
-      if (!onEdit) return;
+      if (!editable) return;
       undo(e.shiftKey);
+    } else if (e.key === 'Enter' && grouped && box && !matcher && !mod && !e.altKey) {
+      openGroup(box.at.r);
     } else if ((e.key === 'Enter' && !matcher && !mod && !e.altKey) || e.key === 'F2') {
-      if (!box || !onEdit) return;
+      if (!box || grouped) return; // read-only: startEdit says so
       startEdit(box.at.r, box.at.c);
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod && !e.altKey) {
-      if (!box || !onEdit) return;
+      if (!box || !editable) return;
       clearCells();
     } else if (e.key === 'Escape') {
       // One thing at a time; with nothing left here, the panel closes the find bar.
@@ -525,30 +589,57 @@
   export function columnsMenu(at: { x: number; y: number }) {
     const off = new Set(hidden);
     void showContextMenu([
-      ...table.columns.map((name, c) => ({
+      ...data.columns.map((name, c) => ({
         label: name,
         checked: !off.has(c),
-        enabled: off.has(c) || cols.length > 1,
+        enabled: off.has(c) || dataCols.length > 1,
         action: () => (off.has(c) ? change({ hidden: hidden?.filter((h) => h !== c) }) : hide(c)),
       })),
       'separator',
       { label: 'Show All Columns', enabled: off.size > 0, action: () => change({ hidden: undefined }) },
-      { label: 'Keep First Column in Place', checked: (view.frozen ?? 0) > 0, action: () => change({ frozen: view.frozen ? 0 : 1 }, true) },
-      { label: 'First Row Is a Header', checked: table.header, action: () => setHeader(!table.header) },
+      { label: 'Keep First Column in Place', checked: (view.frozen ?? 0) > 0, enabled: !grouped, action: () => change({ frozen: view.frozen ? 0 : 1 }, true) },
+      ...(json ? [] : [{ label: 'First Row Is a Header', checked: data.header, action: () => setHeader(!data.header) }]),
+    ], at);
+  }
+  /** Rows by group, or only those that come twice: the toolbar's button. */
+  export function groupMenu(at: { x: number; y: number }) {
+    void showContextMenu([
+      { label: 'Group By', submenu: dataCols.map((c) => ({
+        label: data.columns[c], checked: c === groupCol, action: () => groupBy(c === groupCol ? null : c),
+      })) },
+      { label: 'Stop Grouping', enabled: grouped, action: () => groupBy(null) },
+      'separator',
+      { label: 'Find Duplicate Rows', checked: doubles?.col === null, action: () => showDoubles(null) },
     ], at);
   }
   /** The columns get other names but stay where they are, and so do their settings. */
   const setHeader = (on: boolean) => change({ header: on });
 
+  /** Where a right-click was: the menu opens just below, so the click's release chooses nothing. */
+  const pointOf = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY });
+
   function headMenu(e: MouseEvent, k: number) {
     e.preventDefault();
     const c = cols[k];
-    const dir = sort?.col === c ? sort.dir : 0;
+    const dir = drawnSort?.col === c ? drawnSort.dir : 0;
+    if (grouped) {
+      void showContextMenu([
+        { label: 'Sort Ascending', checked: dir === 1, action: () => setSort(c, 1) },
+        { label: 'Sort Descending', checked: dir === -1, action: () => setSort(c, -1) },
+        ...(k ? [] : [{ label: 'Filter…', action: () => openFilter(groupCol) }]),
+        'separator',
+        { label: 'Stop Grouping', action: () => groupBy(null) },
+      ], pointOf(e));
+      return;
+    }
     void showContextMenu([
       { label: 'Sort Ascending', checked: dir === 1, action: () => setSort(c, dir === 1 ? 0 : 1) },
       { label: 'Sort Descending', checked: dir === -1, action: () => setSort(c, dir === -1 ? 0 : -1) },
-      { label: 'Filter…', action: () => openFilter(k) },
+      { label: 'Filter…', action: () => openFilter(c) },
       ...(isFilterEmpty(filters?.[c]) ? [] : [{ label: 'Clear Filter', action: () => setFilter(c, {}) }]),
+      'separator',
+      { label: 'Group by This Column', action: () => groupBy(c) },
+      { label: 'Find Duplicate Values', checked: doubles?.col === c, action: () => showDoubles(c) },
       'separator',
       { label: 'Select Column', action: () => {
         selection = { from: { r: 0, c: k }, to: { r: shown.length - 1, c: k } };
@@ -559,8 +650,8 @@
         ? { label: 'Stop Keeping Columns in Place', action: () => change({ frozen: 0 }, true) }
         : { label: 'Keep in Place up to Here', action: () => change({ frozen: k + 1 }, true) },
       'separator',
-      { label: 'First Row Is a Header', checked: table.header, action: () => setHeader(!table.header) },
-    ]);
+      ...(json ? [] : [{ label: 'First Row Is a Header', checked: data.header, action: () => setHeader(!data.header) }]),
+    ], pointOf(e));
   }
 
   function cellMenu(e: MouseEvent) {
@@ -571,6 +662,15 @@
     if (at.c < 0) {
       if (!box || at.r < box.r0 || at.r > box.r1) selection = { from: { r: at.r, c: 0 }, to: { r: at.r, c: cols.length - 1 } };
     } else if (!inBox(at.r, at.c)) select(at.r, at.c);
+    if (grouped) {
+      void showContextMenu([
+        { label: 'Copy', accelerator: 'CmdOrCtrl+C', action: () => void copy('cells') },
+        { label: 'Copy As', submenu: copyAs() },
+        'separator',
+        { label: 'Show the Rows of This Group', action: () => openGroup(at.r) },
+      ], pointOf(e));
+      return;
+    }
     const row = shown[at.r];
     const c = cols[Math.max(0, at.c)];
     const value = table.rows[row][c] ?? '';
@@ -593,7 +693,7 @@
       ] : []),
       { label: 'Show Row', action: () => { selection = { from: at, to: at }; card = true; } },
       { label: `Go to Line ${(line + lineBase).toLocaleString()} in the Text`, action: () => onGoToLine(line) },
-    ]);
+    ], pointOf(e));
   }
   const rowsWord = (verb: string) => (selected.rows.length > 1 ? `${verb} ${selected.rows.length.toLocaleString()} Rows` : `${verb} Row`);
   /** A filter without its ticked values. */
@@ -609,15 +709,15 @@
   let menu = $state.raw<{ col: number } | null>(null);
   let menuEl: HTMLDivElement | undefined = $state();
 
-  function openFilter(k: number) {
-    const c = cols[k];
+  /** Of a column of the file, also while its rows are grouped. */
+  function openFilter(c: number) {
     if (menu?.col === c) { menu = null; return; }
     menu = { col: c };
     void tick().then(() => menuEl?.querySelector<HTMLInputElement>('input')?.focus());
   }
   /** Under its column's name, as far as the table is wide. */
   const menuLeft = $derived.by(() => {
-    const k = menu ? cols.indexOf(menu.col) : -1;
+    const k = !menu ? -1 : grouped ? (menu.col === groupCol ? 0 : -1) : cols.indexOf(menu.col);
     if (k < 0) return 4;
     return Math.max(4, Math.min(gutter + offsets[k] - (k < frozen ? 0 : scrollLeft), viewW - 268));
   });
@@ -628,15 +728,15 @@
   /** What the open filter lists: the values left by the other columns' filters. */
   const facts = $derived.by(() => {
     if (!menu) return null;
-    const rows = filterRows(table, filters, menu.col);
-    const kind = table.kinds[menu.col];
-    const values = valueCounts(table, rows, menu.col);
+    const rows = filterRows(data, filters, menu.col);
+    const kind = data.kinds[menu.col];
+    const values = valueCounts(data, rows, menu.col);
     return {
       kind,
       values,
       list: kind === 'text' || values.length <= TICK_NUMBERS,
       top: values[0]?.[1] ?? 1,
-      spread: kind === 'text' ? null : spread(table, rows, menu.col),
+      spread: kind === 'text' ? null : spread(data, rows, menu.col),
     };
   });
   const menuFilter = $derived(menu ? filters?.[menu.col] : undefined);
@@ -666,6 +766,7 @@
 
   /** Select the row a line of the text belongs to; false when it isn't shown. */
   export function showLine(line: number): boolean {
+    if (grouped) groupBy(null);
     let row = -1;
     for (let i = 0; i < table.lines.length && table.lines[i] <= line; i++) row = i;
     const r = shown.indexOf(Math.max(0, row));
@@ -690,7 +791,7 @@
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', done);
       handle.removeEventListener('pointercancel', done);
-      if (resizing) change({ widths: { ...view.widths, [c]: Math.round(resizing.width) } }, true);
+      if (resizing) setWidth(c, Math.round(resizing.width));
       resizing = null;
     };
     handle.addEventListener('pointermove', move);
@@ -709,8 +810,15 @@
   const small = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 5 });
   const average = (v: number) => (Math.abs(v) >= 1 || v === 0 ? rough : small).format(v);
   const chips = $derived(Object.entries(filters ?? {}).filter(([, f]) => !isFilterEmpty(f)).map(([c, f]) => ({ c: Number(c), f })));
-  const hiddenCount = $derived(table.columns.length - cols.length);
-  const showBar = $derived(chips.length > 0 || hiddenCount > 0 || unevenOnly || !!matcher || stale);
+  /** The file's rows shown, or in the groups shown. */
+  const rowsShown = $derived(grouped ? matching.length : shown.length);
+  const hiddenCount = $derived(data.columns.length - dataCols.length);
+  /** Every second set of copies is shaded, so that one ends where the next begins. */
+  const shaded = (r: number) => {
+    const set = grouped ? undefined : copies?.set.get(shown[r]);
+    return (set ?? r) % 2 === 1;
+  };
+  const showBar = $derived(chips.length > 0 || grouped || !!doubles || hiddenCount > 0 || unevenOnly || !!matcher || stale);
 </script>
 
 <svelte:window onpointerdown={onWindowPointerDown} />
@@ -721,7 +829,8 @@
 
 {#snippet headCell(k: number, left: number)}
   {@const c = cols[k]}
-  {@const active = !isFilterEmpty(filters?.[c])}
+  {@const source = grouped ? (k ? -1 : groupCol) : c}
+  {@const active = !isFilterEmpty(filters?.[source])}
   <div
     class="th"
     class:num={table.kinds[c] === 'number'}
@@ -729,28 +838,30 @@
     style="left:{left}px; width:{offsets[k + 1] - offsets[k]}px"
     role="columnheader"
     tabindex="-1"
-    aria-sort={sort?.col === c ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
+    aria-sort={drawnSort?.col === c ? (drawnSort.dir === 1 ? 'ascending' : 'descending') : 'none'}
     oncontextmenu={(e) => headMenu(e, k)}
   >
     <button
       class="name"
       title="{table.columns[c]} · {kindWord[table.kinds[c]]} · click to sort"
-      onclick={() => setSort(c, sort?.col !== c ? 1 : sort.dir === 1 ? -1 : 0)}
+      onclick={() => setSort(c, drawnSort?.col !== c ? 1 : drawnSort.dir === 1 ? -1 : grouped ? 1 : 0)}
     >
       <span class="label">{oneLine(table.columns[c])}</span>
-      {#if sort?.col === c}
-        {#if sort.dir === 1}<ArrowUp size={11} />{:else}<ArrowDown size={11} />{/if}
+      {#if drawnSort?.col === c}
+        {#if drawnSort.dir === 1}<ArrowUp size={11} />{:else}<ArrowDown size={11} />{/if}
       {/if}
     </button>
-    <button class="funnel" class:on={active || menu?.col === c} title="Filter this column" aria-label="Filter {table.columns[c]}" onclick={() => openFilter(k)}>
-      <Funnel size={11} />
-    </button>
+    {#if source >= 0}
+      <button class="funnel" class:on={active || menu?.col === source} title="Filter this column" aria-label="Filter {table.columns[c]}" onclick={() => openFilter(source)}>
+        <Funnel size={11} />
+      </button>
+    {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <span
       class="edge"
       title="Drag to resize, double-click to fit"
       onpointerdown={(e) => startResize(e, c)}
-      ondblclick={() => change({ widths: { ...view.widths, [c]: fitWidth(c, 5000, 700) } }, true)}
+      ondblclick={() => setWidth(c, fitWidth(c, 5000, 700))}
     ></span>
   </div>
 {/snippet}
@@ -774,7 +885,7 @@
   >{#if isEdited}
       <textarea class="draft" rows={Math.min(8, draft.split('\n').length)} spellcheck="false" aria-label={table.columns[c]}
         bind:value={draft} use:takeDraft onkeydown={onDraftKeydown} onblur={() => commit()}></textarea>
-    {:else if v}{@render text1(v)}{/if}</div>
+    {:else if v}{@render text1(v)}{:else if grouped && k === 0}<span class="dim">(empty)</span>{/if}</div>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -784,12 +895,20 @@
     <div class="chips">
       {#each chips as { c, f } (c)}
         <span class="chip" title={filterWords(f)}>
-          <button class="chip-text" onclick={() => { const k = cols.indexOf(c); if (k >= 0) { bringIntoView(Math.floor(scrollTop / rowH), k); void tick().then(() => openFilter(k)); } }}>
-            <b>{table.columns[c]}</b> {filterWords(f)}
+          <button class="chip-text" onclick={() => { const k = grouped ? -1 : cols.indexOf(c); if (k >= 0) bringIntoView(Math.floor(scrollTop / rowH), k); void tick().then(() => openFilter(c)); }}>
+            <b>{data.columns[c]}</b> {filterWords(f)}
           </button>
-          <button class="chip-x" aria-label="Clear the filter on {table.columns[c]}" onclick={() => setFilter(c, {})}><X size={11} /></button>
+          <button class="chip-x" aria-label="Clear the filter on {data.columns[c]}" onclick={() => setFilter(c, {})}><X size={11} /></button>
         </span>
       {/each}
+      {#if grouped}
+        <span class="chip"><span class="chip-text">Grouped by <b>{data.columns[groupCol]}</b></span>
+          <button class="chip-x" aria-label="Stop grouping" onclick={() => groupBy(null)}><X size={11} /></button></span>
+      {/if}
+      {#if doubles && copies}
+        <span class="chip"><span class="chip-text">{#if doubles.col === null}Duplicate rows only{:else}Duplicates of <b>{data.columns[doubles.col]}</b> only{/if} · {count(copies.sets, 'set')}</span>
+          <button class="chip-x" aria-label="Show all rows" onclick={() => doubles && showDoubles(doubles.col)}><X size={11} /></button></span>
+      {/if}
       {#if unevenOnly}
         <span class="chip"><span class="chip-text">Uneven rows only</span>
           <button class="chip-x" aria-label="Show all rows" onclick={() => { unevenOnly = false; held = null; selection = null; }}><X size={11} /></button></span>
@@ -805,7 +924,7 @@
       {#if stale}
         <button class="link" title="Rows stay in place while you edit: filter and sort them again" onclick={() => { held = null; selection = null; }}>Reapply</button>
       {/if}
-      {#if chips.length || hiddenCount || unevenOnly}
+      {#if chips.length || hiddenCount || unevenOnly || grouped || doubles}
         <button class="link" onclick={clearAll}>Clear all</button>
       {/if}
     </div>
@@ -834,7 +953,8 @@
         if ((e.target as Element).closest('.head, textarea')) return;
         const at = cellAt(e);
         if (!at) return;
-        if (at.c < 0 || !onEdit) card = true;
+        if (grouped) openGroup(at.r);
+        else if (at.c < 0 || !onEdit) card = true;
         else startEdit(at.r, at.c);
       }}
       onkeydown={onKeydown}
@@ -851,12 +971,12 @@
             </div>
           </div>
           {#each drawnRows as r (r)}
-            <div class="tr" class:odd={r % 2 === 1} class:raised={editing?.r === r} style="top:{headH + r * rowH}px; height:{rowH}px" role="row" aria-rowindex={r + 1}>
+            <div class="tr" class:odd={shaded(r)} class:raised={editing?.r === r} style="top:{headH + r * rowH}px; height:{rowH}px" role="row" aria-rowindex={r + 1}>
               {#each drawnCols as k (cols[k])}{@render cell(r, k, gutter + offsets[k])}{/each}
               <div class="keep" class:frozen={frozen > 0} style="width:{gutter + offsets[frozen]}px">
                 <div class="line" class:uneven={table.uneven.has(shown[r])} class:sel={!!box && r >= box.r0 && r <= box.r1} style="width:{gutter}px" role="rowheader"
                   title={table.uneven.has(shown[r]) ? 'This row has more or fewer cells than the header' : undefined}>
-                  {table.lines[shown[r]] + lineBase}
+                  {grouped ? r + 1 : table.lines[shown[r]] + lineBase}
                 </div>
                 {#each frozenCols as k (cols[k])}{@render cell(r, k, gutter + offsets[k])}{/each}
               </div>
@@ -865,18 +985,18 @@
         </div>
         {#if !shown.length}
           <div class="none tk-empty">
-            {table.rows.length ? 'No row passes the filters' : 'Only a header: no rows yet'}
+            {data.rows.length ? (doubles ? 'No duplicates left' : 'No row passes the filters') : 'Only a header: no rows yet'}
           </div>
         {/if}
       {:else}
-        <div class="none tk-empty"><Table2 size={32} strokeWidth={1.5} />No rows to show</div>
+        <div class="none tk-empty"><Table2 size={32} strokeWidth={1.5} />{data.error ?? 'No rows to show'}</div>
       {/if}
     </div>
 
     {#if card}
       <aside class="card" aria-label="Row">
         <div class="card-head">
-          <span class="card-title">{cardRow < 0 ? 'Row' : `Line ${(table.lines[cardRow] + lineBase).toLocaleString()}`}</span>
+          <span class="card-title">{cardRow < 0 ? 'Row' : grouped ? 'Group' : `Line ${(table.lines[cardRow] + lineBase).toLocaleString()}`}</span>
           <button class="tk-icon-btn tk-small" title="Previous row" aria-label="Previous row" disabled={!box || box.at.r === 0}
             onclick={() => box && select(box.at.r - 1, box.at.c)}><ChevronUp size={14} /></button>
           <button class="tk-icon-btn tk-small" title="Next row" aria-label="Next row" disabled={!box || box.at.r >= shown.length - 1}
@@ -893,7 +1013,10 @@
               <dd class:dim={!v}>{#if v === undefined}no cell{:else if v === ''}empty{:else}{#each cellParts(v, matcher) as p, i (i)}{#if p.hit}<mark class="find-hit">{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}</dd>
             {/each}
           </dl>
-          <div class="card-foot"><button class="tk-btn" onclick={() => onGoToLine(table.lines[cardRow])}>Go to Line in the Text</button></div>
+          <div class="card-foot">
+            {#if grouped}<button class="tk-btn" onclick={() => box && openGroup(box.at.r)}>Show the Rows of This Group</button>
+            {:else}<button class="tk-btn" onclick={() => onGoToLine(table.lines[cardRow])}>Go to Line in the Text</button>{/if}
+          </div>
         {/if}
       </aside>
     {/if}
@@ -902,10 +1025,10 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="filter tk-popover" bind:this={menuEl} style="left:{menuLeft}px; top:{headH + 2}px; max-height:{Math.max(160, viewH - headH - 10)}px" transition:fadeMotion
         onkeydown={(e) => { if (e.key === 'Escape' || (e.key === 'Enter' && e.target instanceof HTMLInputElement)) { e.stopPropagation(); e.preventDefault(); menu = null; grid?.focus(); } }}>
-        <div class="pair">
+        {#if !grouped}<div class="pair">
           <button class="tk-btn" onclick={() => menu && setSort(menu.col, 1)}><ArrowUp size={11} /> {facts.kind === 'text' ? 'A to Z' : facts.kind === 'date' ? 'Oldest' : 'Lowest'}</button>
           <button class="tk-btn" onclick={() => menu && setSort(menu.col, -1)}><ArrowDown size={11} /> {facts.kind === 'text' ? 'Z to A' : facts.kind === 'date' ? 'Newest' : 'Highest'}</button>
-        </div>
+        </div>{/if}
         {#if facts.kind === 'text'}
           <input class="field" type="text" placeholder="Contains…" value={menuFilter?.has ?? ''} oninput={(e) => setPart('has', e.currentTarget.value)} />
         {:else if facts.spread}
@@ -941,7 +1064,7 @@
         {/if}
         <div class="pair foot">
           <button class="tk-btn" disabled={isFilterEmpty(menuFilter)} onclick={() => menu && setFilter(menu.col, {})}>Clear Filter</button>
-          <button class="tk-btn" disabled={cols.length < 2} onclick={() => { if (menu) { hide(menu.col); menu = null; } }}><EyeOff size={11} /> Hide Column</button>
+          <button class="tk-btn" disabled={dataCols.length < 2} onclick={() => { if (menu) { hide(menu.col); menu = null; } }}><EyeOff size={11} /> Hide Column</button>
         </div>
       </div>
     {/if}
@@ -949,21 +1072,22 @@
 
   <div class="status">
     <span class="fact">
-      {shown.length === table.rows.length ? count(shown.length, 'row') : `${shown.length.toLocaleString()} of ${count(table.rows.length, 'row')}`}
-      {#if !sums}· {count(table.columns.length, 'column')}{/if}
+      {#if grouped}{count(shown.length, 'group')} ·{/if}
+      {rowsShown === data.rows.length ? count(rowsShown, 'row') : `${rowsShown.toLocaleString()} of ${count(data.rows.length, 'row')}`}
+      {#if !sums && !grouped}· {count(data.columns.length, 'column')}{/if}
     </span>
-    {#if table.uneven.size}
+    {#if data.uneven.size}
       <button class="warn" title="Rows with more or fewer cells than the header: click to show only these"
         onclick={() => { unevenOnly = !unevenOnly; held = null; selection = null; }}>
-        <TriangleAlert size={11} /> {count(table.uneven.size, 'uneven row')}
+        <TriangleAlert size={11} /> {count(data.uneven.size, 'uneven row')}
       </button>
     {/if}
     {#if truncated}<span class="note" title="The file is larger than 8 MB: rows, filters and totals cover only its first part">First 8 MB only</span>{/if}
     <span class="grow"></span>
-    {#if shown.length < table.rows.length && !sums}
-      <button class="link" title="Save the rows and columns shown as a new file" onclick={saveRows}>Save Rows As…</button>
+    {#if (grouped || shown.length < data.rows.length) && !sums}
+      <button class="link" title={grouped ? 'Save the groups as a new file' : 'Save the rows and columns shown as a new file'} onclick={saveRows}>{grouped ? 'Save Groups As…' : 'Save Rows As…'}</button>
     {/if}
-    {#if onEdit && table.columns.length > 1 && !several}
+    {#if editable && table.columns.length > 1 && !several}
       <button class="link" title="Add a row below the selected one, or at the end" onclick={addOne}><Plus size={11} /> Row</button>
     {/if}
     {#if sums}

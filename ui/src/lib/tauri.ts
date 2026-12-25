@@ -439,8 +439,9 @@ export interface FileContent {
   read_only: boolean;
 }
 
-export const readFileContent = (path: string): Promise<FileContent> =>
-  invoke('read_file_content', { path });
+/** `limit`: at most this many bytes, from the start. */
+export const readFileContent = (path: string, limit?: number): Promise<FileContent> =>
+  invoke('read_file_content', { path, limit });
 
 /** What a Follow read found (see `follow_read` in Rust; OCU-32). */
 export interface FollowRead {

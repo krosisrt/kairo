@@ -16,6 +16,7 @@ describe('file kinds of hidden files', () => {
     expect(classifyPath('/r/.gitignore')).toBe('config');
     expect(classifyPath('/r/.env.example')).toBe('config');
     expect(classifyPath('/r/.eslintrc.json')).toBe('config');
+    expect(classifyPath('/r/events.jsonl')).toBe('config');
     expect(classifyPath('/r/notes.md')).toBe('note');
   });
 

@@ -10,7 +10,7 @@
   import { withAll } from '$lib/sidebarFold';
   import { beginDrag } from '@krosis/theme-kit/svelte';
   import { layout } from '$lib/layout.svelte';
-  import { isTableFile } from '$lib/table/csv';
+  import { canPreviewFile } from '$lib/previewFile';
   import { openWithDefaultApp, revealInFinder, type SearchResult } from '$lib/tauri';
   import type { TreeNode } from '$lib/types';
 
@@ -60,10 +60,11 @@
 
   // ── Context menu (native, like the tabs'); it ends with the sidebar's Expand All / Collapse
   //    All (OCU-47) ───────────────────────────────────────────────────────────────────────────
-  function openCtx(e: MouseEvent) {
+  async function openCtx(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
     const p = node.path;
+    const preview = !node.isDir && (await canPreviewFile(p));
     const quiet = (op: Promise<void>) => void op.catch((err) => console.error(err));
     const entries: MenuEntry[] = node.isDir
       ? [
@@ -79,7 +80,7 @@
         ]
       : [
           { label: 'Open', action: () => onSelect(p) },
-          ...(isTableFile(p) ? [{ label: 'Open as Table', action: () => layout.openFile(p, 'preview') }] : []),
+          ...(preview ? [{ label: 'Open Preview', action: () => layout.openFile(p, 'preview') }] : []),
           { label: 'Open with Default App', action: () => quiet(openWithDefaultApp(p)) },
           { label: 'Reveal in Finder', action: () => quiet(revealInFinder(p)) },
           ...(onPin ? [{ label: pinned ? 'Unpin' : 'Pin', action: () => onPin(p, !pinned) }] : []),

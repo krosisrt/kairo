@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { Search, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon, Table2, Columns3, Rows3 } from 'lucide-svelte';
+  import { Search, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon, Columns3, Sigma, Rows3 } from 'lucide-svelte';
   import { fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
   import Minimap from './Minimap.svelte';
   import CodeEditor, { type Word } from './CodeEditor.svelte';
@@ -8,7 +8,8 @@
   import type { DecoConfig, Hit } from '$lib/editor/decorations';
   import Outline from './Outline.svelte';
   import TableView from './TableView.svelte';
-  import { delimiterOf, isTableFile } from '$lib/table/csv';
+  import { delimiterOf } from '$lib/table/csv';
+  import { editsInPreview, isJsonLines, previewKind } from '$lib/preview';
   import { historyOf } from '$lib/table/edit';
   import DiagramMap from './DiagramMap.svelte';
   import { renderPlantUml, splitPlantUmlPages } from '$lib/plantuml';
@@ -122,17 +123,19 @@
   const isLoading  = $derived(filePath !== null && loading && content === null);
   let holdVeil = $state(false);
   const showLoadingVeil = $derived(filePath !== null && (loading || holdVeil) && content !== null);
-  const isMarkdown = $derived(fileName.endsWith('.md'));
-
-  // Diagram sources — rendered via lazy-loaded engines.
   const ext = $derived(fileName.split('.').pop()?.toLowerCase() ?? '');
-  const PUML_EXTS = ['puml', 'plantuml', 'iuml', 'pu', 'wsd'];
-  const MERMAID_EXTS = ['mmd', 'mermaid'];
-  const isPuml    = $derived(PUML_EXTS.includes(ext));
-  const isMermaid = $derived(MERMAID_EXTS.includes(ext));
-  // A file supports a rendered "preview" (markdown OR diagram).
-  const isTable = $derived(isTableFile(fileName));
-  const canPreview = $derived(isMarkdown || isPuml || isMermaid || isTable);
+  const isJson = $derived(fileName.toLowerCase().endsWith('.json'));
+  // How the file is rendered, if it is; diagrams by lazy-loaded engines.
+  const rendered   = $derived(
+    // A preview tab of a .json stays one while its text is no list for a moment, being typed.
+    forcePreview && isJson ? 'table' : previewKind(fileName, shownPath === filePath ? doc?.text : undefined),
+  );
+  const isMarkdown = $derived(rendered === 'markdown');
+  const isPuml     = $derived(rendered === 'plantuml');
+  const isMermaid  = $derived(rendered === 'mermaid');
+  const isTable    = $derived(rendered === 'table');
+  /** A table that can be edited, and whose text has its columns coloured; the other tables are JSON. */
+  const isCsv      = $derived(editsInPreview(fileName));
 
   /**
    * What the panel is *showing*, as opposed to what the file *is*. The toolbar
@@ -142,10 +145,10 @@
    */
   const isDocPreview     = $derived(forcePreview && isMarkdown);
   const isDiagramPreview = $derived(forcePreview && (isPuml || isMermaid));
-  /** A CSV as a table (OCU-67). */
+  /** A CSV or a JSON list as a table (OCU-67). */
   const isTablePreview   = $derived(forcePreview && isTable);
   /** Views the document is changed in, so they say when it is unsaved, read-only or changed on disk. */
-  const isEditedHere     = $derived(!forcePreview || isTablePreview);
+  const isEditedHere     = $derived(!forcePreview || isCsv);
 
   // Keep the veil for a short tail after load to mask DOM/layout/highlight swaps.
   $effect(() => {
@@ -413,7 +416,6 @@
   // ---------------------------------------------------------------------------
   // JSON tools — validate + format
   // ---------------------------------------------------------------------------
-  const isJson = $derived(fileName.toLowerCase().endsWith('.json'));
   let jsonError      = $state<JsonError | null>(null);
   let jsonValidFlash = $state(false);
   const jsonErrorLine = $derived(jsonError ? jsonError.line - 1 : -1);
@@ -539,7 +541,7 @@
   }
 
   // The delimiter is read from the text only while its columns are coloured.
-  const csvDelimiter = $derived(isTable && !forcePreview && settings.rainbowCsv ? delimiterOf(editContent) : null);
+  const csvDelimiter = $derived(isCsv && !forcePreview && settings.rainbowCsv ? delimiterOf(editContent) : null);
 
   function escHtml(s: string): string {
     return s
@@ -1368,7 +1370,7 @@ ${body}
   }
 
   async function saveTableRows(csv: string) {
-    try { await saveTauriFileAs(exportPath(ext, '-rows'), csv); }
+    try { await saveTauriFileAs(exportPath(isCsv ? ext : 'csv', '-rows'), csv); }
     catch (err) { flash(`Couldn't save the rows: ${errorMessage(err)}`); }
   }
 
@@ -2099,8 +2101,8 @@ ${body}
           </button>
         {/if}
 
-        <!-- JSON tools -->
-        {#if isJson}
+        <!-- JSON tools: on the text, not on its table, where a change would not be seen. -->
+        {#if isJson && !forcePreview}
           <button
             class="tk-icon-btn tk-small"
             class:ok={jsonValidFlash}
@@ -2152,19 +2154,19 @@ ${body}
           </button>
         {/if}
 
-        <!-- Open a live preview in another column — markdown (.md) or PlantUML (.puml, …).
+        <!-- Open the preview beside the text, for every type that has one ($lib/preview).
              Hidden on a preview tab, which is already the rendered view. -->
-        {#if canPreview && !forcePreview}
+        {#if rendered && !forcePreview}
           <button
             class="tk-icon-btn tk-small"
             onclick={() => onOpenPreview?.()}
-            title={isTable ? 'Open as a table in another column' : isMarkdown ? 'Open markdown preview in another column' : 'Open diagram preview in another column'}
+            title="Open preview in another column"
           >
-            {#if isTable}<Table2 size={14} />{:else}<Eye size={14} />{/if}
+            <Eye size={14} />
           </button>
         {/if}
 
-        <!-- A table's columns, and the selected row as a card. -->
+        <!-- A table's columns, its rows by group or only the duplicates, and the selected row as a card. -->
         {#if isTablePreview}
           <button
             class="tk-icon-btn tk-small"
@@ -2172,6 +2174,13 @@ ${body}
             title="Columns: show, hide, keep in place"
           >
             <Columns3 size={14} />
+          </button>
+          <button
+            class="tk-icon-btn tk-small"
+            onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); tableView?.groupMenu({ x: r.left, y: r.bottom + 2 }); }}
+            title="Group rows by a column, find duplicates"
+          >
+            <Sigma size={14} />
           </button>
           <button class="tk-icon-btn tk-small" onclick={() => tableView?.toggleCard()} title="Show the selected row as a card (Space)">
             <Rows3 size={14} />
@@ -2451,6 +2460,7 @@ ${body}
             <TableView
               bind:this={tableView}
               text={renderSource}
+              json={isCsv ? undefined : isJsonLines(fileName) ? 'lines' : 'list'}
               saved={tabId ? layout.tabById(tabId)?.table : undefined}
               onView={(v) => { if (tabId) layout.setTable(tabId, v); }}
               matcher={hasTerms ? activeMatcher : null}
@@ -2460,7 +2470,7 @@ ${body}
               lineBase={doc.follow?.lineBase ?? 0}
               truncated={readOnly === 'truncated'}
               {following}
-              onEdit={readOnly || following ? undefined : (next) => {
+              onEdit={!isCsv || readOnly || following ? undefined : (next) => {
                 // Shown at once, not after the pause that follows typing in the text.
                 renderSource = next;
                 setEditContent(next);
@@ -2490,7 +2500,7 @@ ${body}
             text={editContent}
             readOnly={!!readOnly}
             lineBase={doc?.follow?.lineBase ?? 0}
-            language={isTable ? null : hlLanguage}
+            language={isCsv ? null : hlLanguage}
             {fileName}
             fontSize={effectiveFontSize}
             rowHeight={rowH}

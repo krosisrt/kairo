@@ -1698,18 +1698,20 @@ fn decode_text(buf: Vec<u8>, truncated: bool) -> (String, bool) {
     }
 }
 
+/// `limit`: read no more than this many bytes, to tell what a file is from its start.
 #[tauri::command]
-pub fn read_file_content(path: String, state: State<AppState>) -> Result<FileContentDto, String> {
+pub fn read_file_content(path: String, limit: Option<u64>, state: State<AppState>) -> Result<FileContentDto, String> {
     use std::io::Read;
     let p = state.policy.check_read(&path)?;
     let file = std::fs::File::open(&p).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
+    let cap = limit.unwrap_or(MAX_READ_BYTES).min(MAX_READ_BYTES);
     // One byte past the cap tells a file of exactly the cap from a longer one,
     // even if it grew since the metadata was read.
-    let mut buf = Vec::with_capacity(meta.len().min(MAX_READ_BYTES) as usize + 1);
-    file.take(MAX_READ_BYTES + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    let truncated = buf.len() as u64 > MAX_READ_BYTES;
-    buf.truncate(MAX_READ_BYTES as usize);
+    let mut buf = Vec::with_capacity(meta.len().min(cap) as usize + 1);
+    file.take(cap + 1).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let truncated = buf.len() as u64 > cap;
+    buf.truncate(cap as usize);
     let (text, lossy) = decode_text(buf, truncated);
     let read_only = state.policy.read_only(&p);
     Ok(FileContentDto { text, truncated, lossy, size: meta.len(), mtime: mtime_ms(&meta), read_only })

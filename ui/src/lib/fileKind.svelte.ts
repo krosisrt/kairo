@@ -41,7 +41,7 @@ export function classifyPath(path: string): FileKind {
   const env = base === '.env' || base.startsWith('.env.');
   if (base.startsWith('.') && (dot === 0 || env)) return 'config';
   if (ext === 'log') return 'log';
-  if (['conf', 'ini', 'json', 'yaml', 'yml'].includes(ext)) return 'config';
+  if (['conf', 'ini', 'json', 'jsonl', 'ndjson', 'yaml', 'yml'].includes(ext)) return 'config';
   return 'note';
 }
 

@@ -14,7 +14,7 @@ export const EXT_TO_LANG: Record<string, string> = {
   jsx: 'javascript', tsx: 'typescript',
   py: 'python',
   rs: 'rust',
-  json: 'json', jsonc: 'json',
+  json: 'json', jsonc: 'json', jsonl: 'json', ndjson: 'json',
   yaml: 'yaml', yml: 'yaml',
   toml: 'toml',
   ini: 'ini', properties: 'ini',

@@ -4,8 +4,8 @@
    * under it. The tab row does the row's behaviour (pinned group, scrolling, the overflow list,
    * drags); this draws the inside of Kairo's tabs and does what its callbacks ask.
    */
-  import { Eye, Pin, Table2 } from 'lucide-svelte';
-  import { isTableFile } from '$lib/table/csv';
+  import { Eye, Pin } from 'lucide-svelte';
+  import { editsInPreview } from '$lib/preview';
   import { TabRow } from '@krosis/theme-kit/svelte';
   import RegexChecker from './regex/RegexChecker.svelte';
   import { isRegexChecker } from '$lib/regexcheck/store.svelte';
@@ -67,10 +67,6 @@
   }
 </script>
 
-{#snippet previewIcon(t: Tab, size: number)}
-  {#if isTableFile(t.path)}<Table2 {size} />{:else}<Eye {size} />{/if}
-{/snippet}
-
 {#snippet tabInside(t: Tab)}
   {@const kind = fileKinds.of(t.path)}
   {@const Icon = kindIcon(kind)}
@@ -78,16 +74,16 @@
     <!-- Like a browser's pinned tab: the icon only, in the colour of the file's row in the
          sidebar; close or unpin it from its menu. -->
     <span class="pin-icon {kindClass(kind)}">
-      {#if t.mode === 'preview'}{@render previewIcon(t, 13)}{:else}<Icon size={13} />{/if}
+      {#if t.mode === 'preview'}<Eye size={13} />{:else}<Icon size={13} />{/if}
     </span>
-    {#if (t.mode === 'source' || isTableFile(t.path)) && documents.isDirty(t.path)}
+    {#if (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
       <span class="tk-tab-dot" aria-label="Unsaved changes"></span>
     {/if}
   {:else}
     {#if t.mode === 'preview'}
-      <span class="preview-badge" title={isTableFile(t.path) ? 'Table' : 'Live preview'}>{@render previewIcon(t, 11)}</span>
+      <span class="preview-badge" title="Live preview"><Eye size={11} /></span>
     {/if}
-    {#if (t.mode === 'source' || isTableFile(t.path)) && documents.isDirty(t.path)}
+    {#if (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
       <span class="dirty-dot" aria-label="Unsaved changes"></span>
     {/if}
     {@const parts = nameParts(t.path)}
@@ -97,7 +93,7 @@
 
 {#snippet listRow(t: Tab)}
   <span class="list-badge">
-    {#if t.mode === 'preview' && !(isTableFile(t.path) && documents.isDirty(t.path))}{@render previewIcon(t, 11)}{:else if documents.isDirty(t.path)}<span class="dirty-dot" aria-label="Unsaved changes"></span>{:else if t.pinned}<Pin size={10} />{/if}
+    {#if t.mode === 'preview' && !(editsInPreview(t.path) && documents.isDirty(t.path))}<Eye size={11} />{:else if documents.isDirty(t.path)}<span class="dirty-dot" aria-label="Unsaved changes"></span>{:else if t.pinned}<Pin size={10} />{/if}
   </span>
   <span class="list-name">{fileName(t.path)}</span>
   <span class="tk-tabrow-list-detail">{parentDir(t.path)}</span>

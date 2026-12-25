@@ -6,10 +6,6 @@
 import { sniffDelimiter, type Delimiter } from '$lib/tools/csv';
 import { makeTable, looksTyped, type TableData } from './model';
 
-/** Files shown as a table. */
-const TABLE_FILE = /\.(csv|tsv)$/i;
-export const isTableFile = (path: string | null | undefined): boolean => !!path && TABLE_FILE.test(path);
-
 /** How much of a file is read to find its delimiter. */
 const SNIFF_CHARS = 64 * 1024;
 export const delimiterOf = (text: string): Delimiter => sniffDelimiter(text.slice(0, SNIFF_CHARS));

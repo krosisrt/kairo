@@ -10,6 +10,8 @@
   import { kindIcon, kindClass } from '$lib/fileKind.svelte';
   import { showContextMenu } from '$lib/contextMenu';
   import { openWithDefaultApp, recentFiles, revealInFinder, type FileEntry, type RecentFile } from '$lib/tauri';
+  import { layout } from '$lib/layout.svelte';
+  import { canPreviewFile } from '$lib/previewFile';
   import { pinAt, unpin } from '$lib/pins';
   import { ageOf, folderName } from '$lib/recent';
   import { addFoldPart, foldEntries, withAll } from '$lib/sidebarFold';
@@ -96,12 +98,14 @@
     void showContextMenu(withAll(entries), { x: e.clientX, y: e.clientY });
   }
 
-  function menu(e: MouseEvent, path: string) {
+  async function menu(e: MouseEvent, path: string) {
     e.preventDefault();
     e.stopPropagation();
+    const preview = await canPreviewFile(path);
     const quiet = (op: Promise<void>) => void op.catch((err) => console.error(err));
     void showContextMenu(withAll([
       { label: 'Open', action: () => onOpen(path) },
+      ...(preview ? [{ label: 'Open Preview', action: () => layout.openFile(path, 'preview') }] : []),
       { label: 'Open with Default App', action: () => quiet(openWithDefaultApp(path)) },
       { label: 'Reveal in Finder', action: () => quiet(revealInFinder(path)) },
       'separator',

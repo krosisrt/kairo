@@ -13,10 +13,16 @@ pub const STREAM_TAIL_BYTES: u64 = 20 * 1024 * 1024; // 20 MB
 /// Default file extensions that are eligible for indexing.
 /// Users can override this list via `config.toml` / the Settings → Files pane.
 pub const ALLOWED_EXTENSIONS: &[&str] = &[
-    "txt", "log", "md", "json", "yaml", "yml", "csv", "tsv", "conf", "ini",
+    "txt", "log", "md", "json", "jsonl", "ndjson", "yaml", "yml", "csv", "tsv", "conf", "ini",
     // Diagram sources rendered in-app (PlantUML via @plantuml/core, Mermaid via mermaid)
     "puml", "plantuml", "iuml", "mmd", "mermaid",
 ];
+
+/// Defaults added after lists were first saved: (revision, extension, the one it goes with). A
+/// saved `allowed_extensions` holds every type, so it would never get them (`with_new_extensions`).
+const ADDED_EXTENSIONS: &[(u32, &str, &str)] = &[(1, "tsv", "csv"), (1, "jsonl", "json"), (1, "ndjson", "json")];
+/// The newest revision in `ADDED_EXTENSIONS`.
+const EXTENSIONS_REVISION: u32 = 1;
 
 /// The default allowed-extension list as owned `String`s (for `AppConfig::default`).
 fn default_extensions() -> Vec<String> {
@@ -75,6 +81,10 @@ pub struct AppConfig {
     pub ignore_patterns: Vec<String>,
     /// File extensions (without leading dot, lowercase) eligible for indexing.
     pub allowed_extensions: Vec<String>,
+    /// How far `allowed_extensions` has been given the defaults added since; 0 in a file from
+    /// before this was kept (hence its own `default`, not `AppConfig`'s).
+    #[serde(default)]
+    pub extensions_revision: u32,
     /// When true, files with no extension (e.g. `Makefile`, `Dockerfile`) are indexed.
     pub index_extensionless: bool,
     /// When true, hidden files and folders (names starting with `.`) are
@@ -109,6 +119,7 @@ impl Default for AppConfig {
             stream_tail_mb: STREAM_TAIL_BYTES / (1024 * 1024),
             ignore_patterns: Vec::new(),
             allowed_extensions: default_extensions(),
+            extensions_revision: EXTENSIONS_REVISION,
             index_extensionless: false,
             show_hidden: false,
             granted_paths: Vec::new(),
@@ -136,7 +147,7 @@ impl AppConfig {
         }
         let text = std::fs::read_to_string(&path)?;
         let cfg: AppConfig = toml::from_str(&text)?;
-        Ok(cfg.clamped())
+        Ok(cfg.clamped().with_new_extensions())
     }
 
     /// Like `load`, but a file that can't be parsed doesn't stop the caller:
@@ -168,6 +179,20 @@ impl AppConfig {
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &path)?;
         Ok(())
+    }
+
+    /// Give a saved list the default types added since it was saved, once: one removed afterwards
+    /// stays out. Each comes only with the type it goes with, so a list narrowed on purpose
+    /// ("md" alone) is left as it is.
+    fn with_new_extensions(mut self) -> Self {
+        for &(revision, ext, with) in ADDED_EXTENSIONS {
+            let has = |e: &str| self.allowed_extensions.iter().any(|x| x == e);
+            if revision > self.extensions_revision && has(with) && !has(ext) {
+                self.allowed_extensions.push(ext.to_string());
+            }
+        }
+        self.extensions_revision = self.extensions_revision.max(EXTENSIONS_REVISION);
+        self
     }
 
     /// Pull the size settings back into their supported ranges.
@@ -307,6 +332,28 @@ mod tests {
         let cfg: AppConfig = toml::from_str("show_hidden = true\nmatte_window = true\n").unwrap();
         assert!(cfg.check_updates);
         assert!(AppConfig::default().check_updates);
+    }
+
+    fn loaded(text: &str) -> AppConfig {
+        toml::from_str::<AppConfig>(text).unwrap().with_new_extensions()
+    }
+
+    #[test]
+    fn a_saved_list_gets_the_new_types_once() {
+        let mut cfg = loaded("allowed_extensions = [\"md\", \"json\", \"csv\", \"p8\"]\n");
+        assert_eq!(cfg.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "jsonl", "ndjson"]);
+        // Removed by the user, saved and read again: it stays out.
+        cfg.allowed_extensions.retain(|e| e != "jsonl");
+        let again = loaded(&toml::to_string_pretty(&cfg).unwrap());
+        assert_eq!(again.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "ndjson"]);
+    }
+
+    #[test]
+    fn a_narrowed_list_and_the_defaults_get_nothing_more() {
+        assert_eq!(loaded("allowed_extensions = [\"md\"]\n").allowed_extensions, ["md"]);
+        assert_eq!(loaded("allowed_extensions = [\"json\", \"jsonl\"]\n").allowed_extensions, ["json", "jsonl", "ndjson"]);
+        assert_eq!(loaded("show_hidden = true\n").allowed_extensions, default_extensions());
+        assert_eq!(AppConfig::default().with_new_extensions().allowed_extensions, default_extensions());
     }
 
     #[test]

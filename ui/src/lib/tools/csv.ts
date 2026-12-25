@@ -119,8 +119,8 @@ function flatten(v: unknown, prefix: string, out: Record<string, string>): void 
   }
 }
 
-/** An array of objects (or one object) → rows with a header of every key seen. */
-export function objectsToRows(data: unknown): string[][] {
+/** An array of objects (or one object) → rows with a header of every key seen; no more than `maxCells`. */
+export function objectsToRows(data: unknown, maxCells = Infinity): string[][] {
   const list = Array.isArray(data) ? data : [data];
   const flat = list.map((item) => {
     const out: Record<string, string> = {};
@@ -128,8 +128,10 @@ export function objectsToRows(data: unknown): string[][] {
     else out.value = typeof item === 'string' ? item : JSON.stringify(item);
     return out;
   });
-  const keys: string[] = [];
-  for (const f of flat) for (const k of Object.keys(f)) if (!keys.includes(k)) keys.push(k);
+  const seen = new Set<string>();
+  for (const f of flat) for (const k of Object.keys(f)) seen.add(k);
+  const keys = [...seen];
+  if (keys.length * flat.length > maxCells) throw new RangeError('Too many cells');
   return [keys, ...flat.map((f) => keys.map((k) => f[k] ?? ''))];
 }
 

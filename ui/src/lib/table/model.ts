@@ -22,6 +22,8 @@ export interface TableData {
   width: number;
   /** Rows with fewer or more cells than the header (or, without one, than the first row). */
   uneven: Set<number>;
+  /** Why there are no rows, when the source could not be read as a table. */
+  error?: string;
 }
 
 /** One column's filter: all the parts given must hold. */
@@ -42,6 +44,8 @@ export interface TableView {
   names?: string[];
   sort?: { col: number; dir: 1 | -1 };
   filters?: Record<number, ColumnFilter>;
+  /** One line per value of this column; the sort's column is then the summary's. */
+  group?: { col: number; sort?: { col: number; dir: 1 | -1 } };
   hidden?: number[];
   widths?: Record<number, number>;
   /** How many of the shown columns stay in place at the left. */
@@ -233,6 +237,99 @@ export function cellParts(v: string, m: Matcher | null): { text: string; hit: bo
   return out;
 }
 
+// ── Grouping ───────────────────────────────────────────────────────────────
+
+/** The digits after a number's point, as written; null when it is in powers of ten. */
+const decimalsOf = (v: string): number | null => {
+  if (/e/i.test(v)) return null;
+  const dot = v.indexOf('.');
+  return dot < 0 ? 0 : v.trimEnd().length - dot - 1;
+};
+/** A sum has no more digits after the point than what was added: the rest is binary rounding. */
+const sumText = (n: number, decimals: number | null): string =>
+  String(Number(decimals === null ? n.toPrecision(15) : n.toFixed(Math.min(100, decimals))));
+const averageText = (n: number, decimals: number | null): string =>
+  String(Number(Math.abs(n) >= 1 ? n.toFixed(Math.min(100, Math.max(4, decimals ?? 4))) : n.toPrecision(5)));
+
+/**
+ * One row per different value of `col` among `rows`: how many rows have it, and the sum and
+ * average of each other number column in `cols`. The groups come in order of appearance.
+ */
+export function groupTable(t: TableData, rows: number[], col: number, cols: number[]): TableData {
+  const sums = cols.filter((c) => c !== col && t.kinds[c] === 'number');
+  const groups = new Map<string, { rows: number; n: number[]; sum: number[] }>();
+  /** The most digits after the point in each summed column. */
+  const decimals: (number | null)[] = sums.map(() => 0);
+  for (const i of rows) {
+    const r = t.rows[i];
+    const v = r[col] ?? '';
+    let g = groups.get(v);
+    if (!g) groups.set(v, (g = { rows: 0, n: sums.map(() => 0), sum: sums.map(() => 0) }));
+    g.rows++;
+    for (let k = 0; k < sums.length; k++) {
+      const x = cellValue(r[sums[k]], 'number');
+      if (Number.isNaN(x)) continue;
+      g.n[k]++;
+      g.sum[k] += x;
+      const d = decimalsOf(r[sums[k]]);
+      const most = decimals[k];
+      if (most !== null && (d === null || d > most)) decimals[k] = d;
+    }
+  }
+  const out = [...groups].map(([v, g]) => [
+    v,
+    String(g.rows),
+    // No number in the group: no total, rather than a zero nobody wrote.
+    ...sums.flatMap((_, k) => (g.n[k] ? [sumText(g.sum[k], decimals[k]), averageText(g.sum[k] / g.n[k], decimals[k])] : ['', ''])),
+  ]);
+  const columns = [t.columns[col], 'rows', ...sums.flatMap((c) => [`${t.columns[c]} sum`, `${t.columns[c]} average`])];
+  return {
+    columns,
+    kinds: columns.map((_, c) => (c ? 'number' : t.kinds[col])),
+    rows: out,
+    lines: out.map((_, i) => i + 1),
+    header: true,
+    width: columns.length,
+    uneven: new Set(),
+  };
+}
+
+// ── Duplicates ─────────────────────────────────────────────────────────────
+
+export interface Duplicates {
+  /** The rows that come more than once, the copies of one together. */
+  rows: number[];
+  /** Which set of copies each belongs to, from 0. */
+  set: Map<number, number>;
+  sets: number;
+}
+
+/**
+ * The rows equal to another in all of `cols`, sets in the order their first copy comes in `rows`.
+ * A missing cell is not an empty one. For a single column (`skipEmpty`), empty cells are no value
+ * and so no duplicates.
+ */
+export function duplicateSets(t: TableData, rows: number[], cols: number[], skipEmpty = false): Duplicates {
+  const same = new Map<string, number[]>();
+  for (const i of rows) {
+    const r = t.rows[i];
+    let key = '';
+    // Each cell with its length before it, so that no two different rows make one key.
+    for (const c of cols) { const v = r[c]; key += v === undefined ? '-' : `${v.length}:${v}`; }
+    if (skipEmpty && cols.every((c) => !r[c])) continue;
+    const s = same.get(key);
+    if (s) s.push(i);
+    else same.set(key, [i]);
+  }
+  const out: Duplicates = { rows: [], set: new Map(), sets: 0 };
+  for (const s of same.values()) {
+    if (s.length < 2) continue;
+    for (const i of s) { out.rows.push(i); out.set.set(i, out.sets); }
+    out.sets++;
+  }
+  return out;
+}
+
 // ── A column at a glance ───────────────────────────────────────────────────
 
 /** A column's different values with how often each comes, the most frequent first. */
@@ -363,6 +460,11 @@ export function readView(raw: unknown): TableView | undefined {
     }
     if (Object.keys(filters).length) v.filters = filters;
   }
+  if (isObject(raw.group) && isColumn(raw.group.col)) {
+    const s = raw.group.sort;
+    v.group = { col: raw.group.col };
+    if (isObject(s) && isColumn(s.col)) v.group.sort = { col: s.col, dir: s.dir === -1 ? -1 : 1 };
+  }
   if (Array.isArray(raw.hidden)) { const h = raw.hidden.filter(isColumn); if (h.length) v.hidden = h; }
   if (isObject(raw.widths)) {
     const w = Object.entries(raw.widths).filter(([c, n]) => isColumn(Number(c)) && typeof n === 'number' && n > 0);
@@ -390,5 +492,8 @@ export function fitView(v: TableView, columns: string[]): TableView {
   const out: TableView = { ...v, names: columns, filters: move(v.filters), widths: move(v.widths), hidden: v.hidden?.map(now).filter((c) => c >= 0) };
   const col = v.sort ? now(v.sort.col) : -1;
   out.sort = v.sort && col >= 0 ? { ...v.sort, col } : undefined;
+  // The summary's own columns depend on the file's: their sort is dropped with the change.
+  const by = v.group ? now(v.group.col) : -1;
+  out.group = by >= 0 ? { col: by } : undefined;
   return out;
 }

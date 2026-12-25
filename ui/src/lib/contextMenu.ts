@@ -56,6 +56,12 @@ let previous: Menu | null = null;
  * control. Without one, at the pointer as muda places it (the first item under it, see BELOW_AT).
  */
 export async function showContextMenu(entries: MenuEntry[], at?: { x: number; y: number }): Promise<void> {
+  // UI screenshot runs only (main.ts): a script can't read or click a native menu.
+  if (import.meta.env.VITE_UI_SHOTS) {
+    const shots = (window as unknown as { __shots?: { menu?: MenuEntry[]; menuOnly?: boolean } }).__shots;
+    if (shots) shots.menu = entries;
+    if (shots?.menuOnly) return;
+  }
   const menu = await Menu.new({ items: toNative(entries) });
   previous?.close().catch(() => {});
   previous = menu;
