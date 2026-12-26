@@ -1,5 +1,7 @@
 <script lang="ts" module>
   import type { SymbolKind } from '$lib/tauri';
+  import type { Icon } from '$lib/icons';
+  import { isMac } from '$lib/shortcuts';
 
   /** One row of the search field's list. */
   export interface OmniItem {
@@ -18,10 +20,23 @@
     fileKind?: string;
     /** A folder (its icon). */
     folder?: boolean;
+    /** Another icon, and its colour (a host's). */
+    icon?: Icon;
+    color?: string | null;
     /** Shown, but nothing to run (a note such as "No symbols"). */
     disabled?: boolean;
     run?: () => void;
+    /** ⌘⏎ (Ctrl on Linux), with ⇧ below: a host in a new pane; a saved query run instead of loaded. */
+    beside?: (side: 'right' | 'down') => void;
+    /** The same by a click, where that is something else. */
+    besideClick?: () => void;
+    /** ⌥⏎: Connect with Debug…. */
+    debug?: () => void;
   }
+
+  /** Where a press or a click opens: ⌘ (Ctrl on Linux) right, with ⇧ below; null: as usual. */
+  export const sideOf = (e: KeyboardEvent | MouseEvent): 'right' | 'down' | null =>
+    (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) ? (e.shiftKey ? 'down' : 'right') : null;
 </script>
 
 <script lang="ts">
@@ -32,7 +47,7 @@
    */
   import { tick } from 'svelte';
   import { KIND_STYLES } from '$lib/symbolKinds';
-  import { Folder } from 'lucide-svelte';
+  import { Folder } from '$lib/icons';
   import { kindIcon, kindClass } from '$lib/fileKind.svelte';
 
   interface Props {
@@ -41,7 +56,7 @@
     selected: number;
     /** Key hints along the bottom. */
     hints: string[];
-    onPick: (index: number) => void;
+    onPick: (index: number, side: 'right' | 'down' | null) => void;
     onHover: (index: number) => void;
   }
 
@@ -85,13 +100,16 @@
         aria-disabled={item.disabled}
         tabindex="-1"
         onmousemove={() => { if (!item.disabled && i !== selected) onHover(i); }}
-        onclick={() => { if (!item.disabled) onPick(i); }}
+        onclick={(e) => { if (!item.disabled) onPick(i, sideOf(e)); }}
       >
         {#if item.symbolKind}
           {@const k = KIND_STYLES[item.symbolKind]}
           <span class="om-kind" style="color: {k.color}" title={k.label}>{k.glyph}</span>
         {:else if item.folder}
           <span class="om-icon"><Folder size={13} /></span>
+        {:else if item.icon}
+          {@const Own = item.icon}
+          <span class="om-icon" style:color={item.color}><Own size={13} /></span>
         {:else if item.fileKind}
           {@const Icon = kindIcon(item.fileKind)}
           <span class="om-icon {kindClass(item.fileKind)}"><Icon size={13} /></span>

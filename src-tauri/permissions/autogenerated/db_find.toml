@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-find"
+description = "Enables the db_find command without any pre-configured scope."
+commands.allow = ["db_find"]
+
+[[permission]]
+identifier = "deny-db-find"
+description = "Denies the db_find command without any pre-configured scope."
+commands.deny = ["db_find"]

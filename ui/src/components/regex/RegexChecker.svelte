@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronDown } from 'lucide-svelte';
+  import { label as keyLabel } from '$lib/shortcuts';
+  import { ChevronDown } from '$lib/icons';
   /**
    * The Regex Checker tab: one pattern, run by each chosen flavour's own
    * engine, side by side; where they disagree; what the pattern means; the
@@ -55,7 +56,7 @@
     if (!session) return;
     const s = session;
     const tick = (on: boolean, label: string) => `${on ? '✓ ' : '    '}${label}`;
-    const open = [...new Set(layout.panes.flatMap((p) => p.tabs.filter((t) => t.mode === 'source' && !t.path.startsWith('kairo:')).map((t) => t.path)))];
+    const open = [...new Set(layout.fileTabs.filter((t) => t.mode === 'source' && !t.path.startsWith('kairo:')).map((t) => t.path))];
     if (s.lastDoc && !open.includes(s.lastDoc)) open.push(s.lastDoc);
     const entries: MenuEntry[] = [
       {
@@ -75,7 +76,7 @@
           s.source = { kind: 'text' };
         },
       },
-      { label: 'Drop a file from Finder on this panel to test on it', enabled: false, action: () => {} },
+      { label: 'Drop a file on this panel to test on it', enabled: false, action: () => {} },
     ];
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     void showContextMenu(entries, { x: r.left, y: r.bottom + 4 });
@@ -224,7 +225,7 @@
 </script>
 
 {#if !session}
-  <div class="gone">This Regex Checker was closed. Open a new one from the Tools palette (⇧⌘P).</div>
+  <div class="gone">This Regex Checker was closed. Open a new one from the Tools palette ({keyLabel('tools')}).</div>
 {:else}
   <div class="checker">
     <div class="bar">

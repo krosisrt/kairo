@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-effective"
+description = "Enables the host_effective command without any pre-configured scope."
+commands.allow = ["host_effective"]
+
+[[permission]]
+identifier = "deny-host-effective"
+description = "Denies the host_effective command without any pre-configured scope."
+commands.deny = ["host_effective"]

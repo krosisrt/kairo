@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-roll-back"
+description = "Enables the db_roll_back command without any pre-configured scope."
+commands.allow = ["db_roll_back"]
+
+[[permission]]
+identifier = "deny-db-roll-back"
+description = "Denies the db_roll_back command without any pre-configured scope."
+commands.deny = ["db_roll_back"]

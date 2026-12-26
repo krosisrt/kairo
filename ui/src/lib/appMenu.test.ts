@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LINUX_KEYS, appMenu, linuxShortcut, paneShortcut } from './appMenu';
+import { appMenu, linuxShortcut as onLinux, paneOf } from './appMenu';
+import { SHORTCUTS, answers } from './shortcuts';
 import { COMMANDS } from './commands';
 
 const press = (code: string, mods = '') => ({
@@ -10,6 +11,8 @@ const press = (code: string, mods = '') => ({
   metaKey: mods.includes('m'),
 });
 
+const linuxShortcut = (e: ReturnType<typeof press>, inEditor: boolean) => onLinux(e as unknown as KeyboardEvent, inEditor ? 'editor' : 'app');
+
 describe('linuxShortcut (OCU-65)', () => {
   it.each([
     ['KeyN', 'c', 'newDocument'],
@@ -18,7 +21,8 @@ describe('linuxShortcut (OCU-65)', () => {
     ['Comma', 'c', 'settings'],
     ['KeyW', 'c', 'closeTab'],
     ['KeyT', 'c', 'symbolsInWorkspace'],
-    ['KeyT', 'cs', 'reopenClosed'],
+    ['KeyT', 'cs', 'newTerminal'],
+    ['KeyY', 'cs', 'reopenClosed'],
     ['KeyB', 'c', 'toggleSidebar'],
     ['KeyR', 'c', 'refresh'],
     ['Period', 'cs', 'showHidden'],
@@ -51,22 +55,15 @@ describe('linuxShortcut (OCU-65)', () => {
     expect(linuxShortcut(press('KeyN', 'ca'), true)).toBeNull();
     expect(linuxShortcut(press('KeyN', 'cm'), true)).toBeNull();
   });
-
-  it('gives no key to two items in the same place', () => {
-    for (const inEditor of [true, false]) {
-      const own = LINUX_KEYS.filter((k) => !k.page && (inEditor || !k.editor)).map((k) => k.keys);
-      const twice = own.filter((k, i) => own.indexOf(k) !== i);
-      expect(twice).toEqual(inEditor ? ['Ctrl+Shift+\\'] : []);
-    }
-  });
 });
 
-describe('paneShortcut', () => {
-  it('is Ctrl+1 to Ctrl+4', () => {
-    expect(paneShortcut(press('Digit1', 'c'))).toBe(0);
-    expect(paneShortcut(press('Digit4', 'c'))).toBe(3);
-    expect(paneShortcut(press('Digit5', 'c'))).toBeNull();
-    expect(paneShortcut(press('Digit1', 'cs'))).toBeNull();
+describe('paneOf', () => {
+  it('is Ctrl+Shift+Alt+1 to 4', () => {
+    const pane = (code: string, mods: string) => paneOf(linuxShortcut(press(code, mods), true) ?? '');
+    expect(pane('Digit1', 'csa')).toBe(0);
+    expect(pane('Digit4', 'csa')).toBe(3);
+    expect(pane('Digit5', 'csa')).toBeNull();
+    expect(pane('Digit1', 'c')).toBeNull();
   });
 });
 
@@ -78,11 +75,13 @@ describe('appMenu', () => {
 
   it('has the menu bar\'s menus, and every item that has a key', () => {
     expect(appMenu({ editor: true, showHidden: false }, () => {}).map((g) => g.label)).toEqual([
-      'File', 'Edit', 'View', 'Go', 'Tools', 'Window', 'Help',
+      'File', 'Edit', 'View', 'Go', 'Session', 'Tools', 'Window', 'Help',
     ]);
     const ids = entries(true).map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const k of LINUX_KEYS) expect(ids).toContain(k.id);
+    // All that the page answers for the menu, but the panes' numbers.
+    for (const k of SHORTCUTS) if (answers(k, 'linux') === 'menu' && paneOf(k.id) === null) expect(ids).toContain(k.id);
+    expect(entries(true).find((e) => e.id === 'find')?.keys).toBe('Ctrl+F');
   });
 
   it('holds everything the \u2318K list has but the search\'s own switch', () => {
@@ -96,7 +95,16 @@ describe('appMenu', () => {
     expect(off).toContain('inspect');
     expect(off).not.toContain('find');
     expect(off).not.toContain('findReplace');
-    expect(entries(true).some((e) => e.disabled)).toBe(false);
+    // Only what needs a terminal is left.
+    expect(entries(true).filter((e) => e.disabled).map((e) => e.id)).toEqual(['hostFiles', 'macroList', 'macroBar', 'broadcast']);
+    const there = appMenu({ editor: false, showHidden: false, terminal: true }, () => {}).find((g) => g.id === 'session')?.entries ?? [];
+    expect(there.some((e) => e !== 'line' && e.disabled)).toBe(false);
+  });
+
+  it('shows the keys that work in a terminal while one is in front', () => {
+    const keys = (id: string, terminal: boolean) => appMenu({ editor: true, showHidden: false, terminal }, () => {}).flatMap((g) => g.entries).find((e) => e !== 'line' && e.id === id) as { keys?: string };
+    expect([keys('closeTab', false).keys, keys('closeTab', true).keys]).toEqual(['Ctrl+W', 'Ctrl+Shift+W']);
+    expect(keys('refresh', true).keys).toBeUndefined();
   });
 
   it('runs what it says', () => {

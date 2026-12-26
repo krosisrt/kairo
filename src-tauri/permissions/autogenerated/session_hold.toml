@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-session-hold"
+description = "Enables the session_hold command without any pre-configured scope."
+commands.allow = ["session_hold"]
+
+[[permission]]
+identifier = "deny-session-hold"
+description = "Denies the session_hold command without any pre-configured scope."
+commands.deny = ["session_hold"]

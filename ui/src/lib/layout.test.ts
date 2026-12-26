@@ -253,6 +253,33 @@ describe('saving the layout', () => {
     expect(layout.activePane.tabs[0].table).toEqual(table);
   });
 
+  it('opens a SQLite file as a database, wherever it comes from', () => {
+    layout.openFile('/x/shop.db');
+    layout.openFile('/x/shop.db');
+    const [t] = layout.sessionTabs;
+    expect(layout.sessionTabs.length).toBe(1);
+    expect(t.session).toEqual({ kind: 'database', target: null, title: 'shop.db', file: '/x/shop.db' });
+    layout.receiveTab('/y/shop.db', 'source', null);
+    expect(layout.sessionTabs.map((x) => x.session.title)).toEqual(['shop.db', 'shop.db (2)']);
+    layout.restore(JSON.parse(JSON.stringify(layout.serialize())));
+    expect(layout.sessionTabs.map((x) => x.session.file)).toEqual(['/x/shop.db', '/y/shop.db']);
+    layout.renamePath('/x', '/z');
+    layout.renamePath('/y/shop.db', '/y/store.db');
+    expect(layout.sessionTabs.map((x) => [x.session.file, x.session.title])).toEqual([['/z/shop.db', 'shop.db'], ['/y/store.db', 'store.db']]);
+    layout.closePath('/z', true);
+    expect(layout.sessionTabs.map((x) => x.session.file)).toEqual(['/y/store.db']);
+  });
+
+  it('shows a file that only has a database’s name as a file, in its place', () => {
+    layout.openFile('/x/words.db');
+    layout.openFile('/x/a.md');
+    const id = layout.sessionTabs[0].id;
+    layout.showAsFile(id);
+    expect(layout.sessionTabs.length).toBe(0);
+    expect(layout.activePane.tabs.map((t) => t.path).slice(-2)).toEqual(['/x/words.db', '/x/a.md']);
+    expect(layout.selectedPath).toBe('/x/a.md');
+  });
+
   it('shows an Excel file only as its table, and keeps its sheet and views', () => {
     layout.openFile('/a.xlsx');
     layout.openFile('/a.xlsx', 'preview');
@@ -335,5 +362,69 @@ describe('tabs between windows', () => {
     layout.receiveTab('/new', 'source', null);
     expect(paths().at(-1)).toBe('/new');
     expect(layout.activePath(layout.panes[0])).toBe('/new');
+  });
+});
+
+describe('sessions beside files', () => {
+  const ssh = (target: string) => ({ kind: 'ssh' as const, target, title: target });
+  const names = (i = 0) => layout.panes[i].tabs.map((t) => t.session?.title ?? t.path);
+
+  it('a session is a tab like the others, and no file', () => {
+    layout.openSession(ssh('db-1'));
+    expect(names().at(-1)).toBe('db-1');
+    expect(layout.activeTab?.session?.target).toBe('db-1');
+    expect(layout.selectedPath).toBeNull();
+    expect(layout.fileTabs.map((t) => t.path)).toEqual(['/a', '/b', '/c', '/d', '/e']);
+    layout.openSession(ssh('db-1'), { index: 0 });
+    expect(names()[0]).toBe('db-1 (2)');
+  });
+
+  it('is saved and comes back in its place, pinned, among the files', () => {
+    layout.setPinned(layout.panes[0].id, layout.openSession(ssh('db-1')), true);
+    layout.openSession({ kind: 'local', target: null, title: 'zsh' }, { side: 'right' });
+    layout.openSession({ kind: 'replay', target: 'db-1', title: 'old', replay: { host: 'db-1', stem: 'x' } });
+    const saved = JSON.parse(JSON.stringify(layout.serialize()));
+    layout.restore(saved);
+    expect(names()).toEqual(['db-1', '/a', '/b', '/c', '/d', '/e']);
+    expect(layout.panes[0].tabs[0].pinned).toBe(true);
+    expect(names(1)).toEqual(['zsh']);
+    expect(new Set(layout.sessionTabs.map((t) => t.path)).size).toBe(2);
+  });
+
+  it('has no path when saved: a Kairo from before drops it and keeps the files', () => {
+    layout.openSession(ssh('db-1'));
+    const tabs = Object.values(layout.serialize().panes).flatMap((p) => p.tabs);
+    // What 1.3.0 asks of a tab: a string path.
+    expect(tabs.filter((t) => typeof t.path === 'string' && t.path)).toHaveLength(5);
+    expect(tabs.find((t) => t.session)).toEqual({ session: ssh('db-1') });
+  });
+
+  it('a bad one is left out, the rest is kept', () => {
+    layout.restore({ v: 2, tree: { leaf: 'p1' }, focus: 'p1', panes: { p1: { active: 0, tabs: [{ session: ssh('-oX') }, { path: '/a' }] } } });
+    expect(names()).toEqual(['/a']);
+  });
+
+  it('split moves it to the new pane; alone in its pane, its host is opened again there', () => {
+    const id = layout.openSession(ssh('db-1'));
+    layout.split('right');
+    expect(names()).toEqual(['/a', '/b', '/c', '/d', '/e']);
+    expect(layout.panes[1].tabs.map((t) => t.id)).toEqual([id]);
+    layout.split('down');
+    expect(names(1)).toEqual(['db-1']);
+    expect(names(2)).toEqual(['db-1 (2)']);
+    expect(layout.panes[2].tabs[0].id).not.toBe(id);
+  });
+
+  it('is brought back by Reopen Closed Tab', () => {
+    layout.closeTab('', layout.openSession(ssh('db-1')));
+    layout.reopenClosed();
+    expect(layout.activeTab?.session).toEqual(ssh('db-1'));
+  });
+
+  it('renaming and removing files leaves it alone', () => {
+    layout.openSession(ssh('db-1'));
+    layout.renamePath('/a', '/z');
+    layout.closePath('/', true);
+    expect(names()).toContain('db-1');
   });
 });

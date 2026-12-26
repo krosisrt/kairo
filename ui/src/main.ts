@@ -26,10 +26,12 @@ if (import.meta.env.VITE_UI_SHOTS) {
   w.__shotErrors = errors;
   window.addEventListener('error', (e) => errors.push(String(e.message)));
   window.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
-  void Promise.all([import('$lib/layout.svelte'), import('$lib/sidebarFold')]).then(([{ layout }, { allEntries }]) => {
-    // The menus are native: a script can't click "Collapse All" in them.
-    w.__shots = { layout, allEntries };
-  });
+  void Promise.all([import('$lib/layout.svelte'), import('$lib/sidebarFold'), import('$sessions/bridge.svelte'), import('$sessions/tabs.svelte')]).then(
+    ([{ layout }, { allEntries }, { sessions }, { tabs }]) => {
+      // The menus are native: a script can't click "Collapse All" in them.
+      w.__shots = { layout, allEntries, sessions, tabs };
+    },
+  );
 }
 
 export default app;

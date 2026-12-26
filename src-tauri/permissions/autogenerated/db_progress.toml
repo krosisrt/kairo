@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-progress"
+description = "Enables the db_progress command without any pre-configured scope."
+commands.allow = ["db_progress"]
+
+[[permission]]
+identifier = "deny-db-progress"
+description = "Denies the db_progress command without any pre-configured scope."
+commands.deny = ["db_progress"]

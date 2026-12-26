@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skein-take"
+description = "Enables the skein_take command without any pre-configured scope."
+commands.allow = ["skein_take"]
+
+[[permission]]
+identifier = "deny-skein-take"
+description = "Denies the skein_take command without any pre-configured scope."
+commands.deny = ["skein_take"]

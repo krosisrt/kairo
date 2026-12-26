@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-logs-delete"
+description = "Enables the logs_delete command without any pre-configured scope."
+commands.allow = ["logs_delete"]
+
+[[permission]]
+identifier = "deny-logs-delete"
+description = "Denies the logs_delete command without any pre-configured scope."
+commands.deny = ["logs_delete"]

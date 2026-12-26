@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { X, FolderPlus } from 'lucide-svelte';
+  import { X, FolderPlus } from '$lib/icons';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { revealInFinder, type FileEntry, type FolderEntry, type SearchResult } from '$lib/tauri';
+  import { REVEAL } from '$lib/shortcuts';
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import { addFoldPart, allEntries, closeUnder, foldEntries, withAll } from '$lib/sidebarFold';
   import type { AppSettings } from '$lib/settings';
@@ -322,7 +323,7 @@
       withAll([
         ...foldMenu(path),
         'separator',
-        { label: 'Reveal in Finder', action: () => void revealInFinder(path).catch((err) => console.error(err)) },
+        { label: REVEAL, action: () => void revealInFinder(path).catch((err) => console.error(err)) },
         { label: 'Copy Path', action: () => onCtxCopy(path) },
         ...(onUsage ? [{ label: 'Index Usage…', action: () => onUsage(path) }] : []),
         ...(onPin ? [{ label: pinnedNow ? 'Unpin' : 'Pin', action: () => onPin(path, !pinnedNow) }] : []),
@@ -490,7 +491,7 @@
     <div class="empty-state tk-empty">
       <FolderPlus size={32} strokeWidth={1.5} />
       <p>No indexed folders.</p>
-      <p>Click <strong>Add Folder</strong> above to get started.</p>
+      <p>Click <strong>+</strong> below, then <strong>Add Folder…</strong>, to get started.</p>
     </div>
   {:else}
     <div class="tree-canvas" style="height: {offsets[rows.length]}px" role="tree">

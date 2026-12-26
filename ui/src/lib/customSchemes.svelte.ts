@@ -5,7 +5,7 @@
  */
 
 import { type Scheme, BUILTIN_SCHEMES, readScheme } from '@krosis/theme-kit';
-import { schemesList } from './tauri';
+import { onSchemesChanged, schemesList } from './tauri';
 
 export interface CustomSchemes {
   /** The schemes that read well, by id (the file name). */
@@ -37,6 +37,11 @@ export function readCustomSchemes(files: readonly { id: string; text: string }[]
 
 export const customSchemes = $state<CustomSchemes>({ byId: {}, problems: {} });
 
+/** The custom schemes in the shape the pickers take (theme-kit `schemeGroups`, `SchemeSelect`). */
+export function customList(): Pick<Scheme, 'id' | 'name' | 'appearance'>[] {
+  return Object.values(customSchemes.byId).map(({ id, name, appearance }) => ({ id, name, appearance }));
+}
+
 /** Read the schemes folder again. A failure leaves the list as it was. */
 export async function loadCustomSchemes(): Promise<void> {
   try {
@@ -45,5 +50,15 @@ export async function loadCustomSchemes(): Promise<void> {
     customSchemes.problems = next.problems;
   } catch (e) {
     console.error("Couldn't read the schemes folder:", e);
+  }
+}
+
+/** Reads the folder now and again on every `schemes-changed`; returns what stops it. */
+export async function watchCustomSchemes(): Promise<() => void> {
+  void loadCustomSchemes();
+  try {
+    return await onSchemesChanged(() => void loadCustomSchemes());
+  } catch {
+    return () => {}; // outside Tauri
   }
 }

@@ -1,0 +1,8 @@
+[[alias]]
+name = "ll"
+expansion = "ls -la"
+
+[[alias]]
+name = "logs"
+expansion = "journalctl -fu {{1}}"
+groups = ["Front"]

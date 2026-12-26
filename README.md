@@ -1,9 +1,12 @@
 # Kairo
 
-A notes and log viewer for macOS and Linux. Give Kairo your folders of notes, logs and
-configuration files: it indexes them and finds what you are looking for as you type.
+Your notes, logs and terminals in one window, for macOS and Linux. Kairo finds things in your
+folders as you type, and connects to your servers with your own `ssh`. Files and terminals are
+tabs of the same window, side by side if you like.
 
-## What it does
+It runs on macOS 13 or later on Apple silicon, and on Linux from Debian 12 or Ubuntu 24.04 on.
+
+## Files
 
 - **Search** every indexed folder as you type, and find and replace across files.
 - **Preview** Markdown as you write, with Mermaid and PlantUML diagrams and Marp slides, in light
@@ -17,10 +20,37 @@ configuration files: it indexes them and finds what you are looking for as you t
 - **Navigate** code and traces: go to a definition, find references, open the file a stack trace
   points to.
 - **Test** a regular expression in ten engines side by side: Rust, JavaScript, PCRE2, Python, Go,
-  Java, .NET, Perl, PostgreSQL and grep.
+  Java, .NET, Perl, PostgreSQL and grep. On Linux, Java and .NET have to be installed.
 - **Work with the selected text**: JSON and YAML, dates and time zones, IP addresses and ranges;
   insert a UUID or the current time.
-- **Run** a selected command in Terminal or in Skein.
-- **Make it yours**: themes, accent colours and a see-through window.
+
+## Terminals and servers
+
+- **Connect** to the hosts in your `~/.ssh/config`, or any you type: your keys, agent and jump
+  hosts work as they do in a shell. A password is kept only if you ask for it, in the system's
+  keychain.
+- **Run** a command from a note in a terminal beside it, on this computer or on a host.
+- **Arrange** terminals in tabs, split panes and several windows, and type into all the ones of a
+  window at once.
+- **Spot what matters**: highlight output with your own rules, and get a notice or a sound when
+  a pattern appears, and a notice when a long command finishes in another tab.
+- **Repeat** commands with macros: buttons on a bar, a searchable list or a keyboard shortcut,
+  recorded or written; and short aliases for long commands.
+- **Move files** over SFTP, FTP and FTPS, beside the terminal or in a tab of their own.
+- **Query databases**: PostgreSQL, directly or through one of your hosts, and SQLite files, opened
+  like any other file. Export to CSV or JSON. A query tab only reads until you choose Unlock.
+- **Forward ports** through a host with tunnels that can start with Kairo and reconnect when they
+  drop.
+- **Look back**: the output of every session is kept for 90 days, 5 GB at most, to replay or to
+  open as a file. It holds what the screen showed, a password typed in plain sight too. Logging
+  can be turned off, for all hosts or for one.
+
+## Make it yours
+
+- Themes, accent colours, terminal colours and fonts, colours and icons for each host, and on
+  macOS a see-through window.
+- Settings › Shortcuts lists every key. Kairo's own can be changed.
+- **Coming from Skein?** Kairo offers to bring over your hosts, macros, saved queries, tunnels,
+  logs and passwords. Skein's own files stay as they are.
 
 All rights reserved.

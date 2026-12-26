@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tunnels-launch"
+description = "Enables the tunnels_launch command without any pre-configured scope."
+commands.allow = ["tunnels_launch"]
+
+[[permission]]
+identifier = "deny-tunnels-launch"
+description = "Denies the tunnels_launch command without any pre-configured scope."
+commands.deny = ["tunnels_launch"]

@@ -1,31 +1,29 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('./mermaid', () => ({ renderMermaid: vi.fn(async () => '<svg>m</svg>') }));
-vi.mock('./plantuml', () => ({ renderPlantUml: vi.fn(async () => '<svg>p</svg>') }));
+vi.mock('./drawing', () => ({ drawDiagram: vi.fn(async () => '<svg>d</svg>') }));
 
-const { renderMermaid } = await import('./mermaid');
-const { renderPlantUml } = await import('./plantuml');
+const { drawDiagram } = await import('./drawing');
 const { renderDiagramBlock, blockSource, blockCards, injectDiagramSvgs } = await import('./mdDiagrams');
 
 describe('a Markdown diagram block in light or dark (OCU-31)', () => {
   it('passes the theme to the engine of its language', async () => {
     await renderDiagramBlock({ lang: 'mermaid', code: 'graph TD; A-->B' }, 'dark');
-    expect(renderMermaid).toHaveBeenLastCalledWith('graph TD; A-->B', { theme: 'dark', look: 'dark' });
+    expect(drawDiagram).toHaveBeenLastCalledWith('mermaid', 'graph TD; A-->B', { theme: 'dark', look: 'dark' });
     await renderDiagramBlock({ lang: 'plantuml', code: 'A -> B' }, 'dark');
-    expect(renderPlantUml).toHaveBeenLastCalledWith('@startuml\nA -> B\n@enduml', { theme: 'dark', look: '' });
+    expect(drawDiagram).toHaveBeenLastCalledWith('plantuml', '@startuml\nA -> B\n@enduml', { theme: 'dark', look: '' });
   });
 
   it('is light unless asked', async () => {
     await renderDiagramBlock({ lang: 'plantuml', code: '@startuml\nA -> B\n@enduml' });
-    expect(renderPlantUml).toHaveBeenLastCalledWith('@startuml\nA -> B\n@enduml', { theme: 'light', look: '' });
+    expect(drawDiagram).toHaveBeenLastCalledWith('plantuml', '@startuml\nA -> B\n@enduml', { theme: 'light', look: '' });
   });
 
   it('in the look chosen for that engine and appearance', async () => {
     const looks = { mermaidLight: 'forest', mermaidDark: 'neutral-dark', plantumlLight: 'plain', plantumlDark: 'cyborg' };
     await renderDiagramBlock({ lang: 'mermaid', code: 'graph TD' }, 'dark', looks);
-    expect(renderMermaid).toHaveBeenLastCalledWith('graph TD', { theme: 'dark', look: 'neutral-dark' });
+    expect(drawDiagram).toHaveBeenLastCalledWith('mermaid', 'graph TD', { theme: 'dark', look: 'neutral-dark' });
     await renderDiagramBlock({ lang: 'plantuml', code: 'A -> B' }, 'light', looks);
-    expect(renderPlantUml).toHaveBeenLastCalledWith('@startuml\nA -> B\n@enduml', { theme: 'light', look: 'plain' });
+    expect(drawDiagram).toHaveBeenLastCalledWith('plantuml', '@startuml\nA -> B\n@enduml', { theme: 'light', look: 'plain' });
   });
 
   it('a block in its own theme gets that theme’s card; the others the view’s', () => {

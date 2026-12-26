@@ -1,10 +1,10 @@
 /**
  * Sanitizers for markup built from file contents.
  *
- * Everything injected with {@html} that derives from a file (rendered
- * markdown, PlantUML and Mermaid SVG) passes through here first: a document
- * must never be able to run script, because script in this window can call the
- * app's commands. The CSP in tauri.conf.json is the second line of defence.
+ * Everything shown that derives from a file (rendered markdown, PlantUML and
+ * Mermaid SVG) passes through here first: a document must never be able to run
+ * script. The sealed frame it is shown in ($lib/sealed) is the second line of
+ * defence, and the only place where markup is put in a page.
  */
 import DOMPurify, { type Config } from 'dompurify';
 import { DIAGRAM_TOKEN, DIAGRAM_TOKEN_ATTR } from './diagramToken';

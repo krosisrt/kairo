@@ -3,6 +3,8 @@
  *
  * Mermaid pulls in d3/cytoscape/katex, so it is dynamically imported on the
  * first diagram render only — it never touches startup. Mirrors `plantuml.ts`.
+ *
+ * Runs in the drawing window alone (src/engine/main.ts); the app's pages ask through $lib/drawing.
  */
 
 import type { MermaidConfig } from 'mermaid';
@@ -22,7 +24,8 @@ const TREE_VIEW_NEUTRAL_DARK = {
 } as const;
 
 let enginePromise: Promise<typeof import('mermaid').default> | null = null;
-let idSeq = 0;
+/** From a random start: a drawing window made anew must not repeat the ids of drawings still shown. */
+let idSeq = Math.floor(Math.random() * 1e6) * 1000;
 
 async function loadEngine() {
   if (enginePromise) return enginePromise;
@@ -36,7 +39,7 @@ async function loadEngine() {
  * diagram that asks for "forest" keeps it.
  */
 export function mermaidConfig(theme: DiagramTheme, look?: string): MermaidConfig {
-  const base = { startOnLoad: false, securityLevel: 'strict' } as const; // strict: sanitised output, injected with {@html}
+  const base = { startOnLoad: false, securityLevel: 'strict' } as const; // strict: sanitised output, shown in a sealed frame
   if (theme === 'dark' && look === 'neutral-dark') {
     return { ...base, theme: 'base', themeVariables: { ...MERMAID_NEUTRAL_DARK, treeView: { ...TREE_VIEW_NEUTRAL_DARK } } };
   }

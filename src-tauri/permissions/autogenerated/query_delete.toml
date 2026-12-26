@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-query-delete"
+description = "Enables the query_delete command without any pre-configured scope."
+commands.allow = ["query_delete"]
+
+[[permission]]
+identifier = "deny-query-delete"
+description = "Denies the query_delete command without any pre-configured scope."
+commands.deny = ["query_delete"]

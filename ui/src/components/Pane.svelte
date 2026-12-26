@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { keysOf } from '$lib/shortcuts';
   /**
    * One pane of the split view: the family's tab row (theme-kit TabRow, TK9) and the document
    * under it. The tab row does the row's behaviour (pinned group, scrolling, the overflow list,
    * drags); this draws the inside of Kairo's tabs and does what its callbacks ask.
    */
-  import { Eye, Pin } from 'lucide-svelte';
+  import { Eye, Pin } from '$lib/icons';
+  import SessionTab from '$sessions/SessionTab.svelte';
+  import { sessions } from '$sessions/bridge.svelte';
+  import { tabs as records } from '$sessions/tabs.svelte';
   import { editsInPreview, isWorkbook } from '$lib/preview';
   import { TabRow } from '@krosis/theme-kit/svelte';
   import RegexChecker from './regex/RegexChecker.svelte';
@@ -31,7 +35,7 @@
   const tabs = $derived(pane?.tabs ?? []);
   const activeId = $derived(pane?.activeTabId ?? null);
   const activeTab = $derived(tabs.find((t) => t.id === activeId) ?? null);
-  const activePath = $derived(activeTab?.path ?? null);
+  const activePath = $derived(activeTab && !activeTab.session ? activeTab.path : null);
 
   function fileName(path: string): string {
     return path.split('/').pop() ?? path;
@@ -51,7 +55,11 @@
     return parts.pop() ?? '';
   }
 
+  /** What a tab is called: a session's name, a file's. */
+  const label = (t: Tab) => t.session?.title ?? fileName(t.path);
+
   function title(t: Tab): string {
+    if (t.session) return sessions.ui?.tooltip(t.id) ?? t.session.title;
     if (t.path.startsWith('untitled:')) return `${fileName(t.path)} · untitled, not saved yet`;
     if (isRegexChecker(t.path)) return 'Regex Checker';
     return t.path;
@@ -64,12 +72,18 @@
 
   function paneMenu(at: { x: number; y: number }) {
     void showContextMenu([
-      { label: 'Close Pane', accelerator: 'CmdOrCtrl+W', action: () => layout.closePane(paneId) },
+      { label: 'Close Pane', accelerator: keysOf('closeTab'), action: () => layout.closePane(paneId) },
     ], at);
   }
 </script>
 
 {#snippet tabInside(t: Tab)}
+  {#if t.session}
+    <SessionTab id={t.id} session={t.session} pinned={t.pinned} />
+  {:else}{@render fileInside(t)}{/if}
+{/snippet}
+
+{#snippet fileInside(t: Tab)}
   {@const kind = fileKinds.of(t.path)}
   {@const Icon = kindIcon(kind)}
   {#if t.pinned}
@@ -97,27 +111,35 @@
   <span class="list-badge">
     {#if isPreview(t) && !(editsInPreview(t.path) && documents.isDirty(t.path))}<Eye size={11} />{:else if documents.isDirty(t.path)}<span class="dirty-dot" aria-label="Unsaved changes"></span>{:else if t.pinned}<Pin size={10} />{/if}
   </span>
-  <span class="list-name">{fileName(t.path)}</span>
-  <span class="tk-tabrow-list-detail">{parentDir(t.path)}</span>
+  <span class="list-name">{label(t)}</span>
+  <span class="tk-tabrow-list-detail">{t.session && !t.session.file ? (t.session.target ?? '') : parentDir(t.session?.file ?? t.path)}</span>
 {/snippet}
 
+<!-- A session's active tab joins its terminal: the host's own background, and text to read on it. -->
+<div class="row">
 <TabRow
   {paneId}
   {tabs}
   {activeId}
   tab={tabInside}
   {listRow}
-  label={(t) => fileName(t.path)}
+  {label}
   {title}
-  onselect={(t) => layout.selectTab(paneId, t.id)}
+  colour={(t) => records.byId(t.id)?.color ?? null}
+  background={(activeTab?.session && records.byId(activeTab.id)?.bg) || null}
+  onselect={(t) => { layout.selectTab(paneId, t.id); sessions.focus(); }}
   onclose={(t) => void closeTab(paneId, t.id, { autoSave: settings.autoSaveOnBlur })}
   oncontextmenu={(t, at) => void openTabMenu(paneId, t.id, at)}
   onclosepane={closable ? () => layout.closePane(paneId) : undefined}
   onpanemenu={closable ? paneMenu : undefined}
 />
+</div>
 
 <div class="tk-pane-body pane-body">
-  {#if isRegexChecker(activePath)}
+  {#if activeTab?.session}
+    <!-- The sessions' layer shows through (docs/one-app/PLAN.md §2.1; EditorArea lets the pointer pass). -->
+    <div class="session-hole"></div>
+  {:else if isRegexChecker(activePath)}
     <RegexChecker path={activePath!} {settings} />
   {:else}
     <MainPanel
@@ -134,6 +156,9 @@
 </div>
 
 <style>
+  .row {
+    display: contents;
+  }
   .pane-body {
     display: flex;
     overflow: hidden;

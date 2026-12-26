@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-settings"
+description = "Enables the host_settings command without any pre-configured scope."
+commands.allow = ["host_settings"]
+
+[[permission]]
+identifier = "deny-host-settings"
+description = "Denies the host_settings command without any pre-configured scope."
+commands.deny = ["host_settings"]

@@ -1,0 +1,16 @@
+/* What the sessions need beside Kairo's app.css and theme-kit (docs/one-app/PLAN.md, 5.3): colours
+   with a meaning. The interface's tokens are the window's; the terminal's colours are per host
+   (lib/theme.ts). */
+:root {
+  --group-prod: #ef6b6b;
+  --group-staging: #e0a84e;
+  --group-local: #6b6b6b;
+  --rec: #ef8f8f;
+}
+/* Light: darker, to keep contrast. */
+:root[data-theme='light'] {
+  --group-prod: #c43c3c;
+  --group-staging: #9a6a10;
+  --group-local: #8a8a8a;
+  --rec: #c43c3c;
+}

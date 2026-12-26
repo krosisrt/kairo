@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-names"
+description = "Enables the db_names command without any pre-configured scope."
+commands.allow = ["db_names"]
+
+[[permission]]
+identifier = "deny-db-names"
+description = "Denies the db_names command without any pre-configured scope."
+commands.deny = ["db_names"]

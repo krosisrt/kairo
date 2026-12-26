@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-structure"
+description = "Enables the db_structure command without any pre-configured scope."
+commands.allow = ["db_structure"]
+
+[[permission]]
+identifier = "deny-db-structure"
+description = "Denies the db_structure command without any pre-configured scope."
+commands.deny = ["db_structure"]

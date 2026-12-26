@@ -1,8 +1,13 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { Search, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon, Columns3, Sigma, Rows3 } from 'lucide-svelte';
+  import { Search, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon, Columns3, Sigma, Rows3 } from '$lib/icons';
   import { fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
   import Minimap from './Minimap.svelte';
+  import Sealed from '$lib/sealed/Sealed.svelte';
+  import { pagePoint } from '$lib/sealed/frame';
+  import { FAR_FROM, prepareFar } from '$lib/markdown/prepare';
+  import { Kept, byPiece, inSlices } from '$lib/markdown/slices';
+  import '$lib/sealed/document.css';
   import CodeEditor, { type Word } from './CodeEditor.svelte';
   import QuickPick, { type PickItem } from './QuickPick.svelte';
   import type { DecoConfig, Hit } from '$lib/editor/decorations';
@@ -13,10 +18,10 @@
   import { editsInPreview, isJsonLines, isWorkbook, previewKind } from '$lib/preview';
   import { historyOf } from '$lib/table/edit';
   import DiagramMap from './DiagramMap.svelte';
-  import { renderPlantUml, splitPlantUmlPages } from '$lib/plantuml';
-  import { renderMermaid } from '$lib/mermaid';
+  import { splitPlantUmlPages } from '$lib/plantumlPages';
+  import { drawDiagram } from '$lib/drawing';
   import { diagramPng } from '$lib/diagramPng';
-  import { extractDiagramBlocks, renderDiagramBlock, injectDiagramSvgs, blockCards } from '$lib/mdDiagrams';
+  import { extractDiagramBlocks, renderDiagramBlock, injectDiagramSvgs, blockCards, type DiagramBlock } from '$lib/mdDiagrams';
   import { DEFAULT_DIAGRAM_LOOKS, cardStyle, lookFor, ownAppearance, type DiagramLooks } from '$lib/diagramLooks';
   import {
     DIAGRAM_CARD, diagramChoiceFor, hasDiagramOverride, notesAppearance, resolveDiagramTheme, setDiagramChoice,
@@ -43,11 +48,14 @@
   import { PALETTE } from '$lib/palette';
   import {
     saveFileAs as saveTauriFileAs, saveBytesAs, errorMessage, workbookPlace, getFileInfo, openExternal, findDefinitions, fileSymbols, resolvePathHint,
-    confirmOutsideFile, runInTerminal, skeinList, openSkein, SKEIN_DECLINED, type SkeinState, type FileInfo, type Definition, type CodeSymbol, type PathCandidate,
+    confirmOutsideFile, runInTerminal, type RunPlace, type FileInfo, type Definition, type CodeSymbol, type PathCandidate,
   } from '$lib/tauri';
   import { toolHost } from '$lib/toolbox.svelte';
-  import { textToRun, TERMINAL_NAMES, skeinChoices, waitForSkein, type SkeinChoice } from '$lib/runTerminal';
-  import { shellBlocks, addRunButtons } from '$lib/runBlocks';
+  import { textToRun, TERMINAL_NAMES, runChoices, type RunChoice } from '$lib/runTerminal';
+  import { sessions } from '$sessions/bridge.svelte';
+  import { addRunButtons } from '$lib/runBlocks';
+  import { inSight } from '$lib/controls';
+  import { OS, isMac, keysOf, label as keyLabel, shortcut, withKey } from '$lib/shortcuts';
   import type { TraceLink } from '$lib/editor/traceLinks';
   import { codeNav, unindexedType, type EditorAction, type FileSymbolEntry, type Place } from '$lib/codeNav.svelte';
   import { omnibox } from '$lib/omnibox.svelte';
@@ -224,12 +232,28 @@
     if (forcePreview && !isTable && !renderer) void import('$lib/render').then((m) => (renderer = m));
   });
 
-  const mdBaseHtml = $derived(
-    isMarp
-      ? (marpOut?.html ?? '')
-      : mdExtract.source && renderer ? (renderer.marked(mdExtract.source) as string) : ''
+  // The document's HTML in pieces ($lib/markdown/pieces). A long one is prepared in a worker; until its
+  // answer comes, the view keeps what it shows.
+  type Shown = import('$lib/markdown/pieces').Prepared & { path: string | null; blocks: DiagramBlock[] };
+  const NOTHING: Shown = { path: null, blocks: [], pieces: [], shell: [] };
+  const isLong = $derived(mdExtract.source.length >= FAR_FROM);
+  const near = $derived<Shown | null>(
+    mdExtract.source && renderer && !isLong ? { path: shownPath, blocks: mdExtract.blocks, ...renderer.renderPieces(mdExtract.source) } : null,
   );
+  let far = $state.raw<Shown>(NOTHING);
+  $effect(() => {
+    if (!isLong) { far = near ?? NOTHING; return; }
+    const { source, blocks } = mdExtract;
+    const path = shownPath;
+    let old = false;
+    void prepareFar(source).then((p) => { if (!old) far = { path, blocks, ...p }; });
+    return () => { old = true; };
+  });
+  const prepared = $derived(near ?? (isLong && far.path === shownPath ? far : NOTHING));
+  const basePieces = $derived(isMarp ? [marpOut?.html ?? ''] : prepared.pieces);
   let mdDiagrams = $state<(string | Error | null)[]>([]);
+  /** The diagrams' own text: typing around them does not draw them again. */
+  const blocksKey = $derived(JSON.stringify(isMarp ? (marpOut?.blocks ?? []) : prepared.blocks));
 
   // ── Diagrams in light or dark (OCU-31; lib/diagramTheme.svelte.ts) ──
   // The view's own choice (until the app quits), else Settings › Appearance; "follow" is what
@@ -245,7 +269,7 @@
     isDiagramPreview ? (ownAppearance(isPuml ? 'plantuml' : 'mermaid', renderSource) ?? diagramTheme) : diagramTheme,
   );
   const diagramCardStyle = $derived(cardStyle(previewCard));
-  const showsDiagrams = $derived(isDiagramPreview || (isDocPreview && !isMarp && mdExtract.blocks.length > 0));
+  const showsDiagrams = $derived(isDiagramPreview || (isDocPreview && !isMarp && prepared.blocks.length > 0));
 
   /** The header's sun or moon: this view's diagrams in light or dark, or following the notes. */
   function chooseDiagramTheme(e: MouseEvent) {
@@ -262,31 +286,30 @@
   }
 
   $effect(() => {
-    const blocks = isMarp ? (marpOut?.blocks ?? []) : mdExtract.blocks;
+    const blocks: DiagramBlock[] = JSON.parse(blocksKey);
     if (!blocks.length) { mdDiagrams = []; return; }
     const theme = isMarp ? 'light' : diagramTheme;
     const looks = diagramLooks;
-    let cancelled = false;
+    const stop = new AbortController();
     const id = setTimeout(async () => {
       const results = await Promise.all(
         blocks.map(b =>
-          renderDiagramBlock(b, theme, looks)
+          renderDiagramBlock(b, theme, looks, stop.signal)
             .then(svg => svg as string | Error)
             .catch(e => (e instanceof Error ? e : new Error(String(e))))
         )
       );
-      if (!cancelled) mdDiagrams = results;
+      if (!stop.signal.aborted) mdDiagrams = results;
     }, 250);
-    return () => { cancelled = true; clearTimeout(id); };
+    return () => { stop.abort(); clearTimeout(id); };
   });
 
-  const renderedHtml = $derived(
-    mdBaseHtml
-      ? injectDiagramSvgs(mdBaseHtml, mdDiagrams, { zoomable: !isMarp, cards: isMarp ? undefined : blockCards(mdExtract.blocks, diagramTheme) })
-      : ''
-  );
+  const renderedPieces = $derived.by(() => {
+    const how = { zoomable: !isMarp, cards: isMarp ? undefined : blockCards(prepared.blocks, diagramTheme) };
+    return basePieces.map((p) => (p.includes('data-diagram=') ? injectDiagramSvgs(p, mdDiagrams, how) : p));
+  });
 
-  // A diagram opened large over the preview (its ⤢ button); `block` indexes mdExtract.blocks.
+  // A diagram opened large over the preview (its ⤢ button); `block` indexes prepared.blocks.
   let zoomed = $state<{ svg: string; width: string; scale: number; block: number; card: string } | null>(null);
   let zoomEl: HTMLDivElement | undefined = $state();
   $effect(() => { zoomEl?.focus(); });
@@ -305,6 +328,14 @@
         : '',
     };
   }
+  /** The room it takes at its scale: the frame it is in does not grow with what it holds. */
+  const zoomedSize = $derived.by(() => {
+    const w = parseFloat(zoomed?.width ?? '');
+    const box = zoomed?.svg.match(/<svg\b[^>]*?viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+    if (!zoomed || !(w > 0) || !box) return 'width: 70vw; height: 60vh';
+    const at = (n: number) => Math.ceil(n * zoomed!.scale) + 32; // .diagram-zoom-body's padding
+    return `width: ${at(w)}px; height: ${at((w * Number(box[2])) / Number(box[1]))}px`;
+  });
   function zoomBy(step: number) {
     if (zoomed) zoomed.scale = Math.min(4, Math.max(0.5, Math.round((zoomed.scale + step) * 100) / 100));
   }
@@ -314,7 +345,7 @@
 
   // One diagram of a rendered document (markdown or a Marp deck), by its block
   // index (data-block): exported from the zoom view or its right-click menu.
-  const docBlocks = () => (isMarp ? (marpOut?.blocks ?? []) : mdExtract.blocks);
+  const docBlocks = () => (isMarp ? (marpOut?.blocks ?? []) : prepared.blocks);
   /** "notes-diagram2.svg": the diagram's place among the document's diagrams. */
   const blockExportPath = (ext: string, block: number) =>
     exportPath(ext, `-diagram${Number.isInteger(block) ? block + 1 : ''}`);
@@ -346,10 +377,23 @@
       { label: 'Export SVG…', action: () => void exportBlockSvg(svg, block) },
       { label: 'Export PNG…', action: () => void exportBlockPng(svg, block) },
     );
-    void showContextMenu(entries, { x: e.clientX, y: e.clientY });
+    void showContextMenu(entries, pagePoint(e));
   }
   // What is actually injected: a document must never run script (see $lib/sanitize).
-  const safeRenderedHtml = $derived(renderedHtml && renderer ? renderer.sanitizeHtml(renderedHtml) : '');
+  // Piece by piece, in slices when there are many; a document just opened is shown as they come, one
+  // that is already on screen changes when all are done.
+  let cleaned = $state.raw<{ path: string | null; pieces: string[] }>({ path: null, pieces: [] });
+  const keptClean = new Kept();
+  $effect(() => {
+    const r = renderer;
+    if (!isDocPreview || !r) { cleaned = { path: null, pieces: [] }; return; }
+    const path = shownPath;
+    const fresh = untrack(() => cleaned.path !== path || !cleaned.pieces.length);
+    const show = (pieces: string[]) => { cleaned = { path, pieces }; };
+    return inSlices(renderedPieces, (p) => keptClean.get(p, () => r.sanitizeHtml(p)),
+      (all) => { keptClean.turn(); show(all); }, fresh ? show : undefined).stop;
+  });
+  const safePieces = $derived(isDocPreview && cleaned.path === shownPath ? cleaned.pieces : []);
 
   // Standalone Mermaid files (.mmd / .mermaid)
   let mermaidSvg   = $state<string | null>(null);
@@ -360,13 +404,13 @@
     const src = renderSource;
     const theme = diagramTheme;
     const look = lookFor(diagramLooks, 'mermaid', theme);
-    let cancelled = false;
+    const stop = new AbortController();
     const id = setTimeout(() => {
-      renderMermaid(src, { theme, look })
-        .then(svg => { if (!cancelled) { mermaidSvg = svg; mermaidError = null; } })
-        .catch(e  => { if (!cancelled) mermaidError = String(e?.message ?? e); });
+      drawDiagram('mermaid', src, { theme, look, signal: stop.signal })
+        .then(svg => { if (!stop.signal.aborted) { mermaidSvg = svg; mermaidError = null; } })
+        .catch(e  => { if (!stop.signal.aborted) mermaidError = String(e?.message ?? e); });
     }, 250);
-    return () => { cancelled = true; clearTimeout(id); };
+    return () => { stop.abort(); clearTimeout(id); };
   });
 
   // PlantUML render — lazy, debounced, keeps previous SVG visible while re-rendering.
@@ -388,14 +432,14 @@
     const src = pumlPages[Math.min(pumlPage, pumlPages.length - 1)] ?? renderSource;
     const theme = diagramTheme;
     const look = lookFor(diagramLooks, 'plantuml', theme);
-    let cancelled = false;
+    const stop = new AbortController();
     pumlRendering = true;
     const id = setTimeout(() => {
-      renderPlantUml(src, { theme, look })
-        .then(svg => { if (!cancelled) { pumlSvg = svg; pumlError = null; pumlRendering = false; } })
-        .catch(e  => { if (!cancelled) { pumlError = String(e?.message ?? e); pumlRendering = false; } });
+      drawDiagram('plantuml', src, { theme, look, signal: stop.signal })
+        .then(svg => { if (!stop.signal.aborted) { pumlSvg = svg; pumlError = null; pumlRendering = false; } })
+        .catch(e  => { if (!stop.signal.aborted) { pumlError = String(e?.message ?? e); pumlRendering = false; } });
     }, 250);
-    return () => { cancelled = true; clearTimeout(id); };
+    return () => { stop.abort(); clearTimeout(id); };
   });
 
   // Both diagram engines feed one view; these collapse the two sets of state so
@@ -403,6 +447,11 @@
   const previewSvg   = $derived(isPuml ? pumlSvg : isMermaid ? mermaidSvg : null);
   const safeSvg      = $derived(previewSvg && renderer ? renderer.sanitizeSvg(previewSvg) : null);
   const previewError = $derived(isPuml ? pumlError : isMermaid ? mermaidError : null);
+  const diagramHtml  = $derived(
+    previewError ? `<pre class="puml-error selectable">${escHtml(previewError)}</pre>`
+      : safeSvg ? `<div class="puml-svg selectable">${safeSvg}</div>`
+      : '<div class="puml-msg">Rendering diagram…</div>',
+  );
 
   // The language: for the editor's grammar, and for the details drawer. From the
   // extension, else sniffed from the text (.conf, .txt, no extension at all).
@@ -576,8 +625,9 @@
   );
   /** Markdown preview: drop the 780px prose measure and use the full column. */
   let fullWidth    = $state(false);
-  let mdViewEl: HTMLDivElement | undefined = $state();
-  let diagramViewEl: HTMLDivElement | undefined = $state();
+  // The document's element, in its sealed frame ($lib/sealed).
+  let mdViewEl = $state.raw<HTMLElement | undefined>();
+  let diagramViewEl = $state.raw<HTMLElement | undefined>();
   let findBar = $state<ReturnType<typeof FindBar> | undefined>();
   /** The find bar's replace row is open, and what it replaces with (kept across documents). */
   let showReplace = $state(false);
@@ -618,10 +668,14 @@
   // `## ` prefix, a link's URL, a fence's language tag).
   // Gated on there being terms: without it every keystroke in the source pane
   // would walk the whole rendered document twice for nothing.
-  const docCharMap = $derived(
-    isDocPreview && hasTerms && safeRenderedHtml ? buildCharMap(safeRenderedHtml) : []
-  );
-  const docText    = $derived(docCharMap.length ? decodeFromMap(safeRenderedHtml, docCharMap) : '');
+  const keptText = new Kept();
+  const docTexts = $derived.by(() => {
+    if (!hasTerms) return [];
+    const texts = safePieces.map((p) => keptText.get(p, () => decodeFromMap(p, buildCharMap(p))));
+    keptText.turn();
+    return texts;
+  });
+  const docText    = $derived(docTexts.join(''));
   const docHits    = $derived(isDocPreview ? findRanges(docText, activeMatcher) : []);
 
   let currentMatchIdx = $state(0);
@@ -687,12 +741,20 @@
   // The source editor scrolls to its own current hit. The markdown preview has
   // no line numbers to compute from: the hit is marked in the HTML, so scroll
   // to the mark itself.
+  let scrolledToHit = '';
   $effect(() => {
-    if (!isDocPreview || docHits.length === 0) return;
-    void currentMatchIdx;
-    void previewHtml;
+    const hit = isDocPreview ? docHits[currentMatchIdx] : undefined;
+    if (!hit) { scrolledToHit = ''; return; }
+    void shownParts;
+    if (!shownWhole) return;
+    // Once for each hit: a long document's marks arrive in parts, and nothing pulls the reader back.
+    const key = `${docQuery}\n${query}\n${currentMatchIdx}\n${hit.start}`;
+    if (key === scrolledToHit) return;
     tick().then(() => {
-      docRoot()?.querySelector('.find-hit.current')?.scrollIntoView({ block: 'center' });
+      const mark = docRoot()?.querySelector('.find-hit.current');
+      if (!mark) return;
+      scrolledToHit = key;
+      mark.scrollIntoView({ block: 'center' });
     });
   });
 
@@ -803,10 +865,11 @@
   // Built from the rendered DOM rather than by scanning the markdown: setext
   // headings, embedded HTML and inline code inside a title all come out right,
   // and it yields the element to scroll to for free. Ids are (re)assigned after
-  // every render because {@html} replaces the nodes wholesale.
+  // every change, as the nodes of what changed are new.
   $effect(() => {
     if (!isDocPreview) { outline = []; headingEls = []; return; }
-    void previewHtml;
+    void previewPieces;
+    void shownParts;
     const el = mdViewEl;
     if (!el) return;
     // A deck's outline is its slides, titled by their first heading.
@@ -828,7 +891,7 @@
         return;
       }
       const hs = Array.from(el.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'));
-      hs.forEach((h, i) => { if (!h.id) h.id = `kh-${i}`; });
+      hs.forEach((h, i) => { if (!h.id || /^kh-\d+$/.test(h.id)) h.id = `kh-${i}`; });
       headingEls = hs;
       outline = hs
         .map(h => ({ id: h.id, level: Number(h.tagName[1]) || 1, text: h.textContent?.trim() ?? '' }))
@@ -932,7 +995,7 @@
       { label: 'Copy SVG', action: () => void writeText(svg).catch((err) => flash(`Couldn't copy: ${errorMessage(err)}`)) },
       { label: 'Export SVG…', action: () => void exportDiagramSvg() },
       { label: 'Export PNG…', action: () => void exportDiagramPng() },
-    ], { x: e.clientX, y: e.clientY });
+    ], pagePoint(e));
   }
 
   /**
@@ -987,7 +1050,11 @@ body { margin: 0; background: #fff; color: #1a1a1e; }
 
   /** Standalone HTML of the rendered document — styles inlined, app not needed. */
   async function exportRenderedHtml() {
-    if (!filePath || !safeRenderedHtml) return;
+    const r = renderer;
+    if (!filePath || !r || !renderedPieces.length) return;
+    const safe = renderedPieces.map((p) => r.sanitizeHtml(p))
+      .join('');
+    if (!safe) return;
     // A deck exports as its slides with Marp's CSS; images keep their relative paths.
     const mod = marpMod;
     const deck = isMarp && mod && marpOut;
@@ -995,7 +1062,7 @@ body { margin: 0; background: #fff; color: #1a1a1e; }
     const card = `.md-diagram { background: var(--diagram-card, ${DIAGRAM_CARD[diagramTheme].card}); padding: 14px; border-radius: 6px; margin: 1em 0; overflow-x: auto; }`;
     const css = deck ? mod.cssForStyleTag(mod.MARP_PAGE_CSS + '\n' + deck.css) : `${EXPORT_CSS}\n${card}`;
     // The diagrams' zoom buttons only work inside the app.
-    const html = safeRenderedHtml.replace(/<button[^>]*class="md-diagram-zoom"[^>]*>[^<]*<\/button>/g, '');
+    const html = safe.replace(/<button[^>]*class="md-diagram-zoom"[^>]*>[^<]*<\/button>/g, '');
     const body = deck ? html : `<article class="doc">\n${html}\n</article>`;
     const doc = `<!doctype html>
 <html lang="en">
@@ -1060,7 +1127,7 @@ ${body}
     const origin = e.composedPath()[0] as Element | null;
     const zoomButton = origin?.closest?.('.md-diagram-zoom');
     if (zoomButton && e.type === 'click') { openZoom(zoomButton); return; }
-    const a = origin?.closest?.('a');
+    const a = origin?.closest?.('a, area');
     if (!a) return;
     e.preventDefault();
     const target = resolveLink(a.getAttribute('href') ?? a.getAttribute('xlink:href'), filePath);
@@ -1206,19 +1273,20 @@ ${body}
   }
 
   /**
-   * Run `text` in the terminal of Settings › Run in, or at `skein` (a place in
-   * Skein chosen from Run in Skein), asking first for more than one line.
+   * Run `text` in the terminal of Settings › Run in, or at `place` (chosen from
+   * Run In), asking first for more than one line. From ▶ it always asks: a document can put the
+   * button under anything (`marked`).
    */
-  async function runText(text: string, skein?: SkeinChoice) {
-    const name = skein ? 'Skein' : (TERMINAL_NAMES[settings.runTerminal] ?? 'Terminal');
+  async function runText(text: string, place?: RunPlace, marked = false) {
+    const terminal = place ? 'app' : settings.runIn;
+    const name = TERMINAL_NAMES[terminal] ?? 'Terminal';
     const lines = text.split('\n').length;
-    if (lines > 1 && settings.runConfirmMultiline) {
-      const preview = text.length > 1200 ? text.slice(0, 1200) + '\n…' : text;
-      const choice = await dialog.choose(`Run ${lines} lines in ${name}?`, [
+    if (marked || (lines > 1 && settings.runConfirmMultiline)) {
+      const choice = await dialog.choose(`Run ${lines > 1 ? `${lines} lines` : 'this'} in ${name}?`, [
         { label: 'Run', value: 'run', primary: true },
-        { label: 'Always Run', value: 'always' },
+        ...(marked ? [] : [{ label: 'Always Run', value: 'always' }]),
         { label: 'Cancel', value: 'cancel', cancel: true },
-      ], preview);
+      ], inSight(text));
       if (choice === 'cancel') return;
       if (choice === 'always') toolHost.updateSettings?.({ runConfirmMultiline: false });
     }
@@ -1226,99 +1294,53 @@ ${body}
       await runInTerminal({
         text,
         path: shownPath && !isUntitled(shownPath) ? shownPath : null,
-        terminal: skein ? 'skein' : settings.runTerminal,
+        terminal,
         tab: settings.runInTab,
         start_in: settings.runStartIn,
-        skein: skein?.target ?? null,
+        place: place ?? null,
       });
     } catch (e) {
-      // Said no in Skein's own sheet: nothing to tell.
-      if (String(e) === SKEIN_DECLINED) return;
-      await dialog.alert(`Couldn’t run it in ${name}`, String(e));
+      const why = String(e);
+      await dialog.alert(`Couldn’t run it in ${name}`, why[0].toUpperCase() + why.slice(1));
     }
   }
 
-  // ── Run in Skein ────────────────────────────────────────────────────────────
-  /** When Skein was last found missing: not looked for again for a minute. */
-  let skeinMissingAt = 0;
-
-  /** Skein's state, or null when it isn't installed (or doesn't answer in `waitMs`). */
-  async function skeinNow(waitMs: number): Promise<SkeinState | null> {
-    if (skeinMissingAt && Date.now() - skeinMissingAt < 60_000) return null;
-    const s = await Promise.race([
-      skeinList().catch(() => null),
-      new Promise<null>((r) => setTimeout(() => r(null), waitMs)),
-    ]);
-    skeinMissingAt = s && !s.installed ? Date.now() : 0;
-    return s?.installed ? s : null;
+  // ── Run In: a new tab here, one on a host, or an open one ─────────────────────
+  /** Where text can run now. The hosts are read when they are asked for (they change). */
+  async function runPlaces(): Promise<RunChoice[]> {
+    const { hosts, hasTerminal } = await import('$sessions/hosts.svelte');
+    if (!sessions.ui || !hosts.loaded) await hosts.load();
+    return runChoices(hosts.list.hosts.filter((h) => hasTerminal(h.kind)), sessions.ui?.openTabs() ?? []);
   }
 
-  /**
-   * Open Skein. With `text`, wait until Skein says it's running, then run the
-   * text in a new local tab, as Run in Skein › New Local Tab would.
-   */
-  async function startSkein(text = '') {
-    try {
-      await openSkein();
-    } catch (e) {
-      await dialog.alert('Couldn’t open Skein', String(e));
-      return;
-    }
-    if (!text) return;
-    const state = await waitForSkein(skeinList);
-    if (!state) {
-      await dialog.alert('Skein didn’t start', 'It wasn’t running after 20 seconds. Once it’s open, run this again.');
-      return;
-    }
-    skeinMissingAt = 0;
-    await runText(text, skeinChoices(state)[0]);
-  }
-
-  /** The right-click menu's Run in Skein ▸: where to run `text`. */
-  function skeinSubmenu(state: SkeinState, text: string): MenuEntry[] {
-    if (!state.running) {
-      return [{ label: text ? 'Open Skein and Run' : 'Open Skein', action: () => void startSkein(text) }];
-    }
+  /** The right-click menu's Run In ▸. */
+  function runSubmenu(choices: RunChoice[], text: string): MenuEntry[] {
     const entries: MenuEntry[] = [];
     let kind = '';
-    for (const c of skeinChoices(state)) {
+    for (const c of choices) {
       if (kind && c.kind !== kind) entries.push('separator');
       kind = c.kind;
       const label = c.description ? `${c.label} — ${c.description}` : c.label;
-      entries.push({ label, enabled: !!text, action: () => void runText(text, c) });
+      entries.push({ label, enabled: !!text, action: () => void runText(text, c.place) });
     }
     return entries;
   }
 
-  /** Tools › Run in Skein…: pick where in Skein, then run the selection or line. */
-  async function runInSkeinPicked() {
+  /** Tools › Run In…: pick where, then run the selection or line. */
+  async function runWherePicked() {
     const text = textToRun(codeEditor?.selection() ?? null);
     if (!text) {
       await dialog.alert('Nothing to run', 'Select the commands to run, or put the cursor on a line that has one.');
       return;
     }
-    skeinMissingAt = 0;
-    const state = await skeinNow(4000);
-    if (!state) {
-      await dialog.alert('Skein isn’t installed', 'Run in Skein runs the text in Skein, the terminal app. Install it, then try again.');
-      return;
-    }
-    if (!state.running) {
-      const choice = await dialog.choose('Skein isn’t running', [
-        { label: 'Open Skein and Run', value: 'open', primary: true },
-        { label: 'Cancel', value: 'cancel', cancel: true },
-      ], state.error ?? 'Kairo opens Skein, then runs this in a new local tab.');
-      if (choice === 'open') await startSkein(text);
-      return;
-    }
-    const choices = skeinChoices(state);
+    const choices = await runPlaces().catch(() => runChoices([], []));
     picker = {
-      title: 'Run in Skein',
+      title: 'Run In',
       items: choices.map((c) => ({ label: c.label, description: c.description })),
       places: [],
       filter: true,
-      placeholder: 'Where to run it (Skein asks first for a host or an open tab)',
-      onPick: (i) => void runText(text, choices[i]),
+      placeholder: 'Where to run it (Kairo asks first for a host or an open tab)',
+      onPick: (i) => void runText(text, choices[i].place),
     };
   }
 
@@ -1329,11 +1351,11 @@ ${body}
     // Read now, not when the item runs (see runSelectionInTerminal).
     const toRun = textToRun(codeEditor?.selection() ?? null);
     const clip = codeEditor?.clipSelection() ?? null;
-    // Skein's hosts and tabs, now (they change); a menu that waits shows late. A right-click
+    // The hosts and open tabs, now (they change); a menu that waits shows late. A right-click
     // also reaches the window while another app is in front: bring it forward, or the system's
     // Paste (and the keys typed after any item) would go to that other app.
-    const [skein] = await Promise.all([
-      skeinNow(700),
+    const [places] = await Promise.all([
+      Promise.race([runPlaces(), new Promise<null>((r) => setTimeout(() => r(null), 700))]).catch(() => null),
       document.hasFocus() ? null : getCurrentWindow().setFocus().catch(() => {}),
     ]);
     const entries: MenuEntry[] = [];
@@ -1370,9 +1392,9 @@ ${body}
       ...addMenus(),
       'separator',
       ...(toolbox?.contextEntries() ?? []),
-      { label: runLabel(), accelerator: 'Ctrl+CmdOrCtrl+Enter', enabled: !!toRun,
+      { label: runLabel(), accelerator: keysOf('runInTerminal'), enabled: !!toRun,
         action: () => void runSelectionInTerminal(toRun) },
-      ...(skein ? [{ label: 'Run in Skein', enabled: !!toRun || !skein.running, submenu: skeinSubmenu(skein, toRun) }] : []),
+      { label: 'Run In', enabled: !!toRun, submenu: runSubmenu(places ?? runChoices([], []), toRun) },
       'separator',
       ...(followable ? [{ label: following ? 'Stop Following' : 'Follow (tail -f)', action: () => void toggleFollow() }] : []),
     );
@@ -1577,7 +1599,7 @@ ${body}
         else if (action === 'toggleInvisibles') toolbox?.toggleInvisibles();
         else if (action === 'regexChecker') toolbox?.openRegexChecker();
         else if (action === 'runInTerminal') void runSelectionInTerminal();
-        else if (action === 'runInSkein') void runInSkeinPicked();
+        else if (action === 'runWhere') void runWherePicked();
       },
       lineCount: () => codeEditor?.lineCount() ?? 0,
       symbols: symbolEntries,
@@ -1591,7 +1613,7 @@ ${body}
   // ⌃⌘↩ in the editor. The menu item carries the same key, but on macOS the key
   // never reached it from the page. Capture phase, before the editor's own keys.
   function handleKeydownCapture(e: KeyboardEvent) {
-    if (e.key !== 'Enter' || !e.ctrlKey || !e.metaKey || e.altKey || e.shiftKey) return;
+    if (OS !== 'mac' || shortcut(e, OS, 'panel', 'editor') !== 'runInTerminal') return;
     if (!codeEditor || forcePreview || !(e.target as Element | null)?.closest?.('.cm-editor')) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1602,57 +1624,23 @@ ${body}
   function handleKeydown(e: KeyboardEvent) {
     // Taken by the editor already (⌥⌘0 folds all; it isn't also "reset zoom").
     if (e.defaultPrevented) return;
-    if (e.metaKey && (e.key === '+' || e.key === '=' || e.key === 'Add')) {
+    const id = shortcut(e, OS, 'panel');
+    const act: (() => void) | undefined =
+      id === 'zoomIn' ? () => adjustZoom(1)
+      : id === 'zoomOut' ? () => adjustZoom(-1)
+      : id === 'zoomReset' ? resetZoom
+      : id === 'saveAs' ? () => void saveAs()
+      : id === 'save' ? () => void saveFile()
+      : id === 'tools' && !forcePreview ? () => toolbox?.openPalette()
+      : id === 'inspect' && !forcePreview ? () => toolbox?.inspect()
+      : id === 'findReplace' ? () => openFind(true)
+      : id === 'find' ? () => openFind(false)
+      : undefined;
+    if (act) {
       e.preventDefault();
-      adjustZoom(1);
-      return;
-    }
-    if (e.metaKey && (e.key === '-' || e.key === '_' || e.key === 'Subtract')) {
-      e.preventDefault();
-      adjustZoom(-1);
-      return;
-    }
-    if (e.metaKey && e.key === '0') {
-      e.preventDefault();
-      resetZoom();
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'S') {
-      e.preventDefault();
-      saveAs();
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && e.key === 's') {
-      e.preventDefault();
-      saveFile();
-      return;
-    }
-    // The toolbox: ⇧⌘P lists every tool, ⌘I inspects the value at the cursor.
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyP' && !forcePreview) {
-      e.preventDefault();
+      // With a document open ⌘F is its own: the header's field must not take it as well.
       e.stopPropagation();
-      toolbox?.openPalette();
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'KeyI' && !forcePreview) {
-      e.preventDefault();
-      e.stopPropagation();
-      toolbox?.inspect();
-      return;
-    }
-    // ⌥⌘F: find and replace. Checked by key position: ⌥ turns the F into ƒ on a Mac.
-    if ((e.metaKey || e.ctrlKey) && e.altKey && !e.shiftKey && e.code === 'KeyF') {
-      e.preventDefault();
-      e.stopPropagation();
-      openFind(true);
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
-      e.preventDefault();
-      // Don't let the window-level file search (SearchInput) also grab focus:
-      // with a document open ⌘F means find-in-file. ⌘/ still reaches it.
-      e.stopPropagation();
-      openFind(false);
+      act();
       return;
     }
     if (e.key === 'Escape' && showDocSearch) closeFind();
@@ -1683,7 +1671,7 @@ ${body}
       }
     }
 
-    if (e.altKey && (e.code === 'Space' || e.key === '\u00a0')) {
+    if (shortcut(e, OS, 'panel') === 'pinHighlight') {
       if (!settings.onTheFlyHighlight) return;
       e.preventDefault();
       togglePinnedHighlight();
@@ -1704,7 +1692,8 @@ ${body}
   function selectedText(): string {
     const s = codeEditor?.selectedText();
     if (s) return s;
-    return window.getSelection()?.toString().trim() ?? '';
+    const inFrame = (mdViewEl ?? diagramViewEl)?.ownerDocument.getSelection()?.toString().trim();
+    return inFrame || (window.getSelection()?.toString().trim() ?? '');
   }
 
   function togglePinnedHighlight(text = selectedText()) {
@@ -1766,59 +1755,74 @@ ${body}
   /**
    * Rendered markdown with the pinned highlights and the search hits marked in.
    *
-   * Hit offsets are found against `renderedHtml`, and the pinned pass only ever
+   * Hit offsets are found against the pieces' text, and the pinned pass only ever
    * inserts *tags* — which buildCharMap skips — so the offsets stay valid
    * against the marked-up html and the two passes compose.
    */
-  const previewHtml = $derived.by(() => {
-    if (!isDocPreview) return '';
-    let html = injectPinnedHighlights(safeRenderedHtml);
-    if (docHits.length) {
-      html = wrapRanges(html, buildCharMap(html), docHits.map((h, i) => ({
-        start: h.start, end: h.end, open: i === currentMatchIdx ? FIND_MARK_CUR : FIND_MARK,
-      })));
-    }
-    // The marks are spliced in as text, which assumes no `>` inside an
-    // attribute value; sanitizing again guarantees a splice can't go live.
-    if (html !== safeRenderedHtml) html = renderer?.sanitizeHtml(html) ?? '';
-    // Local images last: their blob: URLs are the app's own, and the sanitizer
-    // (which allows no blob: links) would strip them.
-    return rewriteLocalImages(html, filePath, localImages.get);
+  const keptMarked = new Kept();
+  const previewPieces = $derived.by(() => {
+    const r = renderer;
+    if (!safePieces.length || !r) return [];
+    const hits = byPiece(docHits.length ? docTexts.map((t) => t.length) : [], docHits.map((h, i) => ({
+      start: h.start, end: h.end, open: i === currentMatchIdx ? FIND_MARK_CUR : FIND_MARK,
+    })));
+    const pins = settings.onTheFlyHighlight ? JSON.stringify([...pinnedHighlights]) : '';
+    const out = safePieces.map((safe, i) => {
+      const here = hits[i] ?? [];
+      const marked = !here.length && pins.length < 3 ? safe : keptMarked.get(`${pins}\n${JSON.stringify(here)}\n${safe}`, () => {
+        let html = injectPinnedHighlights(safe);
+        if (here.length) html = wrapRanges(html, buildCharMap(html), here);
+        // The marks are spliced in as text, which assumes no `>` inside an
+        // attribute value; sanitizing again guarantees a splice can't go live.
+        return html === safe ? safe : r.sanitizeHtml(html);
+      });
+      // Local images last: their blob: URLs are the app's own, and the sanitizer
+      // (which allows no blob: links) would strip them.
+      return rewriteLocalImages(marked, filePath, localImages.get);
+    });
+    keptMarked.turn();
+    return out;
   });
+  /** Counts the times the view got new nodes: what works on them runs again. */
+  let shownParts = $state(0);
+  /** All of them are in. */
+  let shownWhole = $state(false);
 
   // ▶ on the preview's shell code blocks (see $lib/runBlocks). What each runs
-  // comes from the Markdown source; the buttons go on after every render,
-  // because {@html} replaces the nodes wholesale.
-  const runnable = $derived.by(() => {
-    if (!isDocPreview || isMarp || !renderer || !/^\s*(```|~~~)/m.test(mdExtract.source)) return [];
-    const { marked } = renderer;
-    return shellBlocks(marked.lexer(mdExtract.source), (t, cb) => marked.walkTokens(t, cb));
-  });
+  // comes from the Markdown source; the buttons go on after every change.
+  const runnable = $derived(isDocPreview && !isMarp ? prepared.shell : []);
 
   $effect(() => {
-    void previewHtml;
+    void shownParts;
     const blocks = runnable;
     const el = mdViewEl;
     if (!el || !blocks.length) return;
-    const title = `Run in ${TERMINAL_NAMES[settings.runTerminal] ?? 'Terminal'}`;
+    const title = `Run in ${TERMINAL_NAMES[settings.runIn] ?? 'Terminal'}`;
     let cancelled = false;
     tick().then(() => {
-      if (!cancelled) addRunButtons(el, blocks, title, (text) => void runText(text));
+      if (!cancelled) addRunButtons(el, blocks, title, (text) => void runText(text, undefined, true));
     });
     return () => { cancelled = true; };
   });
 
   // Fetch the local images the document shows (see $lib/localImages).
   $effect(() => {
-    if (!isDocPreview || !safeRenderedHtml) return;
-    for (const p of localImageRefs(safeRenderedHtml, filePath)) localImages.load(p);
+    for (const piece of safePieces) for (const p of localImageRefs(piece, filePath)) localImages.load(p);
   });
 
   // ---------------------------------------------------------------------------
   // Marp deck view — a shadow root, so the deck's theme and <style> rules can't
   // reach the app (and the app's prose styles don't reach the slides).
   // ---------------------------------------------------------------------------
-  let marpHostEl: HTMLDivElement | undefined = $state();
+  let marpHostEl = $state.raw<HTMLElement | undefined>();
+  $effect(() => {
+    const view = mdViewEl;
+    if (!view || !isMarp) { marpHostEl = undefined; return; }
+    const host = view.ownerDocument.createElement('div');
+    host.className = 'marp-host';
+    view.replaceChildren(host);
+    marpHostEl = host;
+  });
   let marpRoot = $state.raw<ShadowRoot | null>(null);
   /** WebKit's slide-scaling fix, re-applied after each render (see $lib/marp). */
   let slideFix: import('$lib/marp').SlideFix | null = null;
@@ -1828,7 +1832,7 @@ ${body}
     const mod = marpMod;
     if (!host || !mod) { marpRoot = null; return; }
     const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-    root.replaceChildren(document.createElement('style'), document.createElement('div'));
+    root.replaceChildren(host.ownerDocument.createElement('style'), host.ownerDocument.createElement('div'));
     marpRoot = root;
     slideFix = mod.fixSlides(root);
     return () => { slideFix?.stop(); slideFix = null; marpRoot = null; };
@@ -1846,7 +1850,7 @@ ${body}
   $effect(() => {
     const root = marpRoot;
     if (!root) return;
-    (root.lastChild as HTMLElement).innerHTML = previewHtml;
+    (root.lastChild as HTMLElement).innerHTML = previewPieces.join('');
     slideFix?.refresh();
   });
 
@@ -1999,6 +2003,7 @@ ${body}
     <div class="placeholder tk-empty">
       <Search size={32} strokeWidth={1.5} />
       <p>Select a file to preview it here.</p>
+      <button class="tk-btn" onclick={() => sessions.newTerminal()}>New Terminal</button>
     </div>
 
   {:else if isLoading}
@@ -2055,13 +2060,13 @@ ${body}
         <!-- Save / Save As belong to the editable buffer, which the source view
              and a CSV's table have; another preview offers an export of what it renders instead. -->
         {#if canSave && isEditedHere && !readOnly}
-          <button class="tk-icon-btn tk-small" onclick={saveFile} title="Save (⌘S)">
+          <button class="tk-icon-btn tk-small" onclick={saveFile} title={withKey('Save', 'save')}>
             <Save size={14} />
           </button>
         {/if}
 
         {#if filePath && isEditedHere && !readOnly}
-          <button class="tk-icon-btn tk-small" onclick={saveAs} title="Save As… (⌘⇧S)">
+          <button class="tk-icon-btn tk-small" onclick={saveAs} title={withKey('Save As…', 'saveAs')}>
             <SaveAll size={14} />
           </button>
         {/if}
@@ -2106,7 +2111,7 @@ ${body}
           {#each (settings.pinnedTools ?? []).map((id) => toolById(id)).filter((t) => !!t) as t (t!.id)}
             <button class="text-btn" onclick={() => toolbox?.runToolById(t!.id)} title="{t!.title} ({t!.group})">{t!.title}</button>
           {/each}
-          <button class="tk-icon-btn tk-small" onclick={() => toolbox?.openPalette()} title="Tools (⇧⌘P) · ⌘I or ⌥⌘-click inspects a value">
+          <button class="tk-icon-btn tk-small" onclick={() => toolbox?.openPalette()} title="{withKey('Tools', 'tools')} · {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ''} inspects a value">
             <Wrench size={14} />
           </button>
         {/if}
@@ -2158,7 +2163,7 @@ ${body}
             class="tk-icon-btn tk-small"
             class:tk-on={showDocSearch}
             onclick={() => { if (showDocSearch) closeFind(); else openFind(false); }}
-            title="Find in file (⌘F)"
+            title={withKey('Find in file', 'find')}
           >
             <Search size={14} />
           </button>
@@ -2170,7 +2175,7 @@ ${body}
           <button
             class="tk-icon-btn tk-small"
             onclick={() => onOpenPreview?.()}
-            title="Open preview in another column"
+            title="Open preview in another pane"
           >
             <Eye size={14} />
           </button>
@@ -2347,7 +2352,7 @@ ${body}
           {#if readOnly === 'truncated'}
             Showing the first 8 MB of {humanSize(doc?.size ?? 0)} · read-only
           {:else if readOnly === 'handed'}
-            Opened from another app, to read · read-only
+            Opened to read · read-only
           {:else}
             Not valid UTF-8, so some characters can’t be shown · read-only, so saving can’t damage the file
           {/if}
@@ -2380,26 +2385,10 @@ ${body}
     <!-- content -->
     {#if isDocPreview}
       <div class="view-body">
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div
-          class="md-view selectable"
-          class:full-width={fullWidth}
-          style="font-size:{effectiveFontSize}px"
-          bind:this={mdViewEl}
-          onwheel={onZoomWheel}
-          onclick={onPreviewLinkClick}
-          onauxclick={onPreviewLinkClick}
-          oncontextmenu={onDocContextMenu}
-        >
-          {#if isMarp}
-            <!-- Filled by the deck effects: a shadow root holding the slides and their CSS. -->
-            <div class="marp-host" bind:this={marpHostEl}></div>
-          {:else}
-            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            {@html previewHtml}
-          {/if}
-        </div>
+        <!-- A deck's view is filled by the deck effects: a shadow root holding the slides and their CSS. -->
+        <Sealed label="Preview of {fileName}" cls={fullWidth ? 'md-view selectable full-width' : 'md-view selectable'}
+          style="font-size:{effectiveFontSize}px" pieces={isMarp ? undefined : previewPieces} onshown={(whole) => { shownWhole = whole; shownParts++; }} bind:el={mdViewEl}
+          onwheel={onZoomWheel} onclick={onPreviewLinkClick} oncontextmenu={onDocContextMenu} />
         {#if showRail}
           <Outline items={outline} activeId={activeHeadingId} onSelect={scrollToHeading} />
         {/if}
@@ -2420,9 +2409,9 @@ ${body}
                 <button onclick={() => zoomed && exportBlockPng(zoomed.svg, zoomed.block)}>Export PNG…</button>
                 <button onclick={() => (zoomed = null)} aria-label="Close"><X size={13} /></button>
               </div>
-              <div class="diagram-zoom-body">
-                <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-                <div style="zoom: {zoomed.scale}; --dw: {zoomed.width}">{@html zoomed.svg}</div>
+              <div class="diagram-zoom-view" style={zoomedSize}>
+                <Sealed label="Diagram" cls="diagram-zoom-body" style="--zoom: {zoomed.scale}; --dw: {zoomed.width}"
+                  html="<div>{zoomed.svg}</div>" />
               </div>
             </div>
           </div>
@@ -2435,22 +2424,12 @@ ${body}
     <!-- One view for both engines: they differ only in which state they read. -->
     {:else if isDiagramPreview}
       <div class="view-body">
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="puml-view" bind:this={diagramViewEl} onwheel={onZoomWheel}
-          onclick={onPreviewLinkClick} onauxclick={onPreviewLinkClick} oncontextmenu={onDiagramContextMenu}>
-          {#if previewError}
-            <pre class="puml-error selectable">{previewError}</pre>
-          {:else if safeSvg}
-            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            <div class="puml-svg selectable" style="zoom:{zoomScale}">{@html safeSvg}</div>
-          {:else}
-            <div class="puml-msg">Rendering diagram…</div>
-          {/if}
+        <Sealed label="Diagram {fileName}" cls="puml-view" style="--zoom:{zoomScale}" html={diagramHtml} bind:el={diagramViewEl}
+          onwheel={onZoomWheel} onclick={onPreviewLinkClick} oncontextmenu={onDiagramContextMenu}>
           {#if pumlRendering && pumlSvg}
             <div class="puml-badge">rendering…</div>
           {/if}
-        </div>
+        </Sealed>
         {#if showRail && safeSvg && !previewError}
           <DiagramMap svg={safeSvg} scrollEl={diagramViewEl} zoom={zoomScale}
             sanitize={renderer ? renderer.sanitizeSvg : () => ''} />
@@ -2879,130 +2858,6 @@ ${body}
 
   /* ---------- edit (removed — edit and view are now unified) ---------- */
 
-  /* ---------- markdown render view ---------- */
-  .md-view {
-    flex: 1;
-    /* Sits in a flex row beside the outline rail: without this a wide table
-       would grow the view instead of scrolling inside it. */
-    min-width: 0;
-    overflow: auto;
-    padding: 24px 32px;
-    /* The notes content's text colour and text font (lib/notesTheme). */
-    color: var(--content-fg, var(--text-primary));
-    font-family: var(--content-font, inherit);
-    font-size: var(--font-size-md);
-    line-height: 1.7;
-  }
-  /* A scheme's (or a chosen) selection colour; Kairo classic keeps the system's here. */
-  :global(:root[data-notes-selection="scheme"]) .md-view::selection,
-  :global(:root[data-notes-selection="scheme"]) .md-view :global(*::selection) { background: var(--content-selection); }
-  /* Prose keeps a readable measure; wide blocks (tables, code, diagrams) are
-     exempt so they can use the full width and scroll rather than being crushed
-     into 780px. The cap lives on the children, not the view, precisely so a
-     wide table isn't forced to wrap. */
-  .md-view :global(> *) { max-width: 780px; }
-  .md-view :global(> table),
-  .md-view :global(> pre),
-  .md-view :global(> .md-diagram) { max-width: none; }
-  /* Full-width mode drops the measure entirely (toolbar toggle). */
-  .md-view.full-width :global(> *) { max-width: none; }
-  /* Slides are wider than prose: 16:9 at 780px would be small. */
-  /* `contain: paint` makes the view the containing block for position:fixed
-     content, so a document can't draw over the rest of the app. */
-  .md-view, .puml-view { contain: paint; }
-  .md-view > .marp-host { max-width: 1100px; }
-  .md-view.full-width > .marp-host { max-width: none; }
-  .md-view :global(h1), .md-view :global(h2), .md-view :global(h3) { margin: 1.4em 0 0.5em; font-weight: 600; }
-  .md-view :global(h1) { font-size: 1.6em; }
-  .md-view :global(h2) { font-size: 1.25em; }
-  .md-view :global(p)  { margin: 0.7em 0; }
-  .md-view :global(code) {
-    font-family: var(--content-code-font, var(--font-mono)); font-size: 0.875em;
-    background: var(--bg-code); padding: 1px 5px; border-radius: 3px;
-  }
-  .md-view :global(pre) {
-    background: var(--bg-code); padding: 12px 16px;
-    border-radius: var(--radius-sm); overflow-x: auto; font-size: 0.875em;
-  }
-  .md-view :global(pre code) { background: none; padding: 0; }
-  /* ▶ Run on a shell block ($lib/runBlocks). */
-  .md-view :global(pre.kairo-runnable) { position: relative; padding-right: 40px; }
-  .md-view :global(.kairo-run-block) {
-    position: absolute; top: 6px; right: 6px;
-    width: 24px; height: 22px; padding: 0;
-    border: 1px solid var(--border-subtle); border-radius: 5px;
-    background: var(--bg-sidebar); color: var(--text-secondary);
-    font-size: 10px; line-height: 1; cursor: pointer;
-    opacity: 0.55; transition: opacity var(--motion-fast) var(--ease-standard);
-  }
-  .md-view :global(pre.kairo-runnable:hover .kairo-run-block),
-  .md-view :global(.kairo-run-block:focus-visible) { opacity: 1; }
-  .md-view :global(.kairo-run-block:hover) { color: var(--content-link); border-color: var(--content-link); }
-  .md-view :global(blockquote) {
-    border-left: 3px solid var(--border-subtle);
-    margin: 0; padding: 0 0 0 16px; color: var(--text-secondary);
-  }
-  .md-view :global(ul), .md-view :global(ol) { padding-left: 1.5em; }
-  /* Task items: the checkbox takes the bullet's place rather than sitting beside it. */
-  .md-view :global(li:has(> input[type="checkbox"]:first-child)),
-  .md-view :global(li:has(> p:first-child > input[type="checkbox"]:first-child)) { list-style: none; }
-  .md-view :global(li > input[type="checkbox"]:first-child),
-  .md-view :global(li > p:first-child > input[type="checkbox"]:first-child) { margin: 0 0.45em 0 -1.35em; }
-  .md-view :global(a) { color: var(--content-link); }
-  .md-view :global(hr) { border: none; border-top: 1px solid var(--border-divider); margin: 1.5em 0; }
-  /* width:max-content lets the table grow to fit its cells and overflow the view
-     (which scrolls) instead of wrapping every cell to stay within the measure. */
-  .md-view :global(table) { border-collapse: collapse; width: max-content; max-width: none; }
-  /* em, not var(--font-size-sm): the fixed token ignored the view's zoomed
-     font-size, so the table stayed 12px while the prose around it grew. */
-  .md-view :global(th), .md-view :global(td) {
-    border: 1px solid var(--border-divider); padding: 6px 10px; font-size: 0.92em;
-  }
-  .md-view :global(th) { background: var(--bg-code); font-weight: 600; }
-
-  /* Diagram blocks rendered inside markdown (```mermaid / ```plantuml).
-     Light card so the engines' black-on-white SVGs read in either theme. */
-  .md-view :global(.md-diagram) {
-    background: var(--diagram-card, #ffffff);
-    border-radius: var(--radius-sm);
-    padding: 14px;
-    margin: 1em 0;
-    overflow-x: auto;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
-  }
-  /* Natural size (--dw, from the diagram's viewBox), shrunk to fit the column
-     but never below 75% — a wider diagram scrolls in its card instead of
-     shrinking to unreadable labels. !important beats Mermaid's inline
-     max-width, which would otherwise keep it from shrinking at all. */
-  .md-view :global(.md-diagram) { position: relative; }
-  .md-view :global(.md-diagram svg) {
-    display: block;
-    height: auto;
-    width: var(--dw, auto);
-    max-width: 100% !important;
-    min-width: calc(var(--dw, 0px) * 0.75);
-    margin: 0 auto;
-  }
-  .md-view :global(.md-diagram-zoom) {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    z-index: 1;
-    padding: 2px 7px;
-    border: none;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--diagram-ink, #1c1c1e) 6%, transparent);
-    color: color-mix(in srgb, var(--diagram-ink, #1c1c1e) 85%, transparent);
-    font-size: 13px;
-    line-height: 18px;
-    cursor: pointer;
-    opacity: 0;
-    transition: opacity var(--motion-fast) var(--ease-standard);
-  }
-  .md-view :global(.md-diagram:hover .md-diagram-zoom),
-  .md-view :global(.md-diagram-zoom:focus-visible) { opacity: 1; }
-  .md-view :global(.md-diagram-zoom:hover) { background: color-mix(in srgb, var(--diagram-ink, #1c1c1e) 12%, transparent); }
-
   .diagram-zoom {
     position: absolute;
     inset: 0;
@@ -3025,7 +2880,9 @@ ${body}
     box-shadow: var(--shadow-dialog);
     overflow: hidden;
   }
+  .diagram-zoom-view { display: flex; max-width: 100%; min-height: 0; }
   .diagram-zoom-bar {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -3045,89 +2902,6 @@ ${body}
   .diagram-zoom-bar button:hover { background: color-mix(in srgb, var(--diagram-ink, #1c1c1e) 12%, transparent); }
   .diagram-zoom-bar button:last-child { margin-left: auto; }
   .diagram-zoom-level { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
-  .diagram-zoom-body { overflow: auto; padding: 16px; }
-  .diagram-zoom-body :global(svg) { display: block; width: var(--dw, auto); max-width: none !important; height: auto; }
-  .md-view :global(.md-diagram-pending) {
-    margin: 1em 0;
-    padding: 14px;
-    border: 1px dashed var(--border-subtle);
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-size: 0.92em;
-  }
-  /* GitHub alerts (OCU-27, lib/mdAlerts): a callout in the colour of its kind, from the notes'
-     scheme (blue, green, magenta, yellow, red), so it follows any scheme, light or dark. */
-  .md-view :global(.md-alert) {
-    --alert: var(--ansi-4, #0969da);
-    margin: 1em 0;
-    padding: 8px 14px;
-    border-left: 3px solid var(--alert);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-    background: color-mix(in srgb, var(--alert) 9%, transparent);
-  }
-  .md-view :global(.md-alert-tip) { --alert: var(--ansi-2, #1a7f37); }
-  .md-view :global(.md-alert-important) { --alert: var(--ansi-5, #8250df); }
-  .md-view :global(.md-alert-warning) { --alert: var(--ansi-3, #9a6700); }
-  .md-view :global(.md-alert-caution) { --alert: var(--ansi-1, #d1242f); }
-  .md-view :global(.md-alert > :last-child) { margin-bottom: 0; }
-  .md-view :global(.md-alert-title) {
-    margin: 0 0 4px;
-    color: var(--alert);
-    font-weight: 600;
-  }
-
-  .md-view :global(.md-diagram-error) {
-    margin: 1em 0;
-    padding: 14px;
-    border-radius: var(--radius-sm);
-    background: rgba(255, 59, 48, 0.12);
-    color: #ff6b6b;
-    font-family: var(--font-mono);
-    font-size: 0.92em;
-    white-space: pre-wrap;
-  }
-
-  /* ---------- PlantUML diagram view ---------- */
-  .puml-view {
-    flex: 1;
-    min-height: 0;
-    min-width: 0; /* flex row with the diagram map rail */
-    overflow: auto;
-    position: relative;
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: 24px;
-    background: rgba(0, 0, 0, 0.22);
-  }
-  :global(:root[data-theme="light"]) .puml-view { background: rgba(0, 0, 0, 0.04); }
-  /* The diagram's card: white for a light diagram, dark for a dark one (OCU-31). */
-  .puml-svg {
-    background: var(--diagram-card, #ffffff);
-    border-radius: var(--radius-sm);
-    padding: 16px;
-    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
-    max-width: 100%;
-  }
-  .puml-svg :global(svg) { max-width: 100%; height: auto; display: block; }
-
-  .puml-msg {
-    margin: auto;
-    color: var(--text-secondary);
-    font-size: var(--font-size-md);
-  }
-
-  .puml-error {
-    margin: 0;
-    align-self: stretch;
-    color: #ff6b6b;
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    white-space: pre-wrap;
-    word-break: break-word;
-    line-height: 1.5;
-  }
-
   .puml-badge {
     position: absolute;
     top: 10px;
@@ -3227,8 +3001,8 @@ ${body}
     font-size: var(--font-size-sm);
     letter-spacing: 0.01em;
     pointer-events: none;
-    backdrop-filter: blur(0.75px);
     -webkit-backdrop-filter: blur(0.75px);
+    backdrop-filter: blur(0.75px);
   }
 
   .cm-host {

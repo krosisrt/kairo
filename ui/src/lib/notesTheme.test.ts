@@ -119,6 +119,13 @@ describe('a scheme background', () => {
     expect(paint.props['--ui-text-primary']).toBe(TEXT_RAMP.dark[2]!.primary);
   });
 
+  it('dims the text under the line numbers with its own colour, dark or light', () => {
+    expect(paint.props['--content-line-numbers']).toBe(`${r.background}d9`);
+    const light = notesPaint(settings({ background: 'scheme' }), 'light', mac(false)).props['--content-line-numbers'];
+    expect(light).toMatch(/^#[0-9a-f]{6}d9$/);
+    expect(notesPaint(settings({ background: 'window' }), 'light', mac(false)).props['--content-line-numbers']).toBeUndefined();
+  });
+
   it('uses classic code colours for the scheme\'s own appearance', () => {
     // One dark scheme always, under a light interface: light code colours would not read on it.
     const fixed = settings({ follow: 'fixed', fixed: { scheme: 'dracula' }, background: 'scheme' });

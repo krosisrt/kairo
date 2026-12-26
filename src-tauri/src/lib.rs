@@ -1,18 +1,22 @@
 mod apt;
 mod backups;
 pub mod commands;
+mod disk;
 mod dock;
+mod drawing;
 mod fonts;
 mod indexing;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod menu;
 mod opened;
 mod paths;
+mod place;
 mod schemes;
-mod skein;
 mod terminal;
 mod updates;
 mod windows;
+
+pub use skein_gui_lib::answer_ssh;
 
 use commands::AppState;
 use oculus::{config, db, AppConfig};
@@ -46,6 +50,24 @@ fn indexed_roots(conn: &rusqlite::Connection) -> Vec<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // Before anything touches a file: which app this is, so where its files are.
+    config::identify(&context.config().identifier);
+    place::set(&context.config().identifier);
+
+    // `kairo list` and `kairo run`, from other programs: the running app answers, no window here.
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    let version = context.package_info().version.to_string();
+    if let Some(code) = skein_gui_lib::cli::dispatch(&version, &args, &mut std::io::stdout(), &mut std::io::stderr()) {
+        std::process::exit(code);
+    }
+
+    // Nothing here opens a file a database tab has open; the app's own databases only open to be read.
+    if let Ok(dir) = config::data_dir() {
+        skein_gui_lib::databases::keep_own(&dir);
+    }
+    oculus::database_file::set_guard(skein_gui_lib::databases::while_free);
+
     let db_path = config::db_path().expect("Failed to resolve DB path");
     let conn = db::open(&db_path).expect("Failed to open database");
     let app_cfg = AppConfig::load_or_default();
@@ -75,6 +97,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        // A command that ended in a tab one is not looking at.
+        .plugin(tauri_plugin_notification::init())
         // New versions from the GitHub releases (updates.rs); its settings are in tauri.conf.json.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
@@ -86,13 +110,19 @@ pub fn run() {
         // Restores the main window's size/position from the last session and
         // saves it on exit. Registered before setup so the restore applies to
         // the window declared in tauri.conf.json.
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(windows::saved_state()).build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(windows::saved_state()).with_denylist(&[drawing::LABEL]).build())
         .manage(AppState {
             conn: Mutex::new(conn),
             app_cfg: Mutex::new(app_cfg),
             policy,
         })
         .manage(opened::Handed::default())
+        .manage(drawing::Drawing::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                drawing::close_if_alone(window.app_handle(), Some(window.label()));
+            }
+        })
         .manage(updates::Updates::default())
         .setup(|app| {
             // The single writer of the index; then the watcher that feeds it.
@@ -103,11 +133,17 @@ pub fn run() {
             // `main`). Created here rather than in tauri.conf.json so they all
             // come from the same builder.
             app.manage(windows::Session::load());
+            app.manage(skein_gui_lib::import::Import::new(place::skein()));
+            skein_gui_lib::manage(
+                app.handle(),
+                skein_gui_lib::windows::Windows { current: windows::current, open: |app| windows::open_new(app, None), show: opened::show, may_read: |app, path| app.state::<AppState>().policy.check_read(path) },
+            );
             for label in app.state::<windows::Session>().labels() {
                 if let Err(e) = windows::build(app.handle(), &label, windows::WindowInit::default()) {
                     oculus::say_err!("could not open window {label}: {e}");
                 }
             }
+            skein_gui_lib::start(app.handle());
             // The Dock icon's menu: New Window (macOS; nothing elsewhere).
             dock::install(app.handle());
 
@@ -200,7 +236,6 @@ pub fn run() {
             commands::pick_image,
             commands::import_legacy_grants,
             commands::open_external,
-            commands::diff_files,
             commands::diff_texts,
             commands::reveal_in_finder,
             commands::open_with_default_app,
@@ -214,7 +249,6 @@ pub fn run() {
             commands::set_folder_order,
             commands::reindex_all,
             commands::get_config,
-            commands::set_config_value,
             commands::set_ignore_patterns,
             commands::index_usage,
             commands::index_usage_folder,
@@ -223,20 +257,23 @@ pub fn run() {
             commands::set_index_extensionless,
             commands::set_show_hidden,
             commands::set_check_updates,
+            commands::set_shortcuts,
             updates::update_check,
             updates::update_install,
             updates::update_restart,
             apt::update_system,
             terminal::run_in_terminal,
             terminal::list_terminals,
-            skein::skein_list,
-            skein::open_skein,
             commands::open_settings_window,
             commands::confirm_quit,
             commands::cancel_quit,
+            commands::window_work,
+            commands::take_drop,
             commands::quit_app,
             commands::open_main_window,
             commands::drop_tab_outside,
+            drawing::draw_diagram,
+            drawing::drawing_done,
             backups::backup_write,
             backups::backup_drop,
             backups::backup_drop_all,
@@ -257,10 +294,148 @@ pub fn run() {
             schemes::scheme_export,
             commands::get_app_version,
             opened::take_handed_files,
+            skein_gui_lib::about::about_info,
+            skein_gui_lib::sessions::session_open,
+            skein_gui_lib::sessions::session_write,
+            skein_gui_lib::sessions::session_ack,
+            skein_gui_lib::sessions::session_resize,
+            skein_gui_lib::sessions::session_close,
+            skein_gui_lib::sessions::session_hold,
+            skein_gui_lib::sessions::session_attach,
+            skein_gui_lib::sessions::session_release,
+            skein_gui_lib::sessions::session_send_secret,
+            skein_gui_lib::sessions::session_secret_stop,
+            skein_gui_lib::sessions::debug_read,
+            skein_gui_lib::prompts::askpass_answer,
+            skein_gui_lib::prompts::askpass_waiting,
+            skein_gui_lib::prompts::secrets_status,
+            skein_gui_lib::prompts::secret_set,
+            skein_gui_lib::prompts::secret_delete,
+            skein_gui_lib::prompts::secret_exists,
+            skein_gui_lib::sshwrite::ssh_write_status,
+            skein_gui_lib::sshwrite::ssh_write_enable,
+            skein_gui_lib::sshwrite::ssh_plan_add,
+            skein_gui_lib::sshwrite::ssh_plan_edit,
+            skein_gui_lib::sshwrite::ssh_apply,
+            skein_gui_lib::sshwrite::ssh_plan_drop,
+            skein_gui_lib::sshwrite::ssh_plan_write,
+            skein_gui_lib::sshwrite::ssh_plan_put_back,
+            skein_gui_lib::sshwrite::ssh_plan_remove,
+            skein_gui_lib::connections::conn_create,
+            skein_gui_lib::connections::conn_update,
+            skein_gui_lib::connections::conn_move,
+            skein_gui_lib::connections::conn_follow,
+            skein_gui_lib::connections::folder_create,
+            skein_gui_lib::connections::folder_rename,
+            skein_gui_lib::connections::folder_delete,
+            skein_gui_lib::connections::conn_delete,
+            skein_gui_lib::connections::conn_resolve,
+            skein_gui_lib::connections::conn_recents,
+            skein_gui_lib::connections::store_info,
+            skein_gui_lib::connections::store_sync_now,
+            skein_gui_lib::connections::store_export,
+            skein_gui_lib::connections::store_import,
+            skein_gui_lib::import::skein_offer,
+            skein_gui_lib::import::skein_look,
+            skein_gui_lib::import::skein_take,
+            skein_gui_lib::import::skein_take_secret,
+            skein_gui_lib::sessions::log_root,
+            skein_gui_lib::hosts::hosts_list,
+            skein_gui_lib::hosts::host_effective,
+            skein_gui_lib::hosts::host_routes,
+            skein_gui_lib::hosts::host_settings,
+            skein_gui_lib::hosts::host_setting_set,
+            skein_gui_lib::hosts::group_setting_set,
+            skein_gui_lib::hosts::rules_list,
+            skein_gui_lib::hosts::rules_save,
+            skein_gui_lib::hosts::host_macros,
+            skein_gui_lib::hosts::pinned_set,
+            skein_gui_lib::appearance::appearance_settings,
+            skein_gui_lib::appearance::defaults_setting_set,
+            skein_gui_lib::appearance::app_setting_set,
+            skein_gui_lib::control::control_reply,
+            skein_gui_lib::macrofiles::macros_list,
+            skein_gui_lib::macrofiles::macro_save,
+            skein_gui_lib::macrofiles::macro_delete,
+            skein_gui_lib::macrofiles::aliases_save,
+            skein_gui_lib::macrofiles::macro_import,
+            skein_gui_lib::macrofiles::macro_export,
+            skein_gui_lib::macrofiles::macro_test,
+            skein_gui_lib::macrofiles::macros_starter,
+            skein_gui_lib::macrofiles::macros_add_starter,
+            skein_gui_lib::files::files_open,
+            skein_gui_lib::files::files_list,
+            skein_gui_lib::files::files_canonical,
+            skein_gui_lib::files::files_mkdir,
+            skein_gui_lib::files::files_rename,
+            skein_gui_lib::files::files_remove,
+            skein_gui_lib::files::files_close,
+            skein_gui_lib::files::files_upload,
+            skein_gui_lib::files::files_upload_pick,
+            skein_gui_lib::files::files_download,
+            skein_gui_lib::files::files_stop,
+            skein_gui_lib::files::files_reveal,
+            skein_gui_lib::localpaths::local_paths,
+            skein_gui_lib::localpaths::local_show,
+            skein_gui_lib::localpaths::local_open,
+            skein_gui_lib::files::files_drag_out,
+            skein_gui_lib::files::files_download_dir,
+            skein_gui_lib::files::files_choose_download_dir,
+            skein_gui_lib::files::files_osc7_setup,
+            skein_gui_lib::logs::logs_open_session,
+            skein_gui_lib::logs::logs_hosts,
+            skein_gui_lib::logs::logs_sessions,
+            skein_gui_lib::logs::logs_recording,
+            skein_gui_lib::logs::logs_open_text,
+            skein_gui_lib::logs::logs_reveal,
+            skein_gui_lib::logs::logs_delete,
+            skein_gui_lib::tunnels::tunnels_list,
+            skein_gui_lib::tunnels::tunnel_save,
+            skein_gui_lib::tunnels::tunnel_delete,
+            skein_gui_lib::tunnels::tunnel_start,
+            skein_gui_lib::tunnels::tunnel_stop,
+            skein_gui_lib::tunnels::tunnels_launch,
+            skein_gui_lib::databases::db_open,
+            skein_gui_lib::databases::db_check,
+            skein_gui_lib::databases::db_read,
+            skein_gui_lib::databases::db_waits,
+            skein_gui_lib::databases::db_unlock,
+            skein_gui_lib::databases::db_lock,
+            skein_gui_lib::databases::db_write,
+            skein_gui_lib::databases::db_commit,
+            skein_gui_lib::databases::db_roll_back,
+            skein_gui_lib::databases::db_export,
+            skein_gui_lib::databases::db_progress,
+            skein_gui_lib::databases::db_stop,
+            skein_gui_lib::databases::db_schemas,
+            skein_gui_lib::databases::db_objects,
+            skein_gui_lib::databases::db_find,
+            skein_gui_lib::databases::db_structure,
+            skein_gui_lib::databases::db_page,
+            skein_gui_lib::databases::db_names,
+            skein_gui_lib::databases::db_columns,
+            skein_gui_lib::databases::db_ended,
+            skein_gui_lib::databases::db_close,
+            skein_gui_lib::databases::db_test,
+            skein_gui_lib::databases::db_pick_file,
+            skein_gui_lib::databases::db_keep,
+            skein_gui_lib::databases::db_has_password,
+            skein_gui_lib::databases::db_history,
+            skein_gui_lib::databases::db_history_clear,
+            skein_gui_lib::queries::queries_list,
+            skein_gui_lib::queries::query_save,
+            skein_gui_lib::queries::query_save_text,
+            skein_gui_lib::queries::query_delete,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building oculus")
         .run(|app, event| {
+            // A save or a backup that is still being written is not cut short.
+            if let tauri::RunEvent::Exit = event {
+                disk::finish();
+                // Every session's log is finished, and tunnels end with the app.
+                skein_gui_lib::stop(app);
+            }
             // Install and Restart (OCU-56): the new version starts, in front. This runs after the
             // plugins' exit events, so the window-state plugin has saved.
             #[cfg(target_os = "macos")]

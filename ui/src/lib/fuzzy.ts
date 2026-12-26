@@ -1,5 +1,5 @@
 /**
- * Fuzzy matching for the search field's list (from skein's ⌘K palette): the
+ * Fuzzy matching for the search field's list and the sessions' palette: the
  * query's characters must appear in order. A plain substring is the best kind
  * of match; otherwise a match at the start, at word starts (after - . _ @
  * space / :) and in consecutive runs scores higher.
@@ -49,4 +49,20 @@ export function toRanges(positions: number[]): [number, number][] {
     else out.push([p, p + 1]);
   }
   return out;
+}
+
+/** Items ranked by their best field; items with no match are dropped. */
+export function rank<T>(query: string, items: T[], fields: (item: T) => string[]): { item: T; match: FuzzyMatch; field: number }[] {
+  const out: { item: T; match: FuzzyMatch; field: number }[] = [];
+  for (const item of items) {
+    const fs = fields(item);
+    let best: { match: FuzzyMatch; field: number } | undefined;
+    for (let i = 0; i < fs.length; i++) {
+      const m = fuzzy(query, fs[i]);
+      // The first field (the name) counts a little more than the others.
+      if (m && (best === undefined || m.score - i * 5 > best.match.score - best.field * 5)) best = { match: m, field: i };
+    }
+    if (best) out.push({ item, match: best.match, field: best.field });
+  }
+  return out.sort((a, b) => b.match.score - b.field * 5 - (a.match.score - a.field * 5));
 }

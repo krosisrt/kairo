@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { isMac } from '$lib/shortcuts';
   import { onMount }    from 'svelte';
-  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette } from 'lucide-svelte';
+  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette, SquareTerminal, Zap, Server, KeyRound, Keyboard } from '$lib/icons';
   import { fadeMotion, SettingsShell } from '@krosis/theme-kit/svelte';
   import type { ComponentProps } from 'svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
@@ -9,6 +10,7 @@
     SHOW_HIDDEN_CHANGED, onSettingsShow,
     type AppConfig, type SettingsPlace,
   } from '$lib/tauri';
+  import { followKeys } from '$lib/customKeys.svelte';
   import { PALETTE } from '$lib/palette';
   import { applyTheme } from '$lib/theme';
   import { customSchemes, loadCustomSchemes } from '$lib/customSchemes.svelte';
@@ -20,9 +22,9 @@
   import ToolsSection      from './ToolsSection.svelte';
 
   // The family's order (owner, 2026-12-13: General first, as macOS apps): General,
-  // Appearance, the app's own sections, then About pinned at the bottom.
+  // Appearance, the app's own sections (the files', then the sessions'), then About pinned at the bottom.
   type Entry = ComponentProps<typeof SettingsShell>['sections'][number];
-  // lucide-svelte's icons are typed as Svelte 4 classes; they render as components.
+  // theme-kit's own type for an icon.
   const icon = (c: unknown) => c as Entry['icon'];
   const SECTIONS: Entry[] = [
     { id: 'general',    label: 'General',       icon: icon(Settings2)   },
@@ -30,11 +32,17 @@
     { id: 'files',      label: 'Paths & files', icon: icon(FolderCog)   },
     { id: 'highlights', label: 'Highlighting',  icon: icon(Highlighter) },
     { id: 'tools',      label: 'Tools',         icon: icon(Wrench)      },
+    { id: 'shortcuts',  label: 'Shortcuts',     icon: icon(Keyboard)    },
+    { id: 'terminal',   label: 'Terminal',      icon: icon(SquareTerminal) },
+    { id: 'connections', label: 'Connections',  icon: icon(Server)      },
+    { id: 'macros',     label: 'Macros',        icon: icon(Zap)         },
+    { id: 'secrets',    label: 'Secrets',       icon: icon(KeyRound)    },
   ];
+  /** The pages of SessionsPage. */
+  const SESSIONS = ['terminal', 'connections', 'macros', 'secrets'];
   const ABOUT: Entry = { id: 'about', label: 'About', icon: icon(Info) };
 
   /** Linux: no system frame, so the header has the close button (OCU-65). */
-  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
 
   /** Where the window was asked to open (`open_settings_window`). */
   let place = $state<SettingsPlace | null>((window as { __SETTINGS_SHOW__?: SettingsPlace }).__SETTINGS_SHOW__ ?? null);
@@ -82,6 +90,7 @@
   onMount(async () => {
     draft = loadSettings();
     void loadCustomSchemes();
+    void followKeys();
     getConfig().then(c => { cfgDraft = c; cfgInitial = c; }).catch(() => {});
     // View › Show Hidden Files, flipped while this window is open.
     await onSettingsShow((p) => { place = p; activeSection = p.section; });
@@ -226,6 +235,14 @@
         <HighlightsSection bind:draft bind:reference={hlReference} onpickrequest={handlePickRequest} />
       {:else if id === 'tools'}
         <ToolsSection bind:draft />
+      {:else if id === 'shortcuts'}
+        {#await import('./ShortcutsSection.svelte') then { default: ShortcutsSection }}
+          <ShortcutsSection onsaved={flashSaved} />
+        {/await}
+      {:else if SESSIONS.includes(id)}
+        {#await import('./SessionsPage.svelte') then { default: SessionsPage }}
+          <SessionsPage page={id} settings={draft} onsaved={flashSaved} />
+        {/await}
       {:else}
         <AboutSection />
       {/if}

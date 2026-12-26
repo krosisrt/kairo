@@ -19,7 +19,7 @@ export type EditorAction =
   | 'definition' | 'references' | 'goToLine' | 'bracket' | 'symbolsInFile' | 'find' | 'findReplace' | 'rename'
   // The toolbox (Tools menu)
   | 'inspect' | 'tools' | 'generate' | 'insertUuid' | 'insertNow' | 'toggleInvisibles' | 'regexChecker'
-  | 'runInTerminal' | 'runInSkein';
+  | 'runInTerminal' | 'runWhere';
 
 /** A tool of the toolbox, as the search field lists it after ">". */
 export interface ToolEntry {

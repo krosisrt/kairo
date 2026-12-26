@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-askpass-waiting"
+description = "Enables the askpass_waiting command without any pre-configured scope."
+commands.allow = ["askpass_waiting"]
+
+[[permission]]
+identifier = "deny-askpass-waiting"
+description = "Denies the askpass_waiting command without any pre-configured scope."
+commands.deny = ["askpass_waiting"]

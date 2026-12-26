@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-askpass-answer"
+description = "Enables the askpass_answer command without any pre-configured scope."
+commands.allow = ["askpass_answer"]
+
+[[permission]]
+identifier = "deny-askpass-answer"
+description = "Denies the askpass_answer command without any pre-configured scope."
+commands.deny = ["askpass_answer"]

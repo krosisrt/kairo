@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { X } from 'lucide-svelte';
+  import { X } from '$lib/icons';
   /**
    * One highlight rule in Settings › Highlights: its name and its sample line,
    * coloured the way the rule colours it. The pattern is shown only while

@@ -1,3 +1,5 @@
+import type { LiveSession, TabSession } from '$sessions/tabInfo';
+import type { KeyMap } from './customKeys.svelte';
 import type { SheetData } from './table/sheet';
 import type { IndexUsage, UsageRow } from './indexUsage';
 import { getVersion } from '@tauri-apps/api/app';
@@ -52,6 +54,8 @@ export interface AppConfig {
   show_hidden: boolean;
   /** Look for a new version at launch and once a day (macOS; OCU-56). */
   check_updates: boolean;
+  /** The keys changed in Settings › Shortcuts, by item (lib/customKeys.svelte.ts). */
+  shortcuts: KeyMap;
 }
 
 // ---------------------------------------------------------------------------
@@ -422,7 +426,7 @@ export const confirmOutsideFile = (path: string): Promise<boolean> =>
 export const isIndexedType = (path: string): Promise<boolean> =>
   invoke('is_indexed_type', { path });
 
-/** Definitions whose name contains `query` (⌘T). */
+/** Definitions whose name contains `query` (⌥⌘T). */
 export const workspaceSymbols = (query: string): Promise<Definition[]> =>
   invoke('workspace_symbols', { query });
 
@@ -567,9 +571,6 @@ export interface DiffResult {
   b_lines: number;
 }
 
-export const diffFiles = (aPath: string, bPath: string): Promise<DiffResult> =>
-  invoke('diff_files', { aPath, bPath });
-
 /** Diff two texts held by the UI (buffers, a saved version, the clipboard). */
 export const diffTexts = (a: string, b: string): Promise<DiffResult> =>
   invoke('diff_texts', { a, b });
@@ -658,19 +659,51 @@ export const openSettingsWindow = (show?: SettingsPlace): Promise<void> =>
 export const onSettingsShow = (handler: (place: SettingsPlace) => void): Promise<UnlistenFn> =>
   listen<SettingsPlace>('settings-show', (e) => handler(e.payload));
 
-/** This window agrees to Quit (its unsaved-changes check passed). */
-export const confirmQuit = (): Promise<void> =>
-  invoke('confirm_quit');
+/** What to do with the unsaved documents of every window. */
+export type QuitAnswer = 'save' | 'discard';
+
+/** What a window would lose if it closed now: names of documents to ask about, titles of connected
+ *  terminals and of the databases with a change that waits for Commit. */
+export interface WindowWork {
+  files: string[];
+  terminals: string[];
+  changes: string[];
+}
+
+/** `quit-requested`: what all windows still to come would lose, and the answer if one was given already. */
+export interface QuitAsk extends WindowWork {
+  restart: boolean;
+  answer: QuitAnswer | null;
+}
+
+/** This window agrees to Quit: its documents are saved or given up. The other windows go by the same answer. */
+export const confirmQuit = (answer: QuitAnswer): Promise<void> =>
+  invoke('confirm_quit', { answer });
+
+/** Tell the backend what this window would lose, for the one question of a Quit. */
+export const windowWork = (work: WindowWork): Promise<void> =>
+  invoke('window_work', { work });
+
+/** What was just dropped on this window is to be opened: its files may be read once this returns, its
+ *  folders are added after (`onFoldersDropped`). Not called for an upload to a host. */
+export const takeDrop = (): Promise<void> =>
+  invoke('take_drop');
 
 /** This window's user cancelled the Quit. */
 export const cancelQuit = (): Promise<void> =>
   invoke('cancel_quit');
 
-/** Quit, from the page's menu (Linux): each window is asked about its unsaved edits first. */
+/** Quit, from the page's menu (Linux): one question first, if a window has something to lose. */
 export const quitApp = (): Promise<void> => invoke('quit_app');
 
-/** Open a new document window, empty or holding one tab. */
-export const openMainWindow = (open?: { path: string; mode: 'source' | 'preview' }): Promise<void> =>
+/** A tab on its way to another window: the one message for every kind (`OpenTab` in windows.rs). */
+export type HandedTab =
+  | { kind: 'file'; path: string; mode: 'source' | 'preview' }
+  /** `live`: a connected session handed over with its screen; without it, the session opens again. */
+  | { kind: 'session'; session: TabSession; live?: LiveSession | null };
+
+/** Open a new window, empty or holding one tab. */
+export const openMainWindow = (open?: HandedTab): Promise<void> =>
   invoke('open_main_window', { open: open ?? null });
 
 /**
@@ -679,7 +712,7 @@ export const openMainWindow = (open?: { path: string; mode: 'source' | 'preview'
  * it in a new window there ("opened"). See `drop_tab` in windows.rs.
  */
 export const dropTabOutside = (
-  tab: { path: string; mode: 'source' | 'preview' },
+  tab: HandedTab,
   x: number,
   y: number,
 ): Promise<'moved' | 'opened'> => invoke('drop_tab_outside', { tab, x, y });
@@ -702,9 +735,6 @@ export const createNewFile = (path: string): Promise<void> =>
 
 export const getConfig = (): Promise<AppConfig> =>
   invoke('get_config');
-
-export const setConfigValue = (key: string, value: string): Promise<AppConfig> =>
-  invoke('set_config_value', { key, value });
 
 /** Replace what is left out of the index (globs, or `re:` and a regular expression), and rescan. */
 export const setIgnorePatterns = (patterns: string[]): Promise<AppConfig> =>
@@ -776,7 +806,11 @@ export const updateInstall = (): Promise<void> => invoke('update_install');
 export const updateRestart = (): Promise<void> => invoke('update_restart');
 
 /** Linux: whether the system looks after Kairo's updates, and the version waiting (apt.rs). */
-export const updateSystem = (): Promise<{ managed: boolean; update: UpdateInfo | null }> => invoke('update_system');
+export interface SystemUpdates {
+  managed: boolean;
+  update: UpdateInfo | null;
+}
+export const updateSystem = (): Promise<SystemUpdates> => invoke('update_system');
 
 /** The daily check found a new version (sent to every window). */
 export const onUpdateAvailable = (handler: (u: UpdateInfo) => void): Promise<UnlistenFn> =>
@@ -797,42 +831,27 @@ export interface TerminalInfo {
 
 export const listTerminals = (): Promise<TerminalInfo[]> => invoke('list_terminals');
 
-/// Run text in a new window or tab of a terminal; resolves to the terminal's name.
+/** A terminal of this app: a new tab ("new"), here or on a host, or an open session by its id. */
+export interface RunPlace {
+  tab: string;
+  host?: string | null;
+}
+
+/// Run text in a terminal of this app, or in a new window or tab of another one.
+/// False: the user said no in the sheet that asks first (src-tauri/src/terminal.rs).
 export const runInTerminal = (req: {
   text: string;
   path: string | null;
   terminal: string;
   tab: boolean;
   start_in: 'workspace' | 'file';
-  /** Skein only (terminal "skein"): a new tab ("new"), locally or on a host, or an open tab's id. */
-  skein?: SkeinTarget | null;
-}): Promise<string> => invoke('run_in_terminal', { req });
+  /** This app only (terminal "app"); a new local tab when absent. */
+  place?: RunPlace | null;
+}): Promise<boolean> => invoke('run_in_terminal', { req });
 
-// ── Run in Skein (src-tauri/src/skein.rs) ──────────────────────────────────────
-
-export interface SkeinTarget {
-  tab: string;
-  host?: string | null;
-}
-export interface SkeinHost { alias: string; group: string | null; label: string | null }
-export interface SkeinTab { id: string; title: string; host: string | null }
-export interface SkeinState {
-  installed: boolean;
-  running: boolean;
-  hosts: SkeinHost[];
-  tabs: SkeinTab[];
-  /** Installed, but its list couldn't be read. */
-  error: string | null;
-}
-
-/** Whether Skein is installed and running, with its hosts and open tabs. */
-export const skeinList = (): Promise<SkeinState> => invoke('skein_list');
-
-/** Start Skein. */
-export const openSkein = (): Promise<void> => invoke('open_skein');
-
-/** What a run comes back with when the user said no in Skein's sheet (nothing to report). */
-export const SKEIN_DECLINED = 'Declined in Skein.';
+/** Settings › Shortcuts: all the changed keys, at once. Every window hears of it, and the menu bar follows. */
+export const setShortcuts = (shortcuts: KeyMap): Promise<AppConfig> => invoke('set_shortcuts', { shortcuts });
+export const SHORTCUTS_CHANGED = 'shortcuts-changed';
 
 /// Sent to every window when Show Hidden Files changes, from either place.
 export const SHOW_HIDDEN_CHANGED = 'show-hidden-changed';
@@ -867,10 +886,10 @@ export const onFileSaved = (handler: (e: FileSavedEvent) => void): Promise<Unlis
 // Events meant for one window are listened to on that window: a plain
 // `listen` hears every window's events.
 
-/** The user chose Quit; check for unsaved work, then call `confirmQuit` or `cancelQuit`. */
-export const onQuitRequested = async (handler: () => void): Promise<UnlistenFn> => {
+/** The user chose Quit: ask or do as answered, then call `confirmQuit` or `cancelQuit`. */
+export const onQuitRequested = async (handler: (ask: QuitAsk) => void): Promise<UnlistenFn> => {
   const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-  return getCurrentWebviewWindow().listen('quit-requested', handler);
+  return getCurrentWebviewWindow().listen<QuitAsk>('quit-requested', (e) => handler(e.payload));
 };
 
 /** File › New Document, aimed at this window. */
@@ -905,7 +924,7 @@ export const onMenuGo = async (handler: (action: string) => void): Promise<Unlis
 
 /** A tab dropped on this window from another one, at (x, y) in this window's client coordinates. */
 export interface ReceivedTab {
-  tab: { path: string; mode: 'source' | 'preview' };
+  tab: HandedTab;
   x: number;
   y: number;
 }
@@ -989,3 +1008,9 @@ export const backupWrite = (backup: BackupRecord): Promise<void> => invoke('back
 export const backupDrop = (path: string): Promise<void> => invoke('backup_drop', { path });
 export const backupDropAll = (): Promise<void> => invoke('backup_drop_all');
 export const backupList = (): Promise<BackupRecord[]> => invoke('backup_list');
+
+/** Whether a tunnel that starts with the app is not started yet (its login is asked by the sessions' layer). */
+export async function tunnelsWaiting(): Promise<boolean> {
+  const { tunnels } = await invoke<{ tunnels: { at_start?: boolean; state: string }[] }>('tunnels_list');
+  return tunnels.some((t) => t.at_start && t.state === 'stopped');
+}

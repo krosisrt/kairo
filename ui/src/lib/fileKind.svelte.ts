@@ -1,19 +1,19 @@
 /**
- * A file's kind (note / log / config / secret) and the icon and colour that show it —
+ * A file's kind (note / log / config / secret / database) and the icon and colour that show it —
  * one source for the sidebar tree and the pinned tabs, so a file looks the same
  * in both.
  */
-import { File, FileText, KeyRound, ScrollText, Settings2 } from 'lucide-svelte';
+import { Database, File, FileText, KeyRound, ScrollText, Settings2, type Icon } from './icons';
 import type { FileEntry } from './tauri';
 
-export type FileKind = 'note' | 'log' | 'config' | 'secret' | 'unknown';
-type Icon = typeof File;
+export type FileKind = 'note' | 'log' | 'config' | 'secret' | 'database' | 'unknown';
 
 const ICONS: Record<FileKind, Icon> = {
   note: FileText,
   log: ScrollText,
   config: Settings2,
   secret: KeyRound,
+  database: Database,
   unknown: File,
 };
 
@@ -28,6 +28,7 @@ export function kindClass(kind: string | undefined): string {
     case 'log':    return 'kind-log';
     case 'config': return 'kind-config';
     case 'secret': return 'kind-secret';
+    case 'database': return 'kind-database';
     default:       return 'kind-unknown';
   }
 }
@@ -40,11 +41,14 @@ export function classifyPath(path: string): FileKind {
   if (isSecretName(base)) return 'secret';
   const env = base === '.env' || base.startsWith('.env.');
   if (base.startsWith('.') && (dot === 0 || env)) return 'config';
+  if (DATABASE_EXTENSIONS.includes(ext)) return 'database';
   if (ext === 'log') return 'log';
   if (['conf', 'ini', 'json', 'jsonl', 'ndjson', 'yaml', 'yml'].includes(ext)) return 'config';
   return 'note';
 }
 
+/** SQLite files, by name (`database_file::EXTENSIONS` in Rust): what one really is shows when it opens. */
+const DATABASE_EXTENSIONS = ['db', 'sqlite', 'sqlite3', 'db3'];
 const ENV_TEMPLATES = ['.env.example', '.env.sample', '.env.template', '.env.dist'];
 const SECRET_NAMES = ['.netrc', '.pgpass', '.git-credentials', '.npmrc', '.pypirc', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519'];
 const SECRET_EXTENSIONS = ['pem', 'key', 'p12', 'pfx', 'jks', 'keystore'];

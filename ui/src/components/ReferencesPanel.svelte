@@ -4,7 +4,7 @@
    * definitions marked. A row opens its file at the name; Esc or ✕ goes back
    * to the tree.
    */
-  import { X } from 'lucide-svelte';
+  import { X } from '$lib/icons';
   import type { Place, ReferencesView } from '$lib/codeNav.svelte';
   import { openSettingsWindow, type Occurrence } from '$lib/tauri';
 

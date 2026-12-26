@@ -1,0 +1,5 @@
+#!/bin/sh
+# `skein list` and `skein run`, which other programs call, are Kairo's now. The old package keeps
+# its own name while it is installed.
+set -e
+if [ ! -e /usr/bin/skein ]; then ln -sf kairo /usr/bin/skein; fi

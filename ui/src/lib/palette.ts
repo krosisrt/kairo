@@ -64,8 +64,3 @@ export const PALETTE: PaletteColor[] = [
   { hex: '#D7CCC8', name: 'Sandstone'    },
   { hex: '#4E342E', name: 'Espresso'     },
 ];
-
-/** Lookup a palette entry by hex (case-insensitive). */
-export function paletteByHex(hex: string): PaletteColor | undefined {
-  return PALETTE.find(c => c.hex.toLowerCase() === hex.toLowerCase());
-}

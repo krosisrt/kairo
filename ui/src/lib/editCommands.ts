@@ -17,6 +17,8 @@ const KEYS: Partial<Record<EditCommand, KeyboardEventInit>> = {
 export async function editCommand(cmd: EditCommand, target: Element | null = document.activeElement): Promise<void> {
   if (!target) return;
   const editor = !!target.closest('.cm-editor');
+  // A preview has the keyboard: what is selected is in its frame.
+  const doc = target instanceof HTMLIFrameElement ? target.contentDocument ?? document : document;
   if (cmd === 'paste') {
     // A page may not read the clipboard by itself: the plugin does.
     const text = await readText().catch(() => '');
@@ -30,5 +32,5 @@ export async function editCommand(cmd: EditCommand, target: Element | null = doc
   }
   const key = KEYS[cmd];
   if (editor && key) target.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
-  else document.execCommand(cmd);
+  else doc.execCommand(cmd);
 }

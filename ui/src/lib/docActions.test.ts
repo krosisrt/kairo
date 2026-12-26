@@ -21,7 +21,7 @@ const tauri = await import('./tauri');
 const { documents } = await import('./documents.svelte');
 const { dialog } = await import('./dialog.svelte');
 const { layout } = await import('./layout.svelte');
-const { closeTab, confirmDiscard, moveTabToNewWindow, copyTabToNewWindow, dropTabOutsideWindow } = await import('./docActions');
+const { answerQuit, closeTab, confirmClose, confirmDiscard, moveTabToNewWindow, copyTabToNewWindow, dropTabOutsideWindow } = await import('./docActions');
 
 let n = 0;
 /** A fresh file and a layout of two panes: [source, preview] and [source]. */
@@ -113,6 +113,79 @@ describe('closing tabs with unsaved edits', () => {
   });
 });
 
+describe('the one question before quitting or closing the window', () => {
+  const ask = (over = {}) => ({ files: [], terminals: [], changes: [], restart: false, answer: null, ...over });
+  const asked = async () => {
+    await vi.waitFor(() => expect(dialog.current).not.toBeNull());
+    return [dialog.current!.message, dialog.current!.detail];
+  };
+  beforeEach(() => { for (const p of documents.dirtyPaths) documents.revert(p); });
+
+  it('nothing to lose, or one terminal: goes without asking', async () => {
+    expect(await answerQuit(ask({ terminals: ['zsh'] }))).toBe('save');
+    expect(await confirmClose({ terminals: ['zsh'], changes: [] })).toBe(true);
+    expect(dialog.current).toBeNull();
+  });
+
+  it('several terminals ask, in the words of what happens', async () => {
+    for (const [going, message] of [
+      [() => answerQuit(ask({ terminals: ['web1', 'zsh'] })), 'Quit Kairo and its 2 terminals?'],
+      [() => answerQuit(ask({ terminals: ['web1', 'zsh'], restart: true })), 'Restart Kairo and its 2 terminals?'],
+      [() => confirmClose({ terminals: ['web1', 'zsh'], changes: [] }), 'Close this window and its 2 terminals?'],
+    ] as const) {
+      const p = going();
+      expect(await asked()).toEqual([message, 'web1, zsh']);
+      dialog.dismiss();
+      expect(await p).toBeFalsy();
+    }
+  });
+
+  it('a change that waits for Commit asks, with what else ends', async () => {
+    const p = answerQuit(ask({ terminals: ['zsh'], changes: ['shop'] }));
+    expect(await asked()).toEqual(['Quit Kairo without Commit?', 'A change that waits for Commit is rolled back: shop.\n\nQuitting also ends a terminal: zsh.']);
+    dialog.dismiss();
+    expect(await p).toBeNull();
+    const q = confirmClose({ terminals: [], changes: ['shop'] });
+    expect(await asked()).toEqual(['Close this window without Commit?', 'A change that waits for Commit is rolled back: shop.']);
+    dialog.answer('ok');
+    expect(await q).toBe(true);
+  });
+
+  it('files of every window and the terminals: one question', async () => {
+    const { path } = await setup();
+    const p = answerQuit(ask({ files: ['a.md', 'b.md'], terminals: ['web1'] }));
+    const [message, detail] = await asked();
+    expect(message).toBe('Save changes to 2 documents?');
+    expect(detail).toBe('a.md\nb.md\n\nYour changes will be lost if you don’t save them.\n\nQuitting also ends a terminal: web1.');
+    dialog.answer('discard');
+    expect(await p).toBe('discard');
+    expect(dialog.current).toBeNull();
+    expect(documents.isDirty(path)).toBe(false);
+    expect(disk.get(path)!.text).toBe('original');
+  });
+
+  it('answered in another window: does the same here, without asking', async () => {
+    const { path } = await setup();
+    expect(await answerQuit(ask({ files: ['x.md'], answer: 'save' }))).toBe('save');
+    expect(disk.get(path)!.text).toBe('edited');
+  });
+
+  it('auto-save: a Don’t Save given for another window’s untitled document leaves the edits here saved', async () => {
+    const { path } = await setup();
+    expect(await answerQuit(ask({ files: ['Untitled'], answer: 'discard' }), { autoSave: true })).toBe('discard');
+    expect(disk.get(path)!.text).toBe('edited');
+  });
+
+  it('edits the backend has not heard of yet are asked about', async () => {
+    const { path } = await setup();
+    const p = answerQuit(ask());
+    expect((await asked())[0]).toBe(`Save changes to “${path.split('/').pop()}”?`);
+    dialog.dismiss();
+    expect(await p).toBeNull();
+    expect(documents.isDirty(path)).toBe(true);
+  });
+});
+
 describe('tabs to another window', () => {
   beforeEach(() => {
     vi.mocked(tauri.openMainWindow).mockClear();
@@ -127,7 +200,7 @@ describe('tabs to another window', () => {
     dialog.answer('save');
     await moving;
     expect(disk.get(path)!.text).toBe('edited');
-    expect(tauri.openMainWindow).toHaveBeenCalledWith({ path, mode: 'source' });
+    expect(tauri.openMainWindow).toHaveBeenCalledWith({ kind: 'file', path, mode: 'source' });
     expect(layout.panes).toHaveLength(1);
     expect(layout.closedCount).toBe(closed);
   });
@@ -147,7 +220,7 @@ describe('tabs to another window', () => {
     await vi.waitFor(() => expect(dialog.current?.message).toMatch(/before copying it to a new window/));
     dialog.answer('saved');
     await copying;
-    expect(tauri.openMainWindow).toHaveBeenCalledWith({ path, mode: 'source' });
+    expect(tauri.openMainWindow).toHaveBeenCalledWith({ kind: 'file', path, mode: 'source' });
     expect(disk.get(path)!.text).toBe('original');
     expect(documents.docs[path].text).toBe('edited');
     expect(layout.panes).toHaveLength(2);
@@ -164,7 +237,7 @@ describe('tabs to another window', () => {
   it('a tab dropped outside goes to the backend with the drop point, then leaves this window', async () => {
     const { path, p1 } = await setup();
     await dropTabOutsideWindow(p1.id, p1.tabs[0].id, -40, 120, { autoSave: true });
-    expect(tauri.dropTabOutside).toHaveBeenCalledWith({ path, mode: 'source' }, -40, 120);
+    expect(tauri.dropTabOutside).toHaveBeenCalledWith({ kind: 'file', path, mode: 'source' }, -40, 120);
     expect(layout.panes).toHaveLength(1);
   });
 
@@ -186,5 +259,19 @@ describe('tabs to another window', () => {
     expect(tauri.openMainWindow).not.toHaveBeenCalled();
     expect(tauri.dropTabOutside).not.toHaveBeenCalled();
     expect(pane.tabs.some((t) => t.path === 'untitled:1')).toBe(true);
+  });
+
+  it('a terminal that is not connected opens there and leaves; a host’s files stay; a copy leaves the tab', async () => {
+    layout.restore({ activePane: 0, panes: [{ active: 0, tabs: [{ path: '/r/a.md' }] }] });
+    const [ssh, files] = [{ kind: 'ssh', target: 'me@lab:22', title: 'lab (2)' }, { kind: 'files', target: 'lab', title: 'lab · Files' }] as const;
+    const at = layout.activePaneId;
+    const [a, b] = [layout.openSession({ ...ssh }), layout.openSession({ ...files })];
+    await copyTabToNewWindow(at, a);
+    expect(tauri.openMainWindow).toHaveBeenLastCalledWith({ kind: 'session', session: { ...ssh, title: 'lab' } });
+    await moveTabToNewWindow(at, a);
+    expect(tauri.openMainWindow).toHaveBeenLastCalledWith({ kind: 'session', session: ssh });
+    await dropTabOutsideWindow(at, b, -1, -1);
+    expect(tauri.dropTabOutside).not.toHaveBeenCalled();
+    expect(layout.sessionTabs.map((t) => t.id)).toEqual([b]);
   });
 });

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "src-tauri"]
+members = [".", "src-tauri", "skein", "skein/src-tauri"]
 resolver = "2"
 
 [package]
@@ -27,17 +27,16 @@ cc = "1"
 ignore = "0.4"
 
 # Database
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 
 # The files' text is stored compressed (src/text.rs)
-zstd = "0.13"
+zstd = "0.14"
 
 # Parallelism
 rayon = "1"
 
 # Error handling
 anyhow = "1"
-thiserror = "1"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -47,14 +46,14 @@ serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 
 # Platform directories
-dirs = "5"
+dirs = "7"
 
 # Filesystem watching (live incremental index)
-notify = { version = "6", features = ["macos_fsevent"] }
-notify-debouncer-mini = "0.4"
+notify = { version = "9", features = ["macos_fsevent"] }
+notify-debouncer-mini = "0.8"
 
 # Config file persistence
-toml = "0.8"
+toml = "1.2"
 
 # Streaming log search: case-insensitive matching straight on the bytes
 regex = "1"
@@ -81,20 +80,24 @@ tree-sitter-java = "0.23"
 tree-sitter-c = "0.24"
 tree-sitter-cpp = "0.23"
 tree-sitter-ruby = "0.23"
-tree-sitter-php = "0.25"
+tree-sitter-php = "0.26"
 tree-sitter-bash = "0.25"
 pcre2 = "0.2.11"
 libc = "0.2"
 # Unicode data for the Regex Checker's Python port (src/regex_check/python/,
-# unicode.rs), as CPython uses it. Not rustpython-unicode: it needs rustc 1.95.
-icu_properties = "2"
-icu_casemap = "2"
+# unicode.rs), as CPython uses it.
+# Held at Unicode 17: icu 2.4 and unicode_names2 4 bring Unicode 18, 13,000 more characters
+# Python 3.13 (Unicode 15.1) doesn't know.
+icu_properties = "~2.2"
+icu_casemap = "~2.2"
 unicode_names2 = "3"
 
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
+# No symbols in what people install: 3 to 4.5 MB less. A panic still says its file and line.
+strip = true
 
 [dev-dependencies]
 tempfile = "3"

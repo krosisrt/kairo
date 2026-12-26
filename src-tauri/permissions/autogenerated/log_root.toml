@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-log-root"
+description = "Enables the log_root command without any pre-configured scope."
+commands.allow = ["log_root"]
+
+[[permission]]
+identifier = "deny-log-root"
+description = "Denies the log_root command without any pre-configured scope."
+commands.deny = ["log_root"]

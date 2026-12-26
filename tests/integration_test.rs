@@ -452,3 +452,60 @@ fn a_folder_that_appears_later_is_watched() {
     let file = write_file(&root, "new.conf", "x");
     assert!(wait_for(&file), "and what is created in it afterwards");
 }
+
+/// What the watcher reports, and what the index holds once it has been told: files created,
+/// renamed and deleted, a folder moved in and out, all in a root reached through a link.
+#[cfg(unix)]
+#[test]
+fn changes_in_a_watched_folder_reach_the_index() {
+    use std::time::{Duration, Instant};
+    let parent = TempDir::new().unwrap();
+    let base = parent.path().canonicalize().unwrap();
+    let real = base.join("real");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(outside.join("moved/deep")).unwrap();
+    std::fs::create_dir(&real).unwrap();
+    write_file(&outside.join("moved/deep"), "in.md", "came with its folder");
+    write_file(&real, "first.md", "there from the start");
+    let root = base.join("link");
+    std::os::unix::fs::symlink(&real, &root).unwrap();
+
+    let cfg = IndexConfig::default();
+    let (_db_file, mut conn) = test_db();
+    indexer::index_folder(&mut conn, &root, &cfg).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let roots = vec![root.clone()];
+    let watched = roots.clone();
+    oculus::watcher::spawn(move || watched.clone(), IndexConfig::default, move |paths| {
+        let _ = tx.send(paths);
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let mut becomes = |what: &str, want: &[&str]| {
+        let until = Instant::now() + Duration::from_secs(20);
+        let mut seen = Vec::new();
+        while Instant::now() < until {
+            if let Ok(paths) = rx.recv_timeout(Duration::from_millis(500)) {
+                indexer::index_paths(&mut conn, &roots, &paths, &cfg).unwrap();
+                seen.extend(paths);
+            }
+            if indexed(&conn, &root) == want {
+                return;
+            }
+        }
+        panic!("{what}: the index holds {:?}, reported: {seen:?}", indexed(&conn, &root));
+    };
+
+    write_file(&real, "new.md", "x");
+    becomes("a file created", &["first.md", "new.md"]);
+    std::fs::rename(real.join("new.md"), real.join("other.md")).unwrap();
+    becomes("a file renamed", &["first.md", "other.md"]);
+    std::fs::rename(outside.join("moved"), real.join("moved")).unwrap();
+    becomes("a folder moved in", &["first.md", "moved/deep/in.md", "other.md"]);
+    write_file(&real.join("moved/deep"), "later.md", "x");
+    becomes("a file in the folder moved in", &["first.md", "moved/deep/in.md", "moved/deep/later.md", "other.md"]);
+    std::fs::rename(real.join("moved"), outside.join("back")).unwrap();
+    becomes("a folder moved out", &["first.md", "other.md"]);
+    std::fs::remove_file(real.join("other.md")).unwrap();
+    becomes("a file deleted", &["first.md"]);
+}

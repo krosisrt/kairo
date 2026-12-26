@@ -4,11 +4,11 @@
  * A canvas that has drawn an SVG containing <foreignObject> is tainted in
  * WebKit (and Chromium): reading it back throws SecurityError. Mermaid draws
  * its labels as HTML in <foreignObject>, so a Mermaid diagram is rendered
- * again with SVG text labels for the PNG (renderMermaid's `htmlLabels`);
+ * again with SVG text labels for the PNG (`htmlLabels: false`);
  * PlantUML already draws plain SVG text. An SVG shown as an image runs no
  * script and loads nothing from outside, so this needs no sanitizing.
  */
-import { renderMermaid } from './mermaid';
+import { drawDiagram } from './drawing';
 import type { DiagramTheme } from './diagramTheme.svelte';
 
 /** WebKit refuses canvases larger than this many pixels. */
@@ -93,6 +93,6 @@ export async function diagramPng(
   shownSvg: string,
   { theme = 'light' as DiagramTheme, look = undefined as string | undefined, background = '#ffffff' } = {},
 ): Promise<Uint8Array> {
-  const svg = lang === 'mermaid' ? await renderMermaid(source, { htmlLabels: false, theme, look }) : shownSvg;
+  const svg = lang === 'mermaid' ? await drawDiagram(lang, source, { htmlLabels: false, theme, look }) : shownSvg;
   return svgToPng(svg, { background });
 }

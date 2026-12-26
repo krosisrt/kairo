@@ -1,0 +1,1489 @@
+<script lang="ts">
+  /**
+   * A query tab (SKEIN-68, docs/postgres/PROPOSAL.md; mockup docs/mockups/Postgres.html): an SQL
+   * editor over the last result, on a database host's own connection. It only reads until it is
+   * unlocked, and is locked again by every new connection; on a host marked with a warning a change
+   * then waits for Commit. It connects when first shown. Nothing runs by itself: not on opening, not from the history, not on loading a
+   * saved query (`queries.ts`), and not after a lost connection. What the database is stays in the core: this file names no kind of it.
+   * On the left, what the database holds; a table chosen there takes the editor's place
+   * (`TableView.svelte`) until Query brings it back as it was.
+   * Placed as a Files tab is, by its pane's rect under the tab row.
+   */
+  import { invoke } from '@tauri-apps/api/core';
+  import { heightMotion } from '@krosis/theme-kit/svelte';
+  import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte';
+  import type { DbObject } from './browse';
+  import { customSchemes } from '$lib/customSchemes.svelte';
+  import { asDbError, changedText, errorText, leftOut, LIMIT, lostText, oneLine, rowsText, took, waitingText, type About, type Checked, type DbError, type Rows, type Written } from './databases';
+  import { confirmAction } from './dialog';
+  import { hosts, type PgParams, type SqliteParams } from './hosts.svelte';
+  import Icon from './Icon.svelte';
+  import { appearance } from './interface.svelte';
+  import { NameBook, namesFor, type Names } from './names';
+  import ObjectList from './ObjectList.svelte';
+  import PaneMenu from './PaneMenu.svelte';
+  import QueryHistory from './QueryHistory.svelte';
+  import { action, applies, isSaved, useQuery, withWord, type Saved, type Way } from './queries';
+  import { queries } from './queries.svelte';
+  import ResultGrid from './ResultGrid.svelte';
+  import type { SqlEditor } from './sqlEditor';
+  import type { Link } from './sqlLink';
+  import { bind, offsetOf, statements, wordFrom, type Bound, type Span } from './sqlText';
+  import TableView from './TableView.svelte';
+  import type { Tab } from './tabs.svelte';
+  import { resolveTerminal } from './theme';
+
+  let {
+    tab,
+    active,
+    shown,
+    rect,
+    inset = 0,
+    foot = 0,
+    framed,
+    mod,
+    copy,
+    onfocused,
+    listOpen,
+    onlist,
+    onquery,
+    onsaveas,
+    askvalues,
+    onnotone,
+  }: {
+    tab: Tab;
+    active: boolean;
+    shown: boolean;
+    rect: { x: number; y: number; w: number; h: number } | null;
+    inset?: number;
+    /** Pixels at the bottom left to the pane's status bar. */
+    foot?: number;
+    framed: boolean;
+    mod: string;
+    copy: (text: string) => void;
+    onfocused: () => void;
+    /** The list of saved queries is open for this tab. */
+    listOpen: boolean;
+    onlist: () => void;
+    /** A query chosen on the bar; the app opens a new tab for it when asked to. */
+    onquery: (q: Saved, way: Way) => void;
+    /** Asks for a new query's name and settings; its file once saved, else null. */
+    onsaveas: (sql: string, host: string) => Promise<string | null>;
+    /** Asks for the values of a query about to run; null when the user leaves. */
+    askvalues: (name: string, database: string, labels: string[], last: Record<string, Given>) => Promise<Record<string, Given> | null>;
+    /** The file is no database: the app shows it as a file. */
+    onnotone: () => void;
+  } = $props();
+
+  type Given = { text: string; none: boolean };
+
+  /** What it is on: a saved host, or a SQLite file opened by itself (docs/one-app/PLAN.md §9). */
+  const of = $derived(tab.file ? { file: tab.file } : { host: tab.target ?? '' });
+  /** Its name to the saved queries, and in words. */
+  const database = $derived(tab.file ?? tab.target ?? '');
+  const host = $derived(database.slice(tab.file ? database.lastIndexOf('/') + 1 : 0));
+  let root: HTMLElement;
+  let editorBox: HTMLElement;
+  let editor: SqlEditor | undefined = $state.raw();
+  let gone = false;
+
+  // ----- The connection -----
+
+  /** The connection's number in the core, while there is one (a lost one too, until closed). */
+  let conn: number | null = null;
+  let phase = $state<'closed' | 'opening' | 'open' | 'lost'>('closed');
+  let about = $state.raw<About | null>(null);
+  /** Why it did not open, or how it was lost. */
+  let trouble = $state('');
+  let lostAt = $state('');
+  /** What became of a change when it was lost. */
+  let lostChange = $state<string | null>(null);
+  /** Something the core could not keep (the keychain refused). */
+  let note = $state('');
+
+  /** The opening under way: a query to be run waits for it. */
+  let opened: Promise<void> = Promise.resolve();
+  function open() {
+    if (phase !== 'opening' && phase !== 'open') opened = connect();
+    return opened;
+  }
+  async function connect() {
+    phase = 'opening';
+    trouble = note = '';
+    // Every connection starts locked.
+    unlocked = false;
+    pending = null;
+    const old = conn;
+    conn = null;
+    try {
+      if (old !== null) await invoke('db_close', { id: old });
+      const o = await invoke<{ id: number; about: About; note: string | null }>('db_open', { ...of });
+      if (gone) return void invoke('db_close', { id: o.id });
+      conn = o.id;
+      about = o.about;
+      session = o.id;
+      book.clear();
+      note = o.note ?? '';
+      phase = 'open';
+      editor?.dialect(o.about.dialect);
+      changed();
+      // A query loaded meanwhile was not checked yet.
+      if (ready && ready.state === 'offline' && ready.text === doc) void check();
+    } catch (e) {
+      const error = asDbError(e);
+      if (error.kind === 'notDatabase') return onnotone();
+      trouble = errorText(error);
+      phase = 'closed';
+    }
+  }
+
+  /** `unknown`: something was being committed just then. */
+  function lost(why: string, unknown = false) {
+    if (phase !== 'open') return;
+    phase = 'lost';
+    lostChange = lostText({ unlocked, waiting: !!pending, writing: !!running?.writes, unknown });
+    // The rows it gave are not in the database, and nothing is said to be changed.
+    if (pending) [result, did] = [null, null];
+    unlocked = false;
+    pending = null;
+    trouble = why;
+    lostAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  // ----- What the database holds -----
+
+  /** The connection the list is of; 0: none yet. */
+  let session = $state(0);
+  /** A question of the list, a table or the editor's names, to this tab's connection. */
+  async function ask<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+    const id = conn;
+    if (id === null) throw { kind: 'other', message: 'there is no connection' } satisfies DbError;
+    try {
+      return await invoke<T>(command, { id, ...args });
+    } catch (e) {
+      const error = asDbError(e);
+      if (error.kind === 'ended' && conn === id) lost(error.message);
+      throw error;
+    }
+  }
+  const book = new NameBook({
+    names: (schema, prefix) => ask<Names | null>('db_names', { schema, prefix }),
+    columns: (table) => ask<Names | null>('db_columns', { table }),
+  });
+
+  /** The table chosen, and whether it or the editor is shown. */
+  let object = $state.raw<DbObject | null>(null);
+  let mode = $state<'query' | 'rows' | 'structure'>('query');
+  /** The table's own side, kept while the editor is shown. */
+  let side = $state<'rows' | 'structure'>('rows');
+  let tableView: TableView | undefined = $state();
+  /** Its rows are being read. */
+  let paging = $state(false);
+  let tableWords = $state<string | null>(null);
+  function openObject(o: DbObject) {
+    if (object?.schema !== o.schema || object.name !== o.name) object = o;
+    if (mode === 'query') mode = side;
+  }
+  function showTable(what: 'rows' | 'structure') {
+    mode = side = what;
+  }
+  /** Back to the editor, on the page at once: hidden, it could not take the keys. */
+  function showQuery() {
+    if (mode === 'query') return;
+    // Rows still being read would keep the connection from the editor.
+    if (paging) void tableView?.stop();
+    mode = 'query';
+    flushSync();
+  }
+
+  const LIST = 'skein.sqlList';
+  const LIST_WIDTH = 'skein.sqlListWidth';
+  /** The schemas open in the list; it is not on the page while it is hidden. */
+  let openSchemas = $state.raw<string[] | null>(null);
+  function stored(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function store(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* a convenience only */
+    }
+  }
+  let holdsShown = $state(stored(LIST) !== 'off');
+  let holdsWidth = $state(Number(stored(LIST_WIDTH)) || 200);
+  function toggleHolds() {
+    holdsShown = !holdsShown;
+    store(LIST, holdsShown ? 'on' : 'off');
+  }
+  function widen(w: number, keep = false) {
+    holdsWidth = Math.round(Math.max(140, Math.min(w, 420, (root?.clientWidth ?? 900) - 240)));
+    if (keep) store(LIST_WIDTH, String(holdsWidth));
+  }
+  function dragWidth(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const grip = e.currentTarget as HTMLElement;
+    const [x, w] = [e.clientX, holdsWidth];
+    grip.setPointerCapture(e.pointerId);
+    const go = (m: PointerEvent) => widen(w + m.clientX - x);
+    grip.addEventListener('pointermove', go);
+    grip.addEventListener(
+      'lostpointercapture',
+      () => {
+        grip.removeEventListener('pointermove', go);
+        widen(holdsWidth, true);
+      },
+      { once: true },
+    );
+  }
+
+  // Restored tabs connect when looked at, not all at once.
+  let began = false;
+  function begin() {
+    if (began) return;
+    began = true;
+    void open();
+  }
+  $effect(() => {
+    if (shown) untrack(begin);
+  });
+
+  // A connection that ends while nothing runs is noticed here; one that ends under a statement
+  // is that statement's answer.
+  $effect(() => {
+    if (phase !== 'open') return;
+    const timer = setInterval(async () => {
+      const id = conn;
+      if (id === null || running || paging || settling) return;
+      const why = await invoke<string | null>('db_ended', { id }).catch(() => null);
+      if (why && conn === id && !running) lost(why);
+    }, 3000);
+    return () => clearInterval(timer);
+  });
+
+  onDestroy(() => {
+    gone = true;
+    editor?.destroy();
+    // A statement still running is stopped by it.
+    if (conn !== null) void invoke('db_close', { id: conn }).catch(() => {});
+  });
+
+  // ----- Running -----
+
+  let running = $state<{ since: number; stopping: boolean; /** It may change data. */ writes?: boolean; /** Rows an export has written. */ exported?: number } | null>(null);
+  let now = $state(0);
+  /** This tab may change data. The core has its own word on it. */
+  let unlocked = $state(false);
+  /** A change that waits for Commit, and when its time is up. */
+  let pending = $state.raw<{ changed: number | null; until: number } | null>(null);
+  /** Commit or Roll Back is under way. */
+  let settling = $state(false);
+  /** An export that is done, in words. */
+  let written = $state('');
+  /** A file is being chosen or written. */
+  let exporting = $state(false);
+  let result = $state.raw<Rows | null>(null);
+  let failure = $state.raw<{ error: DbError; ms: number; at: Span | null; /** Found by the check: nothing has run. */ checked?: boolean; /** The text it was found in. */ text?: string; /** A saved query run directly. */ direct?: boolean; /** Commit was refused. */ commit?: boolean } | null>(null);
+  /** A loaded query, and whether the database has read it. Nothing has run. */
+  let ready = $state.raw<{ text: string; state: 'offline' | 'checking' | 'checked' | 'several' } | null>(null);
+  /** What the rows on screen came from, to be exported: null when it changed something. */
+  let source = $state.raw<{ sql: string; values: (string | null)[] } | null>(null);
+  /** The last statement changed something, or may have: what it did, in words. */
+  let did = $state<string | null>(null);
+  /** When the rows on screen were read. */
+  let readAt = $state('');
+  let leftOutShut = $state(false);
+  /** The connection is taken: nothing else can be asked of it. */
+  const busy = $derived(!!running || paging || !!pending || exporting);
+  /** A quick statement does not flash its clock. */
+  const slow = $derived(!!running && now - running.since >= 300);
+  const runningFor = $derived(running ? took(Math.max(1, Math.floor((now - running.since) / 1000)) * 1000).replace('.0', '') : '');
+
+  $effect(() => {
+    if (!running) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 100);
+    return () => clearInterval(timer);
+  });
+
+  /** The Run button and ⌘Enter. */
+  async function run() {
+    const what = editor?.chosen();
+    if (what) await send(what, unlocked ? 'write' : 'read');
+  }
+
+  /** Runs a statement. `read` and `direct` go by `db_read`, which only reads whatever this tab may
+   *  do, and a saved query run directly never goes another way (PROPOSAL.md §10). `outside`: not in
+   *  a transaction, as the user has just agreed. */
+  async function send(what: Span & { text: string }, how: 'read' | 'direct' | 'write' | 'outside') {
+    if (phase !== 'open' || conn === null || running || paging || pending || exporting || !editor) return;
+    const b = bind(what.text, about?.dialect ?? null);
+    if (b.problem) return wrong(b.problem, what.from);
+    const empty = b.labels.find((l) => !given[l]?.none && !given[l]?.text);
+    if (empty !== undefined) {
+      await tick();
+      root.querySelectorAll<HTMLInputElement>('.values input')[b.labels.indexOf(empty)]?.focus();
+      return;
+    }
+    const values = b.labels.map((l) => (given[l].none ? null : given[l].text));
+    const id = conn;
+    const since = Date.now();
+    const writes = how === 'write' || how === 'outside';
+    running = { since, stopping: false, writes };
+    ready = null;
+    written = '';
+    editor.mark(null);
+    let again = false;
+    try {
+      const args = { sql: b.sql, typed: what.text, values, limit: LIMIT };
+      const w: Written = writes ? await invoke<Written>('db_write', { id, change: { ...args, outside: how === 'outside' } }) : { rows: await invoke<Rows>('db_read', { id, ...args }), changed: null, waitsMs: null };
+      if (gone) return;
+      result = w.rows;
+      did = w.changed !== null ? changedText(w.changed) : null;
+      source = w.changed === null && w.waitsMs === null && w.rows.columns.length ? { sql: b.sql, values } : null;
+      if (w.waitsMs !== null) {
+        now = Date.now();
+        pending = { changed: w.changed, until: now + w.waitsMs };
+      }
+      // A table may have been made or changed: the editor asks for its names again.
+      if (writes && w.changed === null && !w.rows.columns.length) book.clear();
+      failure = null;
+      leftOutShut = false;
+      readAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (e) {
+      const error = asDbError(e);
+      // The rows of an earlier statement stay when the connection goes; an error replaces them.
+      if (error.kind === 'ended') lost(error.message);
+      else if (error.kind === 'unknown') lost(error.message, true);
+      else {
+        again = how === 'write' && error.kind === 'statement' && error.outside;
+        failure = { error, ms: Date.now() - since, at: placed(error, b, what), direct: how === 'direct' };
+        result = null;
+        source = null;
+      }
+    } finally {
+      running = null;
+    }
+    if (again && (await confirmAction('Run it outside a transaction?', `“${oneLine(what.text).slice(0, 120)}” cannot run in one, so it has not run. By itself it cannot be rolled back, and stopping it may leave it half done.`, 'Run'))) {
+      if (unlocked && editor.text().slice(what.from, what.to) === what.text) await send(what, 'outside');
+    }
+  }
+
+  // ----- Changing data (PROPOSAL.md §2) -----
+
+  const secondsLeft = $derived(pending ? Math.max(0, Math.ceil((pending.until - now) / 1000)) : 0);
+
+  async function unlock() {
+    const id = conn;
+    if (id === null || phase !== 'open') return;
+    try {
+      const waits = await invoke<number | null>('db_waits', { id });
+      const text = waits
+        ? `What Run changes waits for Commit, ${waits} seconds at most, and is rolled back after that.`
+        : 'What Run changes is saved at once, and there is no Undo. To be asked for Commit each time, turn on “Warn in the title bar” in its folder’s settings.';
+      if (!(await confirmAction(`Let this tab change data in ${about?.database ?? host}?`, `${text} The tab only reads again once it is locked, closed or connected anew.`, 'Unlock')) || conn !== id) return;
+      await invoke('db_unlock', { id });
+      if (conn === id && phase === 'open') unlocked = true;
+    } catch (e) {
+      const error = asDbError(e);
+      if (error.kind === 'ended') lost(error.message);
+      else note = `Not unlocked: ${errorText(error)}`;
+    }
+    if (mode === 'query') editor?.focus();
+  }
+  async function lock() {
+    const id = conn;
+    if (id === null) return;
+    const waited = !!pending;
+    unlocked = false;
+    try {
+      await invoke('db_lock', { id });
+      if (waited) rolledBack('The tab is locked, and the change that waited is rolled back.');
+    } catch (e) {
+      note = errorText(asDbError(e));
+    }
+  }
+
+  /** Nothing of the change is left: the rows it gave are not in the database. */
+  function rolledBack(words: string) {
+    pending = null;
+    result = null;
+    did = words;
+  }
+
+  async function commit() {
+    const id = conn;
+    if (id === null || !pending || settling) return;
+    settling = true;
+    const { changed } = pending;
+    try {
+      await invoke('db_commit', { id });
+      pending = null;
+      did = changed === null ? 'Committed' : `${changedText(changed)}, committed`;
+    } catch (e) {
+      const error = asDbError(e);
+      if (error.kind === 'ended') lost(error.message);
+      else if (error.kind === 'unknown') lost(error.message, true);
+      else if (error.kind === 'waits') note = errorText(error);
+      else {
+        rolledBack('Rolled back');
+        failure = { error, ms: 0, at: null, commit: true };
+      }
+    } finally {
+      settling = false;
+    }
+  }
+  /** `late`: nobody chose in time. The core rolls it back too, by its own clock. */
+  async function rollBack(late = false) {
+    const id = conn;
+    if (id === null || !pending || settling) return;
+    settling = true;
+    try {
+      await invoke('db_roll_back', { id });
+      rolledBack(late ? 'Nobody chose Commit in time: the change is rolled back.' : 'The change is rolled back.');
+    } catch (e) {
+      const error = asDbError(e);
+      if (error.kind === 'ended') lost(error.message);
+      else rolledBack(`The change is not committed (${errorText(error)}).`);
+    } finally {
+      settling = false;
+    }
+  }
+  $effect(() => {
+    if (!pending) return;
+    const until = pending.until;
+    const timer = setInterval(() => {
+      now = Date.now();
+      if (now >= until) void rollBack(true);
+    }, 250);
+    return () => clearInterval(timer);
+  });
+
+  // ----- Export -----
+
+  let menuAt = $state.raw<{ x: number; y: number } | null>(null);
+  const exportable = $derived(mode === 'query' ? source : mode === 'rows' ? object : null);
+  async function exportAs(format: 'csv' | 'json') {
+    const id = conn;
+    if (id === null || phase !== 'open' || running || paging || pending || exporting) return;
+    const table = mode === 'rows' && object;
+    const what = table ? { table: tableView?.shownRows() } : source && { query: source };
+    if (!what) return;
+    exporting = true;
+    note = written = '';
+    // It runs once its file is chosen: from then on it has a count.
+    const timer = setInterval(async () => {
+      const n = await invoke<number | null>('db_progress', { id }).catch(() => null);
+      if (n === null || !exporting) return;
+      running = { since: running?.since ?? Date.now(), stopping: running?.stopping ?? false, exported: n };
+    }, 250);
+    try {
+      const done = await invoke<{ rows: number; file: string; elapsedMs: number } | null>('db_export', { id, what, format, name: table ? table.name : (own?.query.name ?? `${about?.database ?? host} result`) });
+      if (done) written = `${rowsText(done.rows, false)} written to ${done.file} in ${took(done.elapsedMs)}.`;
+    } catch (e) {
+      const error = asDbError(e);
+      if (error.kind === 'ended') lost(error.message);
+      note = said = error.kind === 'stopped' ? 'The export was stopped: no file was written.' : `Not exported: ${errorText(error)}`;
+    } finally {
+      clearInterval(timer);
+      exporting = false;
+      running = null;
+    }
+  }
+
+  /** Marks an error's place in the editor, unless the text has changed since. */
+  function placed(error: DbError, b: Bound, what: Span & { text: string }): Span | null {
+    if (error.kind !== 'statement' || !error.place || editor?.text().slice(what.from, what.to) !== what.text) return null;
+    const w = wordFrom(what.text, b.back(offsetOf(b.sql, ...error.place)));
+    const at = { from: what.from + w.from, to: what.from + w.to };
+    editor.mark(at);
+    return at;
+  }
+
+  /** Something Skein itself sees wrong: nothing is sent. */
+  function wrong(p: Span & { text: string }, from: number) {
+    const at = { from: from + p.from, to: from + p.to };
+    failure = { error: { kind: 'other', message: p.text }, ms: 0, at, checked: true, text: doc };
+    result = null;
+    ready = null;
+    editor?.mark(at);
+  }
+
+  async function stop() {
+    if (paging) return void tableView?.stop();
+    if (!running || running.stopping || conn === null) return;
+    running.stopping = true;
+    try {
+      await invoke('db_stop', { id: conn });
+    } catch (e) {
+      note = `Not stopped: ${errorText(asDbError(e))}`;
+    }
+    // It may have been too late or too early: Stop can be pressed again.
+    setTimeout(() => running && (running.stopping = false), 2000);
+  }
+
+  /** An error's place as the editor counts it: its line in the whole text. */
+  const place = $derived.by(() => {
+    if (!failure?.at || !editor) return null;
+    const before = editor.text().slice(0, failure.at.from);
+    const line = before.split('\n').length;
+    return { line, column: [...before.slice(before.lastIndexOf('\n') + 1)].length + 1 };
+  });
+  function goToPlace() {
+    if (!failure?.at) return;
+    editor?.mark(failure.at, true);
+    editor?.focus();
+  }
+
+  // ----- What the title bar, the status bar and the tab say -----
+  const words = $derived(
+    pending
+      ? 'open transaction'
+      : mode !== 'query' && !slow
+      ? tableWords
+      : slow
+      ? running?.exported !== undefined
+        ? `exporting, ${rowsText(running.exported, false)}`
+        : `running, ${runningFor}`
+      : ready || failure?.checked
+        ? 'nothing has run'
+        : failure
+        ? `${failure.error.kind === 'stopped' ? 'stopped' : 'failed'} · ${took(failure.ms)}`
+        : result
+          ? `${did ?? (result.columns.length ? rowsText(result.rows.length, result.more) : 'done')} · ${phase === 'lost' ? `read at ${readAt}` : took(result.elapsedMs)}`
+          : null,
+  );
+  $effect(() => {
+    tab.db = { state: phase, result: words, about, waiting: !!pending };
+  });
+
+  // ----- The text, its values and its saved query -----
+
+  /** The editor's text and what of it Run takes, for what is shown around it. */
+  let doc = $state('');
+  let labels = $state.raw<string[]>([]);
+  /** The bound text of the statement the fields are for, to tell whether the check was of it. */
+  let boundSql = $state('');
+  let link = $state.raw<Link | null>(null);
+  function changed() {
+    if (!editor) return;
+    doc = editor.text();
+    link = editor.link();
+    const b = bind(editor.chosen()?.text ?? '', about?.dialect ?? null);
+    boundSql = b.sql;
+    if (b.labels.join('\0') !== labels.join('\0')) labels = b.labels;
+    for (const l of b.labels) given[l] ??= { text: '', none: false };
+    // Another text: what the check said is not of it.
+    if (ready && ready.text !== doc) ready = null;
+    if (failure?.checked && failure.text !== doc) failure = null;
+  }
+  /** The values, by label: kept while the tab is open, never saved. */
+  let given = $state<Record<string, Given>>({});
+  /** What the database said of the text it checked. */
+  let checked = $state.raw<{ sql: string; answer: Checked } | null>(null);
+  const types = $derived(checked && checked.sql === boundSql ? checked.answer.values : []);
+
+  /** The saved query in the editor, as its file is now; null when there is none, or it was deleted. */
+  const own = $derived(link ? (queries.files.filter(isSaved).find((f) => f.file === link?.file) ?? null) : null);
+  const edited = $derived(!!own && own.query.sql.trimEnd() !== doc.trimEnd());
+  const barQueries = $derived(queries.files.filter(isSaved).filter((f) => f.query.bar && applies(f, database)));
+
+  function offer(word: string) {
+    const q = withWord(queries.files, word, database);
+    return q && { name: q.query.name, file: q.file, sql: q.query.sql };
+  }
+
+  let checking: Promise<void> = Promise.resolve();
+
+  /** Has the database read the text without running it: errors, the values' types, the columns. */
+  function check(): Promise<void> {
+    const text = doc;
+    const all = statements(text, about?.dialect ?? null);
+    if (!editor || !all.length) return checking;
+    if (all.length > 1) {
+      ready = { text, state: 'several' };
+      return checking;
+    }
+    const what = { ...all[0], text: text.slice(all[0].from, all[0].to) };
+    const b = bind(what.text, about?.dialect ?? null);
+    if (b.problem) {
+      wrong(b.problem, what.from);
+      return checking;
+    }
+    const id = conn;
+    if (phase !== 'open' || id === null) {
+      ready = { text, state: 'offline' };
+      return checking;
+    }
+    const mine = (ready = { text, state: 'checking' });
+    checking = invoke<Checked>('db_check', { id, sql: b.sql }).then(
+      (answer) => {
+        if (gone || ready !== mine) return;
+        checked = { sql: b.sql, answer };
+        ready = { text, state: 'checked' };
+      },
+      (e) => {
+        if (gone || ready !== mine) return;
+        const error = asDbError(e);
+        if (error.kind === 'ended') {
+          ready = { text, state: 'offline' };
+          return lost(error.message);
+        }
+        ready = null;
+        failure = { error, ms: 0, at: placed(error, b, what), checked: true, text };
+      },
+    );
+    return checking;
+  }
+
+  /** Puts a query in the editor, ready to run. One edit, so Undo brings back what was there. */
+  function load(q: Saved) {
+    if (!editor) return;
+    showQuery();
+    editor.load(q.query.sql, { file: q.file, was: q.query.sql });
+    fresh();
+  }
+  /** A saved query is in the editor: what was shown was another's. */
+  function fresh() {
+    if (note === said) note = '';
+    editor?.mark(null);
+    // A change that waits stays in sight, and is not hidden under another query's check.
+    if (!pending) result = null;
+    source = null;
+    did = null;
+    failure = null;
+    changed();
+    if (!pending) void check();
+  }
+
+  /** What was said about a chosen query: gone with the next one. */
+  let said = '';
+
+  let loaded: (e: SqlEditor) => void = () => {};
+  const editorLoaded = new Promise<SqlEditor>((done) => (loaded = done));
+
+  /** A saved query chosen for this tab, from anywhere: loaded, or run directly (`queries.ts`). */
+  export async function take(q: Saved, way: Way) {
+    await editorLoaded;
+    if (gone) return;
+    if (pending) return void (note = said = 'A change waits: Commit it or Roll Back first.');
+    await useQuery(q, action(q.query, way), {
+      dialect: () => about?.dialect ?? null,
+      busy: () => busy,
+      load,
+      text: () => editor?.text() ?? '',
+      say: (what) => (note = said = what),
+      async ask(labels) {
+        const answer = await askvalues(q.query.name, about?.database ?? host, labels, given);
+        if (!answer || gone) return false;
+        given = { ...given, ...answer };
+        return true;
+      },
+      async connected() {
+        // A tab just opened for it connects now; one that lost its connection does not again.
+        begin();
+        await opened;
+        await checking;
+        return !gone && phase === 'open';
+      },
+      async read() {
+        const at = editor && statements(editor.text(), about?.dialect ?? null)[0];
+        if (at && editor) await send({ ...at, text: editor.text().slice(at.from, at.to) }, 'direct');
+      },
+    });
+    if (active) focus();
+  }
+
+  /** A query's file was renamed with its query. */
+  export function renamed(from: string, to: string, sql: string) {
+    if (editor?.link()?.file === from) editor.relink({ file: to, was: sql });
+  }
+
+  /** ⌘S: to the query's file, or as a new query. */
+  async function save() {
+    if (!editor || !doc.trim()) return;
+    const text = editor.text();
+    try {
+      const l = editor.link();
+      if (!own || !l) {
+        const file = await onsaveas(text, database);
+        if (file !== null && !gone) editor.relink({ file, was: text });
+        return editor.focus();
+      }
+      if (!edited) return;
+      const q = own;
+      if (!(await invoke<boolean>('query_save_text', { file: q.file, sql: text, was: l.was }))) {
+        const title = `“${q.query.name}” was changed elsewhere. Replace it?`;
+        if (!(await confirmAction(title, 'Its file no longer holds the text you loaded. Replacing it loses that change.', 'Replace'))) return editor.focus();
+        if (!(await invoke<boolean>('query_save_text', { file: q.file, sql: text, was: q.query.sql }))) throw 'it was changed again';
+      }
+      if (!gone) editor.relink({ file: q.file, was: text });
+      editor.focus();
+    } catch (e) {
+      note = `Not saved: ${e}`;
+    }
+  }
+
+  // ----- The editor -----
+
+  onMount(() => {
+    void import('./sqlEditor')
+      .then(({ sqlEditor }) => {
+        if (gone) return;
+        editor = sqlEditor(editorBox, { hint: `select … (${mod}⏎ runs the statement under the caret)`, onrun: () => void run(), onchange: changed, offer, onloaded: fresh, names: (at) => namesFor(at, book) });
+        if (about) editor.dialect(about.dialect);
+        loaded(editor);
+        if (active) focus();
+      })
+      .catch((e) => (note = `The editor did not load: ${e}`));
+  });
+
+  /** The keys, from the app (this tab was picked). */
+  export function focus() {
+    // Never from a dialog: what is typed for it (a password) must not land in the editor.
+    if (historyOpen || document.querySelector('.tk-backdrop:not([inert])')) return;
+    if (mode === 'query') editor?.focus();
+    else tableView?.focus();
+  }
+
+  const syntax = $derived.by(() => {
+    const s = resolveTerminal({ follow: 'interface' }, appearance(), customSchemes.byId).syntax;
+    return Object.entries(s)
+      .map(([k, v]) => `--hl-${k}:${v}`)
+      .join(';');
+  });
+
+  const HEIGHT = 'skein.sqlHeight';
+  const MIN_EDITOR = 48;
+  const MIN_RESULT = 96;
+  let editorHeight = $state(readHeight());
+  function readHeight(): number {
+    try {
+      return Number(localStorage.getItem(HEIGHT)) || 150;
+    } catch {
+      return 150;
+    }
+  }
+  function size(h: number, keep = false) {
+    const room = (root?.clientHeight ?? 600) - 26 - MIN_RESULT;
+    editorHeight = Math.round(Math.max(MIN_EDITOR, Math.min(h, room)));
+    if (!keep) return;
+    try {
+      localStorage.setItem(HEIGHT, String(editorHeight));
+    } catch {
+      /* a convenience only */
+    }
+  }
+  function drag(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const grip = e.currentTarget as HTMLElement;
+    const [y, h] = [e.clientY, editorBox.offsetHeight];
+    grip.setPointerCapture(e.pointerId);
+    const go = (m: PointerEvent) => size(h + m.clientY - y);
+    grip.addEventListener('pointermove', go);
+    grip.addEventListener(
+      'lostpointercapture',
+      () => {
+        grip.removeEventListener('pointermove', go);
+        size(editorHeight, true);
+      },
+      { once: true },
+    );
+  }
+
+  // ----- The history -----
+
+  let historyOpen = $state(false);
+  const kept = $derived((hosts.find(host)?.params as PgParams | SqliteParams | null | undefined)?.history !== false);
+  function closeHistory(refocus: boolean) {
+    historyOpen = false;
+    if (refocus) void tick().then(() => editor?.focus());
+  }
+  async function clearHistory() {
+    historyOpen = false;
+    if (!(await confirmAction(`Clear the query history of ${host}?`, 'The statements kept for this database are forgotten on this computer. Nothing changes in the database.', 'Clear'))) return;
+    await invoke('db_history_clear', { ...of }).catch((e) => (note = String(e)));
+  }
+
+  function keys(e: KeyboardEvent) {
+    const held = mod === '⌘' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!held || e.altKey || e.shiftKey) return;
+    // From the rows too; the editor's own ⌘Enter has run already.
+    if (e.key === 'Enter' && !e.defaultPrevented && mode === 'query') void run();
+    else if (e.key === '.' && (running || paging)) void stop();
+    else if (e.key.toLowerCase() === 's' && mode === 'query') void save();
+    else return;
+    e.preventDefault();
+  }
+
+  const left = $derived(result && leftOut(result));
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="database-tab"
+  class:shown
+  class:focused={framed && active}
+  style={syntax}
+  style:left={rect ? `${rect.x * 100}%` : null}
+  style:top={rect ? `calc(${rect.y * 100}% + ${inset}px)` : null}
+  style:width={rect ? `${rect.w * 100}%` : null}
+  style:height={rect ? `calc(${rect.h * 100}% - ${inset + foot}px)` : null}
+  onpointerdown={onfocused}
+  onkeydown={keys}
+  bind:this={root}
+>
+  <div class="bar" role="toolbar" aria-label="Query">
+    <button class="tk-icon-btn tk-small" class:tk-on={holdsShown} aria-pressed={holdsShown} aria-label="Tables and views" title="Tables and views" onclick={toggleHolds}><Icon name="sidebar" size={12} /></button>
+    <span class="name" title={tab.file ?? (about ? `${about.database} on ${host}` : host)}><Icon name="database" size={12} /><span>{about?.database ?? host}</span></span>
+    {#if slow}
+      <button class="tk-btn tk-danger" onclick={stop} disabled={running?.stopping} title="Stop it ({mod}.)"><Icon name="stop" size={11} /> {running?.stopping ? 'Stopping…' : 'Stop'}</button>
+    {:else if mode === 'query'}
+      <button class="tk-btn tk-primary" onclick={run} disabled={phase !== 'open' || !editor || busy} title="Run the selection, or the statement under the caret ({mod}⏎)"><Icon name="play" size={11} /> Run</button>
+    {/if}
+    {#if object}
+      <span class="views" role="group" aria-label="What is shown">
+        {#each [['query', 'Query'], ['rows', 'Rows'], ['structure', 'Structure']] as const as [m, label] (m)}
+          <button class="tk-btn" class:tk-on={mode === m} aria-pressed={mode === m} title={m === 'query' ? 'The editor' : `${label} of ${object.schema}.${object.name}`} onclick={() => (m === 'query' ? (showQuery(), focus()) : showTable(m))}>{label}</button>
+        {/each}
+      </span>
+    {/if}
+    {#if mode !== 'query' && object}
+      <span class="own" title="{object.schema}.{object.name}"><span>{object.schema}.{object.name}</span></span>
+    {:else if own}
+      <span class="own" title={edited ? `“${own.query.name}”, changed: ${mod}S saves it` : `The saved query “${own.query.name}”`}>
+        <span>{own.query.name}</span>{#if edited}<i class="dot" role="img" aria-label="changed, not saved"></i>{/if}
+      </span>
+    {/if}
+    <span class="space"></span>
+    {#if mode === 'query'}<button class="tk-icon-btn tk-small" disabled={!doc.trim() || (!!own && !edited)} aria-label="Save the query" title="{own ? 'Save' : 'Save as a query'} ({mod}S)" onclick={() => void save()}><Icon name="save" size={12} /></button>{/if}
+    {#if about?.protection.warn}
+      <span class="mark warn" title="{about.protection.text}: {about.protection.detail}"><Icon name="alert" size={12} /><span>{about.protection.text}</span></span>
+    {/if}
+    {#if unlocked}
+      <span class="mark warn state" title="Run may change data. Saved queries run directly still only read."><Icon name="unlocked" size={12} /><span>Can change data</span></span>
+      <button class="tk-btn" aria-label="Lock" disabled={!!running || settling} title="Only read again{pending ? ', and roll back the change that waits' : ''}" onclick={() => void lock()}><i class="narrow open"><Icon name="unlocked" size={12} /></i><span class="verb">Lock</span></button>
+    {:else}
+      <span class="mark state" title="Read-only: the database itself refuses to change data."><Icon name="lock" size={12} /><span>Read-only</span></span>
+      <button class="tk-btn" aria-label="Unlock…" disabled={phase !== 'open' || busy} title="Read-only: let this tab change data" onclick={() => void unlock()}><i class="narrow"><Icon name="lock" size={12} /></i><span class="verb">Unlock…</span></button>
+    {/if}
+    <button class="tk-btn history-btn" class:tk-on={historyOpen} aria-expanded={historyOpen} aria-label="History" title="What was run" onclick={() => (historyOpen ? closeHistory(true) : (historyOpen = true))}><Icon name="history" size={12} /><span class="word">History</span></button>
+    <button class="tk-btn" class:tk-on={listOpen} aria-pressed={listOpen} aria-label="Queries" title="Saved queries" onclick={onlist}><Icon name="queries" size={12} /><span class="word">Queries</span></button>
+    <button
+      class="tk-btn"
+      class:tk-on={!!menuAt}
+      aria-haspopup="menu"
+      aria-label="Export…"
+      disabled={phase !== 'open' || busy || !exportable}
+      title={mode === 'query' ? 'Run the query of these rows again, reading only, and write all its rows to a file' : 'Write all the rows of this table that pass the filter to a file'}
+      onclick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        menuAt = { x: r.left, y: r.bottom + 2 };
+      }}><Icon name="export" size={12} /><span class="word">Export…</span></button>
+  </div>
+
+  {#if phase === 'lost'}
+    <div class="tk-banner tk-error" role="alert" transition:heightMotion>
+      <Icon name="unplug" size={13} />
+      <span class="tk-banner-text"
+        ><b>{tab.file ? `${host} was closed` : `The connection to ${host} was lost`} at {lostAt}</b> ({trouble}).{lostChange ? ` ${lostChange}` : ''}{result ? ' The rows below are from before.' : ''}</span
+      >
+      <button class="tk-btn" onclick={open}>{tab.file ? 'Open Again' : 'Reconnect'}</button>
+    </div>
+  {/if}
+  {#if pending}
+    <div class="tk-banner tk-warn" role="alert" transition:heightMotion>
+      <Icon name="alert" size={13} />
+      <span class="tk-banner-text"><b>{waitingText(pending.changed)}</b> Rolls back in <span class="count">{secondsLeft}</span> s.</span>
+      <button class="tk-btn" disabled={settling} onclick={() => void rollBack()}>Roll Back</button>
+      <button class="tk-btn tk-primary" disabled={settling} onclick={() => void commit()}>Commit</button>
+    </div>
+  {/if}
+  {#if written}
+    <div class="tk-banner" role="status" transition:heightMotion>
+      <Icon name="export" size={13} />
+      <span class="tk-banner-text">{written}</span>
+      <button class="tk-icon-btn tk-small" aria-label="Dismiss" onclick={() => (written = '')}><Icon name="close" size={12} /></button>
+    </div>
+  {/if}
+  {#if note}
+    <div class="tk-banner tk-warn" role="status" transition:heightMotion>
+      <Icon name="alert" size={13} />
+      <span class="tk-banner-text">{note}</span>
+      <button class="tk-icon-btn tk-small" aria-label="Dismiss" onclick={() => (note = '')}><Icon name="close" size={12} /></button>
+    </div>
+  {/if}
+
+  <div class="work">
+  {#if holdsShown}
+    <div class="holds" style:width="{holdsWidth}px">
+      <ObjectList {ask} {session} {busy} current={mode === 'query' ? null : object} bind:open={openSchemas} onopen={openObject} onrefresh={() => (book.clear(), tableView?.refresh())} />
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="edge"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="The list's width"
+        aria-valuenow={holdsWidth}
+        tabindex="0"
+        onpointerdown={dragWidth}
+        ondblclick={() => widen(200, true)}
+        onkeydown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          e.preventDefault();
+          widen(holdsWidth + (e.key === 'ArrowLeft' ? -20 : 20), true);
+        }}
+      ></div>
+    </div>
+  {/if}
+  <div class="main">
+  {#if object}
+    <div class="over" class:under={mode === 'query'} inert={mode === 'query'}>
+      <TableView bind:this={tableView} {object} view={side} {ask} busy={!!running || !!pending || exporting} connected={phase === 'open'} {copy} onwords={(w) => (tableWords = w)} onreading={(r) => (paging = r)} />
+    </div>
+  {/if}
+  <!-- Under a table it stays as it is: its text, its rows, where they were scrolled to. -->
+  <div class="query" class:under={mode !== 'query'} inert={mode !== 'query'}>
+  <div class="editor" style:height="{editorHeight}px" bind:this={editorBox}></div>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div
+    class="split"
+    role="separator"
+    aria-orientation="horizontal"
+    aria-label="The editor's height"
+    aria-valuenow={editorHeight}
+    tabindex="0"
+    onpointerdown={drag}
+    onkeydown={(e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      size(editorHeight + (e.key === 'ArrowUp' ? -20 : 20), true);
+    }}
+  ></div>
+
+  {#if labels.length}
+    <div class="values" role="group" aria-label="Values">
+      {#each labels as l, i (l)}
+        <label class="value">
+          <span>{l}{#if types[i]}<small>{types[i]}</small>{/if}</span>
+          <input
+            value={given[l]?.none ? '' : given[l]?.text}
+            placeholder={given[l]?.none ? 'NULL' : ''}
+            oninput={(e) => (given[l] = { text: e.currentTarget.value, none: false })}
+            onkeydown={(e) => {
+              if (e.key !== 'Enter' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+              e.preventDefault();
+              void run();
+            }}
+          />
+          <button type="button" class="tk-btn null" class:tk-on={given[l]?.none} aria-pressed={!!given[l]?.none} title="No value (NULL)" onclick={() => (given[l] = { text: given[l]?.text ?? '', none: !given[l]?.none })}>NULL</button>
+        </label>
+      {/each}
+    </div>
+  {/if}
+
+  <div class="result">
+    {#if slow}
+      <div class="wait" role="status">
+        <span class="spin" aria-hidden="true"></span>
+        <span>{running?.exported !== undefined ? `Exporting: ${rowsText(running.exported, false)} so far` : `Running for ${runningFor}`}</span>
+      </div>
+    {:else if failure}
+      {@const e = failure.error}
+      <div class="failure" role="alert">
+        {#if e.kind === 'stopped'}
+          <p>Stopped after {took(failure.ms)}.</p>
+        {:else}
+          {#if failure.checked}<p>This query has a mistake. Nothing has run.</p>{/if}
+          {#if failure.commit}<p>The database refused to commit the change. It is rolled back: nothing was changed.</p>{/if}
+          <p class="wrong tk-sel">{errorText(e)}</p>
+          {#if failure.direct && e.kind === 'statement' && e.writes}
+            <p>A saved query run directly only reads, and this one changes data. Nothing was changed. It is in the editor.</p>
+          {/if}
+          {#if !failure.direct && e.kind === 'statement' && e.writes && !unlocked}
+            <p>This tab only reads: Unlock… lets it change data. Nothing was changed.</p>
+          {/if}
+          {#if e.kind !== 'statement' && place}<p class="where"><button class="link" onclick={goToPlace}>Line {place.line}, column {place.column}</button></p>{/if}
+          {#if e.kind === 'statement'}
+            {#if e.detail}<p class="tk-sel">{e.detail}</p>{/if}
+            {#if e.hint}<p class="tk-sel">Hint: {e.hint}</p>{/if}
+            <p class="where">
+              {#if place}<button class="link" onclick={goToPlace}>Line {place.line}, column {place.column}</button>{' · '}{/if}{e.system} {e.code}
+            </p>
+          {/if}
+        {/if}
+      </div>
+    {:else if result}
+      {#if left && !leftOutShut}
+        <div class="tk-banner" role="status">
+          <span class="tk-banner-text">{left}</span>
+          <button class="tk-icon-btn tk-small" aria-label="Dismiss" onclick={() => (leftOutShut = true)}><Icon name="close" size={12} /></button>
+        </div>
+      {/if}
+      {#if result.columns.length}
+        <ResultGrid columns={result.columns} rows={result.rows} oncopy={copy} />
+        {#if !result.rows.length}<p class="none">No rows.</p>{/if}
+      {:else}
+        <div class="failure"><p>{did ? `${did}.` : 'Done. It returns no rows.'}</p></div>
+      {/if}
+    {:else if did}
+      <div class="failure" role="status"><p>{did}</p></div>
+    {:else if ready}
+      <div class="tk-empty fill" role="status">
+        <Icon name="queries" size={32} strokeWidth={1.5} />
+        <p>
+          {own?.query.name ?? 'The query'} is loaded. Nothing has run.<br />
+          {#if ready.state === 'several'}
+            It holds several statements: {mod}⏎ runs the one under the caret.
+          {:else if ready.state === 'offline'}
+            Not checked: there is no connection.
+          {:else}
+            {mod}⏎ runs it.{ready.state === 'checking' ? ' Checking it…' : ''}
+          {/if}
+        </p>
+        {#if ready.state === 'checked' && checked?.answer.columns.length}
+          <p class="why">Columns: {checked.answer.columns.map((c) => c.name).join(', ')}</p>
+        {/if}
+      </div>
+    {:else if phase === 'opening'}
+      <div class="wait" role="status"><span class="spin" aria-hidden="true"></span><span>{tab.file ? 'Opening' : 'Connecting to'} {host}…</span></div>
+    {:else if phase === 'closed' && trouble}
+      <div class="tk-empty fill" role="alert">
+        <Icon name="unplug" size={32} strokeWidth={1.5} />
+        <p>{tab.file ? `${host} did not open.` : `Not connected to ${host}.`}<br /><span class="why tk-sel">{trouble}</span></p>
+        <button class="tk-btn" onclick={open}>Try Again</button>
+      </div>
+    {:else}
+      <div class="tk-empty fill">
+        <Icon name="database" size={32} strokeWidth={1.5} />
+        <p>Write a query, then press {mod}⏎.<br />{unlocked ? 'Statements here can change data.' : 'Statements here are read-only.'}</p>
+      </div>
+    {/if}
+  </div>
+
+  </div>
+  </div>
+  </div>
+
+  {#if barQueries.length}
+    <div class="query-bar" role="toolbar" aria-label="Saved queries">
+      {#each barQueries as q (q.file)}
+        <button
+          class="tk-btn"
+          title={q.query.run ? `Run “${q.query.name}”, reading only` : `Load “${q.query.name}”`}
+          onclick={(e) => onquery(q, (mod === '⌘' ? e.metaKey : e.ctrlKey) ? 'new-tab' : 'bar')}
+        >{#if q.query.run}<Icon name="play" size={10} />{/if}{q.query.name}</button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if menuAt}
+    {@const items = [
+      { label: 'CSV…', run: () => void exportAs('csv') },
+      { label: 'JSON…', run: () => void exportAs('json') },
+    ]}
+    <PaneMenu
+      x={menuAt.x}
+      y={menuAt.y}
+      {items}
+      onclose={(refocus) => {
+        menuAt = null;
+        if (refocus) focus();
+      }}
+    />
+  {/if}
+  {#if historyOpen}
+    <QueryHistory
+      {of}
+      {kept}
+      onpick={(sql) => {
+        if (pending) note = said = 'A change waits: Commit it or Roll Back first.';
+        else if (running || paging) note = 'A statement is still running here: stop it, or wait for it.';
+        else {
+          showQuery();
+          editor?.load(sql);
+        }
+        closeHistory(true);
+      }}
+      onsave={(sql) => {
+        closeHistory(false);
+        void onsaveas(sql, database);
+      }}
+      onclear={() => void clearHistory()}
+      onclose={closeHistory}
+    />
+  {/if}
+</div>
+
+<style>
+  /* As a terminal's pane: laid out always, visible only when its tab is shown. */
+  .database-tab {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    visibility: hidden;
+    background: var(--bg-sidebar);
+    color: var(--text-primary);
+    font-size: 12px;
+  }
+  .database-tab.shown {
+    visibility: visible;
+    z-index: 1;
+  }
+  /* A bar (STYLE.md, Bars): --bar-height, 22 px controls. */
+  .bar {
+    flex: none;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--bar-height);
+    container-type: inline-size;
+    padding: 0 4px 0 10px;
+    border-bottom: 1px solid var(--border-divider);
+    background: var(--bg-toolbar);
+    white-space: nowrap;
+    /* Narrower than all of its steps below, it scrolls: no button is out of reach. */
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .bar > :not(.name, .own, .mark, .space) {
+    flex: none;
+  }
+  .bar .tk-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .name,
+  .mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .name {
+    font-weight: 500;
+  }
+  .name span,
+  .mark span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mark {
+    color: var(--text-secondary);
+    font-size: 11px;
+  }
+  .mark.warn {
+    color: var(--group-staging);
+  }
+  /* In a narrow tab the marks are their icons: the status bar and the titles say the rest. */
+  @container (max-width: 760px) {
+    .mark {
+      flex: none;
+    }
+    .mark span,
+    .bar .word {
+      display: none;
+    }
+    .bar .tk-btn:has(.word) {
+      padding-inline: 6px;
+    }
+  }
+  /* Narrower: the tab has the name, and the padlock is the button that opens and shuts it. */
+  .narrow {
+    display: none;
+  }
+  .narrow.open {
+    color: var(--group-staging);
+  }
+  @container (max-width: 600px) {
+    .name,
+    .mark.state,
+    .verb {
+      display: none;
+    }
+    .narrow {
+      display: inline-flex;
+    }
+    .bar .tk-btn:has(.verb) {
+      padding-inline: 6px;
+    }
+    .bar > :not(:first-child) {
+      margin-left: -3px;
+    }
+  }
+  /* The seconds do not move the words. */
+  .count {
+    display: inline-block;
+    min-width: 2ch;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .space {
+    flex: 1;
+  }
+  /* The first to give way when the bar is narrow: how it is protected stays readable. */
+  .own {
+    display: inline-flex;
+    flex-shrink: 1000;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: var(--text-secondary);
+  }
+  .own span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* As an unsaved file's dot in Kairo. */
+  .dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+  }
+  .values {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    max-height: 40%;
+    padding: 6px 10px;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--border-divider);
+    background: var(--bg-toolbar);
+  }
+  .value {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+  }
+  .value small {
+    margin-left: 5px;
+    color: var(--text-tertiary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .value input {
+    box-sizing: border-box;
+    flex: 0 1 160px;
+    width: 160px;
+    min-width: 60px;
+    height: 22px;
+    padding: 0 6px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font: inherit;
+    font-family: var(--font-mono);
+  }
+  .value .null {
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .query-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--bar-height);
+    padding: 0 8px;
+    overflow-x: auto;
+    border-top: 1px solid var(--border-divider);
+    background: var(--bg-toolbar);
+    white-space: nowrap;
+  }
+  .query-bar .tk-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+  }
+  .views {
+    display: inline-flex;
+    flex: none;
+    gap: 2px;
+  }
+  .work {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .holds {
+    position: relative;
+    display: flex;
+    flex: none;
+    max-width: 60%;
+    border-right: 1px solid var(--border-divider);
+  }
+  .edge {
+    position: absolute;
+    top: 0;
+    right: -4px;
+    bottom: 0;
+    z-index: 5;
+    width: 7px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .edge:hover,
+  .edge:focus-visible {
+    background: linear-gradient(to right, transparent 3px, var(--accent-line) 3px 5px, transparent 5px);
+    outline: none;
+  }
+  .main {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+  .query {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .under {
+    visibility: hidden;
+  }
+  .over {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+  }
+  .editor {
+    flex: none;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg-code);
+  }
+  /* A line to see, seven pixels to take. */
+  .split {
+    position: relative;
+    z-index: 4;
+    flex: none;
+    height: 7px;
+    margin: -3px 0;
+    cursor: row-resize;
+    touch-action: none;
+  }
+  .split::after {
+    content: '';
+    position: absolute;
+    inset: 3px 0;
+    background: var(--border-divider);
+  }
+  .split:hover::after,
+  .split:focus-visible::after {
+    background: var(--accent-line);
+  }
+  .split:focus-visible {
+    outline: none;
+  }
+  .result {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-code);
+  }
+  .fill {
+    flex: 1;
+    min-height: 0;
+    padding: 0 16px;
+    overflow: hidden;
+  }
+  .fill p,
+  .failure p {
+    margin: 0;
+  }
+  .why {
+    color: var(--text-tertiary);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .wait {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .spin {
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--border-subtle);
+    border-top-color: var(--accent-line);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation: none;
+    }
+  }
+  .failure {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 0;
+    padding: 10px 12px;
+    overflow: auto;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .wrong {
+    color: var(--danger);
+  }
+  .where {
+    color: var(--text-tertiary);
+    font-size: 11px;
+    white-space: normal;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+  }
+  .link:hover {
+    color: var(--text-primary);
+  }
+  .tk-sel {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .none {
+    position: absolute;
+    inset: 40px 0 auto;
+    margin: 0;
+    color: var(--text-tertiary);
+    text-align: center;
+    pointer-events: none;
+  }
+</style>

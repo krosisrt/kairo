@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { withKey } from '$lib/shortcuts';
   /**
    * Match case / Whole word / Regex, as in VS Code. One shared setting (see
    * $lib/searchState): the title-bar search and the find bar show the same one.
@@ -47,7 +48,7 @@
       class="toggle name"
       class:on={searchState.namesOnly}
       aria-pressed={searchState.namesOnly}
-      title="Search file names only (⌥⌘N)"
+      title={withKey('Search file names only', 'toggleNames')}
       onmousedown={(e) => e.preventDefault()}
       onclick={() => searchState.toggleNamesOnly()}
     >Name</button>

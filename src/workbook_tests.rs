@@ -33,7 +33,7 @@ fn text(at: &str, v: &str) -> String {
     format!("<c r=\"{at}\" t=\"inlineStr\"><is><t>{v}</t></is></c>")
 }
 fn read(book: Vec<u8>, sheet: &str) -> Sheet {
-    read_cells(&book.into(), sheet, MAX_CELLS).unwrap()
+    read_cells(&book.into(), sheet, MAX_CELLS, MAX_SHEET_BYTES).unwrap()
 }
 fn saved(book: Vec<u8>) -> tempfile::NamedTempFile {
     let mut f = tempfile::Builder::new().suffix(".xlsx").tempfile().unwrap();
@@ -104,9 +104,48 @@ fn formulas_show_their_result_or_themselves() {
 #[test]
 fn a_sheet_too_large_is_cut_and_says_so() {
     let rows: String = (1..=10).map(|r| format!("<row r=\"{r}\"><c r=\"A{r}\"><v>{r}</v></c><c r=\"B{r}\"><v>{r}</v></c></row>")).collect();
-    let s = read_cells(&workbook(&[("A", "", &format!("<sheetData>{rows}</sheetData>"))]).into(), "A", 6).unwrap();
+    let s = read_cells(&workbook(&[("A", "", &format!("<sheetData>{rows}</sheetData>"))]).into(), "A", 6, MAX_SHEET_BYTES).unwrap();
     assert!(s.truncated);
     assert_eq!(s.rows.iter().map(Vec::len).sum::<usize>(), 6);
+}
+
+#[test]
+fn a_sheet_with_too_much_text_is_cut_and_says_so() {
+    let long = "x".repeat(100);
+    let rows: String = (1..=10).map(|r| format!("<row r=\"{r}\">{}</row>", text(&format!("A{r}"), &long))).collect();
+    let s = read_cells(&workbook(&[("A", "", &format!("<sheetData>{rows}</sheetData>"))]).into(), "A", MAX_CELLS, 450).unwrap();
+    assert!(s.truncated);
+    assert_eq!(s.rows.iter().flatten().filter(|v| !v.is_empty()).count(), 4);
+}
+
+#[test]
+fn formulas_far_to_the_right_count_with_the_room_before_them() {
+    let rows: String = (1..=10).map(|r| format!("<row r=\"{r}\"><c r=\"A{r}\"><v>1</v></c><c r=\"XFD{r}\"><f>A1</f></c></row>")).collect();
+    let book: Bytes = workbook(&[("A", "", &format!("<sheetData>{rows}</sheetData>"))]).into();
+    let s = read_cells(&book, "A", 40_000, MAX_SHEET_BYTES).unwrap();
+    assert!(s.truncated);
+    assert_eq!(s.formulas.iter().filter(|r| !r.is_empty()).count(), 2);
+    let s = read_cells(&book, "A", MAX_CELLS, 25).unwrap();
+    assert!(s.truncated && s.formulas.iter().filter(|r| !r.is_empty()).count() < 10);
+    assert!(!read_cells(&book, "A", MAX_CELLS, MAX_SHEET_BYTES).unwrap().truncated);
+}
+
+#[test]
+fn a_row_longer_than_the_index_ends_its_text() {
+    let long = "x".repeat(MAX_INDEX_BYTES / 2);
+    let f = saved(workbook(&[
+        ("A", "", &format!("<sheetData><row r=\"1\">{}</row><row r=\"2\">{}{}{}</row></sheetData>", text("A1", "a"), text("A2", &long), text("B2", &long), text("C2", &long))),
+        ("B", "", "<sheetData/>"),
+    ]));
+    assert_eq!(index_text(f.path(), usize::MAX).unwrap(), "A\na\n");
+    assert_eq!(place(f.path(), 3).unwrap(), None);
+}
+
+#[test]
+fn a_file_that_unpacks_to_too_much_is_refused() {
+    let book: Bytes = workbook(&[("A", "", &format!("<sheetData><row r=\"1\">{}</row></sheetData>", text("A1", &"x".repeat(2 * 1024 * 1024))))]).into();
+    assert!(open(&book, 1).err().unwrap().to_string().contains("more than 1 MB"));
+    assert!(open(&book, 3).is_ok());
 }
 
 #[test]
@@ -146,7 +185,7 @@ fn its_text_is_searched_and_a_lock_file_is_not() {
 fn what_is_no_workbook_says_why() {
     let why = |b: &[u8]| sheets(saved(b.to_vec()).path()).unwrap_err().to_string();
     assert!(why(b"not a zip at all").contains("can't be read"), "{}", why(b"not a zip at all"));
-    assert!(read_cells(&workbook(&[("A", "", "<sheetData/>")]).into(), "B", 1).unwrap_err().to_string().contains("no longer"));
+    assert!(read_cells(&workbook(&[("A", "", "<sheetData/>")]).into(), "B", 1, MAX_SHEET_BYTES).unwrap_err().to_string().contains("no longer"));
     assert!(is_workbook(Path::new("/x/Costs.XLSX")) && is_workbook(Path::new("a.xlsm")) && !is_workbook(Path::new("a.xls")));
     assert!(is_lock_file("~$Costs.xlsx"));
 }

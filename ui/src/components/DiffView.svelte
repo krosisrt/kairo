@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { X } from 'lucide-svelte';
+  import { X } from '$lib/icons';
   import { diffTexts, type DiffResult, type DiffRow } from '$lib/tauri';
   import { DEFAULT_SETTINGS, type AppSettings } from '$lib/settings';
   import { documents } from '$lib/documents.svelte';
@@ -180,7 +180,7 @@
     max-width: 40vw;
   }
   .arrow { color: var(--text-secondary); flex-shrink: 0; }
-  .right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .diff-header .right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .stat { font-size: var(--font-size-xs); font-family: var(--font-mono); }
 
   .add-fg { color: #2ea043; }

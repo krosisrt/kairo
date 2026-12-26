@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-paths"
+description = "Enables the local_paths command without any pre-configured scope."
+commands.allow = ["local_paths"]
+
+[[permission]]
+identifier = "deny-local-paths"
+description = "Denies the local_paths command without any pre-configured scope."
+commands.deny = ["local_paths"]

@@ -724,6 +724,9 @@ fn scan_disk_file(
     context: usize,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Scanned {
+    if crate::database_file::is_left_alone(std::path::Path::new(path)) {
+        return Scanned::Binary;
+    }
     if size <= READ_WHOLE {
         let Ok(bytes) = std::fs::read(path) else { return Scanned::Unreadable };
         if looks_binary(&bytes) {

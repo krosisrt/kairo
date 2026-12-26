@@ -116,8 +116,6 @@ export interface Tool {
   run(input: string, ctx: Ctx): Output | Promise<Output>;
 }
 
-export class ToolError extends Error {}
-
 export const text = (t: string): Output => ({ type: 'text', text: t });
 export const card = (c: Card): Output => ({ type: 'card', card: c });
 export const doc = (d: NewDoc): Output => ({ type: 'doc', doc: d });

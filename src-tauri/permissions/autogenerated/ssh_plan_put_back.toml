@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ssh-plan-put-back"
+description = "Enables the ssh_plan_put_back command without any pre-configured scope."
+commands.allow = ["ssh_plan_put_back"]
+
+[[permission]]
+identifier = "deny-ssh-plan-put-back"
+description = "Denies the ssh_plan_put_back command without any pre-configured scope."
+commands.deny = ["ssh_plan_put_back"]

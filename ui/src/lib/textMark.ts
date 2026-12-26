@@ -108,36 +108,3 @@ export function wrapRanges(
   parts.push(html.slice(prevHe));
   return parts.join('');
 }
-
-/**
- * Case-insensitive occurrences of any term, in text order with overlaps merged.
- *
- * Occurrences, not lines: this is what the find counter counts and what
- * next/prev steps through.
- */
-export function termRanges(text: string, terms: string[]): Range[] {
-  if (!terms.length || !text) return [];
-  const hay = text.toLowerCase();
-  const found: Range[] = [];
-  for (const t of terms) {
-    if (!t) continue;
-    let from = 0;
-    for (;;) {
-      const i = hay.indexOf(t, from);
-      if (i === -1) break;
-      found.push({ start: i, end: i + t.length });
-      from = i + t.length; // occurrences of a single term never overlap
-    }
-  }
-  if (found.length < 2) return found;
-  // Two different terms can hit overlapping spans ("doc" and "document"); merge
-  // them so the pair counts — and highlights — as one hit.
-  found.sort((a, b) => a.start - b.start || b.end - a.end);
-  const merged: Range[] = [];
-  for (const r of found) {
-    const last = merged[merged.length - 1];
-    if (last && r.start < last.end) last.end = Math.max(last.end, r.end);
-    else merged.push({ ...r });
-  }
-  return merged;
-}

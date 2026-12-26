@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-store-import"
+description = "Enables the store_import command without any pre-configured scope."
+commands.allow = ["store_import"]
+
+[[permission]]
+identifier = "deny-store-import"
+description = "Denies the store_import command without any pre-configured scope."
+commands.deny = ["store_import"]

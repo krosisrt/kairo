@@ -1,0 +1,25 @@
+# My hosts, as I like them
+[app]
+ssh_config_writes = true
+appearance = "dark"
+pinned = ["web1", "pi"]
+
+[defaults]
+font_size = 13
+
+[defaults.terminal]
+dark = "made-up-dark"
+
+# Careful with these
+[group.Front]
+match = ["web*"]
+warn = true
+tab_color = "#c0392b"
+
+[host."web1"]
+login_secret = "login-web1"
+log = true
+
+[host."pi"]
+startup = ["uptime\r"]
+login_secret = "login-pi"

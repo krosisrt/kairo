@@ -14,7 +14,7 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, 'dist-render-check'),
     emptyOutDir: true,
-    target: ['es2021', 'chrome100', 'safari15'],
-    minify: 'esbuild',
+    target: ['es2021', 'chrome100', 'safari16'],
+    minify: true,
   },
 });

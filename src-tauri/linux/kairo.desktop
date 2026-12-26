@@ -9,7 +9,7 @@ Icon={{icon}}
 Name={{name}}
 Terminal=false
 Type=Application
-MimeType=text/plain;
+MimeType=text/plain;application/vnd.sqlite3;application/x-sqlite3;
 Actions=new-window;
 
 [Desktop Action new-window]

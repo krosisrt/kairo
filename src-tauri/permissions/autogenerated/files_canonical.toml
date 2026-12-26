@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-files-canonical"
+description = "Enables the files_canonical command without any pre-configured scope."
+commands.allow = ["files_canonical"]
+
+[[permission]]
+identifier = "deny-files-canonical"
+description = "Denies the files_canonical command without any pre-configured scope."
+commands.deny = ["files_canonical"]

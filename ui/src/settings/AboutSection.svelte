@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { OS, keyCaps, keysOf } from '$lib/shortcuts';
+  import { wordsOf } from '$lib/shortcutWords';
 
   let version = $state('…');
   let build   = $state('…');
@@ -10,87 +12,108 @@
     if (info) { version = info.version; build = info.build; }
   });
 
-  // Keyboard shortcuts, grouped. Each `keys` entry renders as a sequence of <kbd>.
-  const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; desc: string }[] }[] = [
+  // The keys, from the app's one list ($lib/shortcuts); each part renders as a <kbd>. `caps`: what
+  // that list does not hold, such as a key held while clicking.
+  type Item = { id?: string; caps?: string[]; desc: string };
+  const mac = OS === 'mac';
+  const mouse = (onMac: string[], elsewhere: string[], desc: string): Item => ({ caps: mac ? onMac : elsewhere, desc });
+  const item = (id: string): Item => ({ id, desc: wordsOf(id) });
+  const capsOf = (it: Item) => it.caps ?? (keysOf(it.id!) ? keyCaps(keysOf(it.id!)!, OS) : []);
+  /** tab1 to tab9 on one line; nothing when they were given keys that do not go together. */
+  function run(id: string, n: number, desc: string): Item {
+    const all = Array.from({ length: n }, (_, i) => keyCaps(keysOf(`${id}${i + 1}`) ?? '', OS));
+    const held = all[0].slice(0, -1);
+    const together = all.every((c, i) => c.at(-1) === String(i + 1) && c.slice(0, -1).join() === held.join());
+    return { caps: together ? [...held, `1–${n}`] : [], desc };
+  }
+  const GROUPS: { title: string; items: Item[] }[] = $derived([
     {
       title: 'General',
       items: [
-        { keys: ['⌘', 'F'],  desc: 'Find in file' },
-        { keys: ['⌘', '/'],  desc: 'Search files' },
-        { keys: ['⌘', 'B'],  desc: 'Toggle sidebar' },
-        { keys: ['⌘', 'N'],       desc: 'New document' },
-        { keys: ['⌘', '⇧', 'N'],  desc: 'New window' },
+        item('find'),
+        item('findInFiles'),
+        item('searchField'),
+        item('toggleSidebar'),
+        item('newDocument'),
+        item('newWindow'),
       ],
     },
     {
-      title: 'Tabs & columns',
+      title: 'Tabs & panes',
       items: [
-        { keys: ['⌘', 'W'],       desc: 'Close tab' },
-        { keys: ['⌘', '⇧', 'T'],  desc: 'Reopen closed tab' },
-        { keys: ['⌘', '\\'],      desc: 'Split into a new column' },
-        { keys: ['⌘', '1–3'],     desc: 'Go to column' },
+        item('closeTab'),
+        item('reopenClosed'),
+        item('split'),
+        item('splitDown'),
+        item('nextTab'),
+        run('tab', 9, 'Go to tab'),
+        run('pane', 4, 'Go to pane'),
       ],
     },
     {
       title: 'Editing',
       items: [
-        { keys: ['⌘', 'S'],       desc: 'Save' },
-        { keys: ['⌘', '⇧', 'S'],  desc: 'Save As…' },
-        { keys: ['⌥', 'Space'],   desc: 'Pin highlight' },
-        { keys: ['⌥', 'click'],   desc: 'Add a cursor' },
-        { keys: ['⇧', '⌥', 'drag'], desc: 'Select a block' },
+        item('save'),
+        item('saveAs'),
+        item('pinHighlight'),
+        mouse(['⌥', 'click'], ['Alt', 'click'], 'Add a cursor'),
+        mouse(['⇧', '⌥', 'drag'], ['Shift', 'Alt', 'drag'], 'Select a block'),
       ],
     },
     {
       title: 'Tools',
       items: [
-        { keys: ['⌘', 'I'],             desc: 'Inspect the value at the cursor' },
-        { keys: ['⌥', '⌘', 'click'],    desc: 'Inspect the value clicked' },
-        { keys: ['⌘', '⇧', 'P'],        desc: 'All tools' },
+        item('inspect'),
+        mouse(['⌥', '⌘', 'click'], ['Alt', 'Super', 'click'], 'Inspect the value clicked'),
+        item('tools'),
+        item('runInTerminal'),
       ],
     },
     {
       title: 'Code',
       items: [
-        { keys: ['⌘', 'click'],     desc: 'Go to definition / open a path in a trace' },
-        { keys: ['F12'],            desc: 'Go to definition' },
-        { keys: ['⇧', 'F12'],       desc: 'Find all references' },
-        { keys: ['⌃', '−'],         desc: 'Back' },
-        { keys: ['⌃', '⇧', '−'],    desc: 'Forward' },
-        { keys: ['⌘', '⇧', 'O'],    desc: 'Go to symbol in file' },
-        { keys: ['⌘', 'T'],         desc: 'Go to symbol in workspace' },
-        { keys: ['⌃', 'G'],         desc: 'Go to line' },
-        { keys: ['⌘', '⇧', '\\'],   desc: 'Go to matching bracket' },
+        mouse(['⌘', 'click'], ['Super', 'click'], 'Go to definition / open a path in a trace'),
+        item('definition'),
+        item('references'),
+        item('back'),
+        item('forward'),
+        item('symbolsInFile'),
+        item('symbolsInWorkspace'),
+        item('goToLine'),
+        item('bracket'),
       ],
     },
     {
       title: 'Folding',
       items: [
-        { keys: ['⌥', '⌘', '['],          desc: 'Fold' },
-        { keys: ['⌥', '⌘', ']'],          desc: 'Unfold' },
-        { keys: ['⌘', 'K', '⌘', '0'],     desc: 'Fold all' },
-        { keys: ['⌘', 'K', '⌘', 'J'],     desc: 'Unfold all' },
-        { keys: ['⌘', 'K', '⌘', '1–5'],   desc: 'Fold to level' },
+        item('fold'),
+        item('unfold'),
+        item('foldAll'),
+        item('unfoldAll'),
+        mouse(['⌥', '⌘', '1–5'], ['Ctrl', 'Alt', '1–5'], 'Fold to level'),
       ],
     },
     {
       title: 'Search',
       items: [
-        { keys: ['⏎'],       desc: 'Next match' },
-        { keys: ['⇧', '⏎'],  desc: 'Previous match' },
-        { keys: ['esc'],     desc: 'Close find' },
+        { caps: ['⏎'], desc: 'Next match' },
+        { caps: ['⇧', '⏎'], desc: 'Previous match' },
+        { caps: ['esc'], desc: 'Close find' },
       ],
     },
     {
       title: 'Zoom',
       items: [
-        { keys: ['⌘', '+'],       desc: 'Zoom in' },
-        { keys: ['⌘', '−'],       desc: 'Zoom out' },
-        { keys: ['⌘', '0'],       desc: 'Reset zoom' },
-        { keys: ['⌘', 'scroll'],  desc: 'Zoom in / out' },
+        item('zoomIn'),
+        item('zoomOut'),
+        item('zoomReset'),
+        mouse(['⌘', 'scroll'], ['Super', 'scroll'], 'Zoom in / out'),
       ],
     },
-  ];
+  ]);
+  // Without the ones that have no key on this system.
+  const SHORTCUT_GROUPS = $derived(GROUPS.map((g) => ({ title: g.title, items: g.items.map((it) => ({ keys: capsOf(it), desc: it.desc })).filter((it) => it.keys.length) }))
+    .filter((g) => g.items.length));
 </script>
 
 <div class="about-wrap">
@@ -128,6 +151,7 @@
         </div>
       {/each}
     </div>
+    <p class="credits">Change them in Settings › Shortcuts.</p>
   </section>
 
   <p class="credits">

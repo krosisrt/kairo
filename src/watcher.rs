@@ -4,7 +4,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebouncedEvent};
+use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebounceEventResult, DebouncedEventBatch};
 
 use crate::config::IndexConfig;
 use crate::exclude::ExcludeSet;
@@ -91,8 +91,6 @@ pub fn watch(cfg: &IndexConfig) -> Result<()> {
 // Tauri / GUI helper
 // ---------------------------------------------------------------------------
 
-type DebouncedResult = std::result::Result<Vec<DebouncedEvent>, notify_debouncer_mini::notify::Error>;
-
 /// Spawn a background thread that watches the indexed folders and reports the
 /// paths that changed — it doesn't index them itself, so a GUI can feed them to
 /// its own indexing worker (one writer, changes applied in order).
@@ -109,7 +107,7 @@ where
     F: Fn(Vec<PathBuf>) + Send + 'static,
 {
     std::thread::spawn(move || {
-        let (tx, rx) = std::sync::mpsc::channel::<DebouncedResult>();
+        let (tx, rx) = std::sync::mpsc::channel::<DebounceEventResult>();
         let Ok(mut debouncer) = new_debouncer(DEBOUNCE, tx) else { return };
         let mut watched: HashSet<PathBuf> = HashSet::new();
         // Folders that should be watched but aren't, and when to try again.
@@ -169,15 +167,28 @@ where
 /// The distinct paths behind a batch of events — plus anything that queued
 /// behind it (a burst of writes, from a build or a checkout, otherwise arrives
 /// as one batch per debounce window) — minus those in ignored places.
+///
+/// When the system says it dropped events, no path can be trusted to be all that changed: the
+/// watched folders themselves, for a scan of each.
 fn changed_paths(
-    events: Vec<DebouncedEvent>,
-    rx: &std::sync::mpsc::Receiver<DebouncedResult>,
+    events: DebouncedEventBatch,
+    rx: &std::sync::mpsc::Receiver<DebounceEventResult>,
     roots: &[PathBuf],
     cfg: &IndexConfig,
 ) -> Vec<PathBuf> {
-    let mut paths: HashSet<PathBuf> = events.into_iter().map(|e| e.path).collect();
-    while let Ok(Ok(more)) = rx.try_recv() {
-        paths.extend(more.into_iter().map(|e| e.path));
+    let mut paths: HashSet<PathBuf> = HashSet::new();
+    let mut missed = false;
+    let mut next = Some(events);
+    while let Some(batch) = next {
+        match batch {
+            DebouncedEventBatch::Events(events) => paths.extend(events.into_iter().map(|e| e.path)),
+            DebouncedEventBatch::Rescan => missed = true,
+            _ => {}
+        }
+        next = rx.try_recv().ok().and_then(|r| r.ok());
+    }
+    if missed {
+        return roots.to_vec();
     }
     let excludes = ExcludeSet::new(roots, &cfg.ignore_patterns);
     paths.retain(|p| !is_ignored(p, cfg, &excludes));
@@ -203,5 +214,33 @@ fn is_ignored(path: &std::path::Path, cfg: &IndexConfig, excludes: &ExcludeSet) 
     {
         return true;
     }
+    // Written all the time beside a database in use, and never listed.
+    if crate::database_file::is_companion(path) {
+        return true;
+    }
     !cfg.ignore_patterns.is_empty() && excludes.covers_file(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify_debouncer_mini::{DebouncedEvent, DebouncedEventKind};
+
+    fn event(path: &str) -> DebouncedEvent {
+        DebouncedEvent::new(PathBuf::from(path), DebouncedEventKind::Any)
+    }
+
+    #[test]
+    fn dropped_events_ask_for_a_scan_of_every_folder() {
+        let roots = [PathBuf::from("/a"), PathBuf::from("/b")];
+        let cfg = IndexConfig::default();
+        let (tx, rx) = std::sync::mpsc::channel::<DebounceEventResult>();
+        let one = || DebouncedEventBatch::Events(vec![event("/a/x.md"), event("/a/target/y.md")]);
+        assert_eq!(changed_paths(one(), &rx, &roots, &cfg), vec![PathBuf::from("/a/x.md")]);
+        let busy = DebouncedEventBatch::Events(vec![event("/a/n.db-wal"), event("/a/n.db-shm"), event("/a/n.db")]);
+        assert_eq!(changed_paths(busy, &rx, &roots, &cfg), vec![PathBuf::from("/a/n.db")]);
+        // Also when it is only what queued behind the first batch.
+        tx.send(Ok(DebouncedEventBatch::Rescan)).unwrap();
+        assert_eq!(changed_paths(one(), &rx, &roots, &cfg), roots.to_vec());
+    }
 }

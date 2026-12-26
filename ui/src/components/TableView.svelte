@@ -9,7 +9,7 @@
    * line number and the columns kept in place); its other cells sit at their column's offset.
    */
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
-  import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Copy, EyeOff, Funnel, Plus, Table2, TriangleAlert, X } from 'lucide-svelte';
+  import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Copy, EyeOff, Funnel, Plus, Table2, TriangleAlert, X } from '$lib/icons';
   import { fadeMotion } from '@krosis/theme-kit/svelte';
   import { writeText } from '@tauri-apps/plugin-clipboard-manager';
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
@@ -1131,7 +1131,7 @@
       </button>
     {/if}
     {#if truncated}<span class="note" title="The file is larger than 8 MB: rows, filters and totals cover only its first part">First 8 MB only</span>{/if}
-    {#if sheet?.truncated}<span class="note" title="The sheet has more: rows, filters and totals cover only its first 5 million cells">First 5 million cells only</span>{/if}
+    {#if sheet?.truncated}<span class="note" title="The sheet is too large: rows, filters and totals cover only its first part">First part only</span>{/if}
     {#if behind}<span class="behind selectable" title={behind.text}>{behind.name} <b>{oneLine(behind.text.slice(0, 500))}</b></span>{/if}
     <span class="grow"></span>
     {#if (grouped || shown.length < data.rows.length) && !sums}

@@ -1,0 +1,6 @@
+# Asks for the password by itself
+name = "Restart web"
+keys = "Ctrl+Alt+R"
+bar = true
+groups = ["Front"]
+steps = [{ send = "sudo systemctl restart nginx\r" }, { wait_for = "password" }, { send = "{{secret:web-sudo}}\r" }]

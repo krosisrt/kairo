@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { OS, shortcut as pressedKey } from '$lib/shortcuts';
+  import { dialogUp, placeOf } from '$lib/keyPlace';
   import SearchToggles from './SearchToggles.svelte';
   import { searchState } from '$lib/searchState.svelte';
 
@@ -66,22 +68,16 @@
   // The modifier is required: "/" alone used to focus the search, which
   // swallowed the character whenever it was typed into a document.
   function onWindowKeydown(e: KeyboardEvent) {
-    if (!(e.metaKey || e.ctrlKey)) return;
-    if (names && e.altKey && !e.shiftKey && e.code === 'KeyN') {
+    if (dialogUp()) return;
+    const at = placeOf(e.target);
+    const id = pressedKey(e, OS, 'search', at) ?? (pressedKey(e, OS, 'panel', at) === 'find' ? 'find' : null);
+    if (id === 'toggleNames') {
+      if (!names) return;
       e.preventDefault();
       searchState.toggleNamesOnly();
       return;
     }
-    if (!e.shiftKey && !e.altKey && e.code === 'KeyK') {
-      if (e.defaultPrevented) return;
-      e.preventDefault();
-      input?.focus();
-      input?.select();
-      return;
-    }
-    if (e.key !== '/' && e.key.toLowerCase() !== 'f') return;
-    // ⇧⌘F is Find in Files, ⌥⌘F find and replace: not this field.
-    if (e.key !== '/' && (e.shiftKey || e.altKey)) return;
+    if (!id || e.defaultPrevented) return;
     e.preventDefault();
     input?.focus();
     input?.select();

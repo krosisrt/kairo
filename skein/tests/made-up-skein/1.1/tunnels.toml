@@ -1,0 +1,10 @@
+[[tunnel]]
+host = "nas"
+name = "photos"
+local = "8080"
+to = "localhost:80"
+
+[[tunnel]]
+host = "web1"
+name = "proxy"
+socks = "1080"

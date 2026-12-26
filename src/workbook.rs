@@ -32,9 +32,17 @@ pub fn is_lock_file(name: &str) -> bool {
 pub const MAX_CELLS: usize = 5_000_000;
 /// The index keeps this much of a workbook's text.
 pub const MAX_INDEX_BYTES: usize = 10 * 1024 * 1024;
-/// Larger files are not read, nor files that unpack to more: a small one can hold gigabytes.
+/// Larger files are not read, nor files that unpack to more: a small one can hold gigabytes. The
+/// index, which reads files nobody asked to open, stops sooner.
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_UNPACKED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_UNPACKED_MB: u64 = 2048;
+const MAX_INDEXED_MB: u64 = 512;
+/// A sheet's values are read up to this much text, and so are its formulas: a workbook keeps a text
+/// once however many cells show it, so a small file can ask for gigabytes.
+const MAX_SHEET_BYTES: usize = 256 * 1024 * 1024;
+/// Excel's own sizes: nothing beyond them is hidden.
+const MAX_ROWS: u32 = 1_048_576;
+const MAX_COLS: usize = 16_384;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SheetInfo {
@@ -60,7 +68,7 @@ pub struct Sheet {
     /// The hidden ones, as places in `rows` and in the columns.
     pub hidden_rows: Vec<usize>,
     pub hidden_cols: Vec<usize>,
-    /// The sheet has more cells than `MAX_CELLS`.
+    /// The sheet has more than `MAX_CELLS` cells or `MAX_SHEET_BYTES` of text.
     pub truncated: bool,
 }
 
@@ -89,15 +97,15 @@ fn load(path: &Path) -> Result<Bytes> {
     Ok(std::fs::read(path)?.into())
 }
 
-fn open(bytes: &Bytes) -> Result<Book> {
+fn open(bytes: &Bytes, max_mb: u64) -> Result<Book> {
     // A file that is no zip (or a protected one) is calamine's to explain.
     if let Ok(mut zip) = ZipArchive::new(Cursor::new(bytes.clone())) {
         let mut unpacked = 0u64;
         for i in 0..zip.len() {
             unpacked = unpacked.saturating_add(zip.by_index_raw(i).map(|f| f.size()).unwrap_or(0));
         }
-        if unpacked > MAX_UNPACKED_BYTES {
-            bail!("This Excel file unpacks to more than 4 GB: too large to show");
+        if unpacked > max_mb * 1024 * 1024 {
+            bail!("This Excel file unpacks to more than {max_mb} MB: too large to read");
         }
     }
     Xlsx::new(Cursor::new(bytes.clone())).map_err(why)
@@ -113,7 +121,7 @@ fn sheets_of(book: &Book) -> Vec<SheetInfo> {
 
 /// The workbook's sheets in their order; charts on sheets of their own are left out.
 pub fn sheets(path: &Path) -> Result<Vec<SheetInfo>> {
-    guarded(|| Ok(sheets_of(&open(&load(path)?)?)))
+    guarded(|| Ok(sheets_of(&open(&load(path)?, MAX_UNPACKED_MB)?)))
 }
 
 // ---------------------------------------------------------------------------
@@ -311,11 +319,11 @@ fn read_hidden(bytes: &Bytes, index: usize) -> Result<Hidden> {
             "row" => {
                 // Rows may leave their number out: then they count on from the one before.
                 row = number("r").unwrap_or(row + 1);
-                if hidden(e) {
+                if hidden(e) && row <= MAX_ROWS {
                     out.rows.insert(row.saturating_sub(1));
                 }
             }
-            "col" if hidden(e) => {
+            "col" if hidden(e) && out.cols.len() < MAX_COLS => {
                 if let (Some(a), Some(b)) = (number("min"), number("max")) {
                     out.cols.push((a.saturating_sub(1), b.saturating_sub(1)));
                 }
@@ -341,11 +349,11 @@ fn put<T: Default + Clone>(row: &mut Vec<T>, at: usize, v: T) {
 }
 
 pub fn read_sheet(path: &Path, name: &str) -> Result<Sheet> {
-    guarded(|| read_cells(&load(path)?, name, MAX_CELLS))
+    guarded(|| read_cells(&load(path)?, name, MAX_CELLS, MAX_SHEET_BYTES))
 }
 
-fn read_cells(bytes: &Bytes, name: &str, max_cells: usize) -> Result<Sheet> {
-    let mut book = open(bytes)?;
+fn read_cells(bytes: &Bytes, name: &str, max_cells: usize, max_bytes: usize) -> Result<Sheet> {
+    let mut book = open(bytes, MAX_UNPACKED_MB)?;
     let index = book.sheets_metadata().iter().position(|s| s.name == name)
         .ok_or_else(|| anyhow!("The sheet “{name}” is no longer in this file"))?;
 
@@ -356,7 +364,7 @@ fn read_cells(bytes: &Bytes, name: &str, max_cells: usize) -> Result<Sheet> {
         || {
             // Rows by number; they come in order in every file Excel wrote, but need not.
             let mut at: HashMap<u32, usize> = HashMap::new();
-            let mut count = 0usize;
+            let (mut count, mut size) = (0usize, 0usize);
             let done = for_each_cell(&mut book, name, |r, c, value, text| {
                 let k = *at.entry(r).or_insert_with(|| {
                     out.rows.push(Vec::new());
@@ -366,7 +374,8 @@ fn read_cells(bytes: &Bytes, name: &str, max_cells: usize) -> Result<Sheet> {
                 });
                 // The empty cells before one count too: they take their room.
                 count += (c as usize + 1).saturating_sub(out.rows[k].len());
-                if count > max_cells {
+                size += value.len() + text.as_ref().map_or(0, String::len);
+                if count > max_cells || size > max_bytes {
                     out.truncated = true;
                     return false;
                 }
@@ -388,6 +397,7 @@ fn read_cells(bytes: &Bytes, name: &str, max_cells: usize) -> Result<Sheet> {
         let mut cells = book.worksheet_cells_reader(name).map_err(why)?;
         let mut formulas: Vec<Vec<Option<String>>> = vec![Vec::new(); out.rows.len()];
         let mut any = false;
+        let (mut count, mut size) = (0usize, 0usize);
         while let Some(cell) = cells.next_formula().map_err(why)? {
             let (r, c) = cell.get_position();
             let text = cell.get_value();
@@ -408,7 +418,15 @@ fn read_cells(bytes: &Bytes, name: &str, max_cells: usize) -> Result<Sheet> {
             let (k, c) = (at[&r], c as usize);
             let formula = format!("={text}");
             // Never calculated (written by a program, not by Excel): its text stands for the result.
-            if out.rows[k].get(c).is_none_or(String::is_empty) && !out.truncated {
+            let stands = out.rows[k].get(c).is_none_or(String::is_empty) && !out.truncated;
+            // Counted as the values were.
+            count += (c + 1).saturating_sub(formulas[k].len().min(if stands { out.rows[k].len() } else { usize::MAX }));
+            size += formula.len() * if stands { 2 } else { 1 };
+            if count > max_cells || size > max_bytes {
+                out.truncated = true;
+                break;
+            }
+            if stands {
                 put(&mut out.rows[k], c, formula.clone());
             }
             put(&mut formulas[k], c, Some(formula));
@@ -445,7 +463,7 @@ fn read_cells(bytes: &Bytes, name: &str, max_cells: usize) -> Result<Sheet> {
     }
     let width = out.rows.iter().map(Vec::len).max().unwrap_or(0);
     out.hidden_rows = (0..out.numbers.len()).filter(|&i| hidden.rows.contains(&(out.numbers[i] - 1))).collect();
-    out.hidden_cols = (0..width)
+    out.hidden_cols = (0..width.min(MAX_COLS))
         .filter(|c| hidden.cols.iter().any(|&(a, b)| (a as usize..=b as usize).contains(&(c + first))))
         .collect();
     Ok(out)
@@ -458,9 +476,9 @@ fn read_cells(bytes: &Bytes, name: &str, max_cells: usize) -> Result<Sheet> {
 /// The workbook as lines: each sheet's name, then its rows, the cells as shown and tab-separated.
 /// `each` gets the sheet, the row's number in Excel (None for the name) and the line, and stops
 /// it by returning false. The index's text and `place` both come from here, so that a line of one
-/// is the same line of the other.
+/// is the same line of the other. A row longer than the index's whole text ends it there.
 fn for_each_line(bytes: &Bytes, mut each: impl FnMut(&str, Option<u32>, &str) -> bool) -> Result<()> {
-    let mut book = open(bytes)?;
+    let mut book = open(bytes, MAX_INDEXED_MB)?;
     for sheet in sheets_of(&book) {
         if !each(&sheet.name, None, &sheet.name.replace(['\n', '\r'], " ")) {
             return Ok(());
@@ -479,6 +497,12 @@ fn for_each_line(bytes: &Bytes, mut each: impl FnMut(&str, Option<u32>, &str) ->
                 line.push('\t');
             }
             let text = shown.unwrap_or(value);
+            if line.len() + text.len() > MAX_INDEX_BYTES {
+                on = false;
+            }
+            if !on {
+                return false;
+            }
             line.extend(text.chars().map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c }));
             on
         });

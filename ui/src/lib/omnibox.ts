@@ -12,12 +12,12 @@ export type Mode = 'search' | 'commands' | 'fileSymbols' | 'workspaceSymbols' | 
 /** A first character that turns the field into something other than a search. */
 export const PREFIXES: Record<string, Mode> = { '>': 'commands', '@': 'fileSymbols', '#': 'workspaceSymbols', ':': 'line' };
 
-/** What each prefix is for, in the list shown before anything is typed. */
-export const PREFIX_HELP: { prefix: string; label: string; keys: string }[] = [
-  { prefix: '>', label: 'a command', keys: '⇧⌘P' },
-  { prefix: '@', label: 'a symbol in this file', keys: '⇧⌘O' },
-  { prefix: '#', label: 'a symbol in the workspace', keys: '⌘T' },
-  { prefix: ':', label: 'a line number', keys: '⌃G' },
+/** What each prefix is for (`id`: the item of $lib/shortcuts whose key opens it), in the list shown before anything is typed. */
+export const PREFIX_HELP: { prefix: string; label: string; id: string }[] = [
+  { prefix: '>', label: 'a command', id: 'tools' },
+  { prefix: '@', label: 'a symbol in this file', id: 'symbolsInFile' },
+  { prefix: '#', label: 'a symbol in the workspace', id: 'symbolsInWorkspace' },
+  { prefix: ':', label: 'a line number', id: 'goToLine' },
 ];
 
 export interface ParsedQuery {

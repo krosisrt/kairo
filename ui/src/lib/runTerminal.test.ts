@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { textToRun, skeinChoices, waitForSkein } from './runTerminal';
-import type { SkeinState } from './tauri';
+import { textToRun, runChoices } from './runTerminal';
 
 const sel = (text: string, line = '') => ({ text, line: { text: line } });
 
@@ -34,50 +33,16 @@ describe('textToRun', () => {
   });
 });
 
-describe('skeinChoices', () => {
+describe('runChoices', () => {
   it('lists a new local tab, then a tab per host, then the open tabs', () => {
-    const c = skeinChoices({
-      installed: true, running: true, error: null,
-      hosts: [{ alias: 'web1', group: 'prod', label: 'Web 1' }, { alias: 'pi', group: null, label: null }],
-      tabs: [{ id: '7', title: 'zsh', host: null }, { id: '9', title: '', host: 'web1' }],
-    });
+    const c = runChoices(
+      [{ alias: 'web1', group: 'prod', title: 'Web 1' }, { alias: 'pi', group: null, title: null }],
+      [{ id: '7', title: 'zsh', host: null }, { id: '9', title: '', host: 'web1' }],
+    );
     expect(c.map((x) => x.label)).toEqual(['New Local Tab', 'New Tab on Web 1', 'New Tab on pi', 'zsh', 'Tab 9']);
-    expect(c[1]).toMatchObject({ description: 'prod · web1', target: { tab: 'new', host: 'web1' } });
+    expect(c[1]).toMatchObject({ description: 'prod · web1', place: { tab: 'new', host: 'web1' } });
     expect(c[2].description).toBeUndefined();
-    expect(c[3]).toMatchObject({ description: 'local', target: { tab: '7' } });
+    expect(c[3]).toMatchObject({ description: 'local', place: { tab: '7' } });
     expect(c[4].description).toBe('Web 1');
-  });
-});
-
-describe('waitForSkein', () => {
-  const state = (running: boolean): SkeinState => ({ installed: true, running, hosts: [], tabs: [], error: null });
-  /** A clock that moves only when the waiter sleeps. */
-  function clock() {
-    let t = 0;
-    return { now: () => t, sleep: async (ms: number) => { t += ms; } };
-  }
-
-  it('returns the state once Skein says it is running', async () => {
-    const answers = [state(false), state(false), state(true)];
-    let calls = 0;
-    const s = await waitForSkein(async () => answers[calls++], { ...clock(), everyMs: 500 });
-    expect(s?.running).toBe(true);
-    expect(calls).toBe(3);
-  });
-
-  it('keeps asking through a list that fails', async () => {
-    let calls = 0;
-    const s = await waitForSkein(async () => {
-      if (calls++ === 0) throw new Error('not up');
-      return state(true);
-    }, clock());
-    expect(s?.running).toBe(true);
-  });
-
-  it('gives up after the timeout', async () => {
-    let calls = 0;
-    const s = await waitForSkein(async () => { calls++; return state(false); }, { ...clock(), timeoutMs: 2000, everyMs: 500 });
-    expect(s).toBeNull();
-    expect(calls).toBe(5);
   });
 });

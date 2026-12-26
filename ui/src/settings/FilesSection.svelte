@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Plus, Regex } from 'lucide-svelte';
+  import { label as keyLabel } from '$lib/shortcuts';
+  import { Plus, Regex } from '$lib/icons';
   import { onMount } from 'svelte';
   import {
     pickDirectory,
@@ -289,7 +290,7 @@
           Files and folders whose name starts with a dot, like <code>.github</code> or
           <code>.gitignore</code>, shown dimmed. <code>.env</code> files,
           like private keys, are listed by name only:
-          their contents are never stored in the index or searched. Also View › Show Hidden Files (⌘⇧.).
+          their contents are never stored in the index or searched. Also View › Show Hidden Files ({keyLabel('showHidden')}).
         </p>
       {:else}
         <p class="hint">Loading…</p>

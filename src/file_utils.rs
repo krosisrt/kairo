@@ -16,6 +16,8 @@ pub enum FileKind {
     /// name only. Their text is never stored in the index, so it can't turn up
     /// in a search.
     Secret,
+    /// SQLite files: listed by name only, opened in a database tab (see `database_file`).
+    Database,
 }
 
 impl FileKind {
@@ -25,6 +27,7 @@ impl FileKind {
             FileKind::Config => "config",
             FileKind::Log => "log",
             FileKind::Secret => "secret",
+            FileKind::Database => "database",
         }
     }
 }
@@ -122,7 +125,8 @@ pub fn is_binary(path: &Path) -> bool {
 
 /// Classify a file as Secret (by name), or Note, Config or Log by its
 /// extension; a hidden file with no extension (`.gitignore`) or a `.env`
-/// template is Config.
+/// template is Config. A SQLite file goes by its name here; the indexer looks
+/// at its first bytes before it lists one.
 pub fn classify(path: &Path) -> FileKind {
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     if is_secret_name(&name) {
@@ -137,6 +141,9 @@ pub fn classify(path: &Path) -> FileKind {
         .unwrap_or("")
         .to_lowercase();
 
+    if crate::database_file::has_name(path) {
+        return FileKind::Database;
+    }
     match ext.as_str() {
         "log" => FileKind::Log,
         "conf" | "ini" | "json" | "yaml" | "yml" => FileKind::Config,
@@ -298,6 +305,7 @@ mod tests {
         for name in [".env.example", ".env.sample", "id_ed25519.pub", "keys.md", ".envrc"] {
             assert_ne!(classify(p(name)), FileKind::Secret, "{name}");
         }
+        assert_eq!(classify(p("notes.db")), FileKind::Database);
         assert_eq!(classify(p(".gitignore")), FileKind::Config);
         assert_eq!(classify(p(".env.example")), FileKind::Config);
     }

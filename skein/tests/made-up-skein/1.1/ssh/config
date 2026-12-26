@@ -1,0 +1,10 @@
+Include config.d/skein.conf
+
+## Rack
+#: group color=#2980b9
+Host web1
+  HostName 192.0.2.11
+  User admin
+
+Host db-1
+  HostName 192.0.2.12

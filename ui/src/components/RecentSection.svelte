@@ -10,6 +10,7 @@
   import { kindIcon, kindClass } from '$lib/fileKind.svelte';
   import { showContextMenu } from '$lib/contextMenu';
   import { openWithDefaultApp, recentFiles, revealInFinder, type FileEntry, type RecentFile } from '$lib/tauri';
+  import { REVEAL } from '$lib/shortcuts';
   import { layout } from '$lib/layout.svelte';
   import { canPreviewFile } from '$lib/previewFile';
   import { pinAt, unpin } from '$lib/pins';
@@ -107,7 +108,7 @@
       { label: 'Open', action: () => onOpen(path) },
       ...(preview ? [{ label: 'Open Preview', action: () => layout.openFile(path, 'preview') }] : []),
       { label: 'Open with Default App', action: () => quiet(openWithDefaultApp(path)) },
-      { label: 'Reveal in Finder', action: () => quiet(revealInFinder(path)) },
+      { label: REVEAL, action: () => quiet(revealInFinder(path)) },
       'separator',
       { label: 'Copy Path', action: () => onCopyPath(path) },
       'separator',

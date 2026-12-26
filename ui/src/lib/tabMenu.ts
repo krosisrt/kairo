@@ -4,10 +4,12 @@
  */
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { showContextMenu, type MenuEntry } from './contextMenu';
-import { layout, type Tab } from './layout.svelte';
+import { REVEAL, keysOf } from './shortcuts';
+import { isFileTab, layout, type Pane, type Tab } from './layout.svelte';
+import { sessions } from '$sessions/bridge.svelte';
 import { documents } from './documents.svelte';
 import { dialog } from './dialog.svelte';
-import { closeTab, closeTabs, copyTabToNewWindow, moveTabToNewWindow, saveDocument, saveDocumentAs } from './docActions';
+import { canLeave, closeTab, closeTabs, copyTabToNewWindow, moveTabToNewWindow, saveDocument, saveDocumentAs } from './docActions';
 import { revealInFinder, openWithDefaultApp } from './tauri';
 import type { CompareSource } from './compare';
 import { canPreview, isWorkbook } from './preview';
@@ -54,12 +56,112 @@ function relativePath(path: string, roots: string[]): string | null {
 
 const ids = (tabs: Tab[]) => tabs.map((t) => t.id);
 
+const unpinned = (list: Tab[]) => list.filter((t) => !t.pinned);
+
+/** Move to Pane ▸, for any tab. */
+function moveToPane(pane: Pane, tabId: string): MenuEntry {
+  const paneId = pane.id;
+  return {
+    label: 'Move to Pane',
+    submenu: [
+      // The panes in reading order, as ⌃⌘1–4 counts them.
+      ...layout.panes.map((p, i) => ({
+        label: `Pane ${i + 1}`,
+        enabled: p.id !== paneId,
+        action: () => layout.moveTab(paneId, tabId, p.id),
+      })),
+      'separator',
+      // Moving a pane's only tab into a new pane beside it changes nothing.
+      {
+        label: 'New Pane on the Right',
+        enabled: pane.tabs.length > 1 && layout.canSplit(paneId, 'right', tabId),
+        action: () => layout.moveTabToNewPane(paneId, tabId, 'right'),
+      },
+      {
+        label: 'New Pane Below',
+        enabled: pane.tabs.length > 1 && layout.canSplit(paneId, 'down', tabId),
+        action: () => layout.moveTabToNewPane(paneId, tabId, 'down'),
+      },
+    ],
+  };
+}
+
+/** The end of every tab's menu: Pin, the closes, Reopen. Bulk closes leave pinned tabs alone. */
+function pinAndClose(h: TabMenuHooks, pane: Pane, tab: Tab): MenuEntry[] {
+  const [paneId, tabId] = [pane.id, tab.id];
+  const opts = () => ({ autoSave: h.autoSave() });
+  const idx = pane.tabs.indexOf(tab);
+  const others = unpinned(pane.tabs.filter((t) => t.id !== tabId));
+  const toRight = unpinned(pane.tabs.slice(idx + 1));
+  const toLeft = unpinned(pane.tabs.slice(0, idx));
+  const saved = unpinned(pane.tabs.filter((t) => isFileTab(t) && !documents.isDirty(t.path)));
+  const all = unpinned(pane.tabs);
+  return [
+    {
+      label: tab.pinned ? 'Unpin Tab' : 'Pin Tab',
+      action: () => layout.setPinned(paneId, tabId, !tab.pinned),
+    },
+    'separator',
+    { label: 'Close', accelerator: keysOf('closeTab'), action: () => void closeTab(paneId, tabId, opts()) },
+    { label: 'Close Others', enabled: others.length > 0, action: () => void closeTabs(paneId, ids(others), opts()) },
+    { label: 'Close Tabs to the Right', enabled: toRight.length > 0, action: () => void closeTabs(paneId, ids(toRight), opts()) },
+    { label: 'Close Tabs to the Left', enabled: toLeft.length > 0, action: () => void closeTabs(paneId, ids(toLeft), opts()) },
+    { label: 'Close Saved', enabled: saved.length > 0, action: () => void closeTabs(paneId, ids(saved), opts()) },
+    { label: 'Close All', enabled: all.length > 0, action: () => void closeTabs(paneId, ids(all), opts()) },
+    'separator',
+    {
+      label: 'Reopen Closed Tab',
+      accelerator: keysOf('reopenClosed'),
+      enabled: layout.closedCount > 0,
+      action: () => layout.reopenClosed(),
+    },
+  ];
+}
+
+/** A session's tab, or a right-click in its terminal: what is the session's first (Copy, Paste, its folder). */
+async function showSessionMenu(h: TabMenuHooks, pane: Pane, tab: Tab, at?: { x: number; y: number }): Promise<void> {
+  const entries = (await sessions.ui?.menuEntries(tab.id, at)) ?? [];
+  // A SQLite file opened by itself.
+  const file = tab.session?.file;
+  const fail = (what: string) => (e: unknown) => h.report(`${what} failed: ${e}`);
+  const ofFile: MenuEntry[] = file ? [
+    { label: 'Copy Path', action: () => writeText(file).catch(fail('Copy')) },
+    { label: REVEAL, action: () => revealInFinder(file).catch(fail(REVEAL)) },
+    { label: 'Reveal in Sidebar', action: () => { layout.selectTab(pane.id, tab.id); h.revealInSidebar(file); } },
+  ] : [];
+  await showContextMenu([
+    ...entries,
+    ...ofFile,
+    'separator',
+    {
+      label: 'Open Again in New Pane',
+      enabled: layout.canSplit(pane.id, 'right'),
+      action: () => layout.duplicateToNewPane(pane.id, tab.id),
+    },
+    { label: 'Split with…', action: () => { layout.selectTab(pane.id, tab.id); sessions.ui?.run('splitWith'); } },
+    moveToPane(pane, tab.id),
+    {
+      label: 'Move to New Window',
+      enabled: canLeave(tab),
+      action: () => moveTabToNewWindow(pane.id, tab.id).catch((e) => h.report(`Move to New Window failed: ${e}`)),
+    },
+    {
+      label: 'Copy to New Window',
+      enabled: tab.session?.kind !== 'replay',
+      action: () => copyTabToNewWindow(pane.id, tab.id).catch((e) => h.report(`Copy to New Window failed: ${e}`)),
+    },
+    'separator',
+    ...pinAndClose(h, pane, tab),
+  ], at);
+}
+
 /** Open the menu for one tab, at a point in the window or at the pointer. */
 export async function openTabMenu(paneId: string, tabId: string, at?: { x: number; y: number }): Promise<void> {
   const h = hooks;
   const pane = layout.paneById(paneId);
   const tab = pane?.tabs.find((t) => t.id === tabId);
   if (!h || !pane || !tab) return;
+  if (!isFileTab(tab)) return showSessionMenu(h, pane, tab, at);
 
   const path = tab.path;
   const name = baseName(path);
@@ -74,29 +176,20 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
   const fail = (what: string) => (e: unknown) => h.report(`${what} failed: ${e}`);
   const copy = (text: string) => writeText(text).catch(fail('Copy'));
 
-  // Bulk closes leave pinned tabs alone.
-  const idx = pane.tabs.indexOf(tab);
-  const unpinned = (list: Tab[]) => list.filter((t) => !t.pinned);
-  const others = unpinned(pane.tabs.filter((t) => t.id !== tabId));
-  const toRight = unpinned(pane.tabs.slice(idx + 1));
-  const toLeft = unpinned(pane.tabs.slice(0, idx));
-  const saved = unpinned(pane.tabs.filter((t) => !documents.isDirty(t.path)));
-  const all = unpinned(pane.tabs);
-
   // Other open documents to compare with (each file once, wherever it is open).
-  const otherPaths = [...new Set(layout.panes.flatMap((p) => p.tabs.map((t) => t.path)))].filter((p) => p !== path && !isWorkbook(p));
+  const otherPaths = [...new Set(layout.fileTabs.map((t) => t.path))].filter((p) => p !== path && !isWorkbook(p));
   const sameName = (p: string) => otherPaths.filter((q) => baseName(q) === baseName(p)).length > 1 || baseName(p) === name;
 
   const entries: MenuEntry[] = [
     {
       label: 'Save',
-      accelerator: 'CmdOrCtrl+S',
+      accelerator: keysOf('save'),
       enabled: isSource && editable && (dirty || doc?.disk === 'deleted'),
       action: () => void saveDocument(path),
     },
     {
       label: 'Save As…',
-      accelerator: 'CmdOrCtrl+Shift+S',
+      accelerator: keysOf('saveAs'),
       enabled: isSource && editable,
       action: async () => {
         const newPath = await saveDocumentAs(path);
@@ -119,7 +212,7 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
     { label: 'Copy Relative Path', enabled: onDisk && rel !== null, action: () => rel && copy(rel) },
     { label: 'Copy File Name', action: () => copy(name) },
     'separator',
-    { label: 'Reveal in Finder', enabled: onDisk, action: () => revealInFinder(path).catch(fail('Reveal in Finder')) },
+    { label: REVEAL, enabled: onDisk, action: () => revealInFinder(path).catch(fail(REVEAL)) },
     {
       label: 'Reveal in Sidebar',
       enabled: onDisk,
@@ -150,29 +243,7 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
       enabled: layout.canSplit(paneId, 'right'),
       action: () => layout.duplicateToNewPane(paneId, tabId),
     },
-    {
-      label: 'Move to Pane',
-      submenu: [
-        // The panes in reading order, as ⌘1–4 counts them.
-        ...layout.panes.map((p, i) => ({
-          label: `Pane ${i + 1}`,
-          enabled: p.id !== paneId,
-          action: () => layout.moveTab(paneId, tabId, p.id),
-        })),
-        'separator',
-        // Moving a pane's only tab into a new pane beside it changes nothing.
-        {
-          label: 'New Pane on the Right',
-          enabled: pane.tabs.length > 1 && layout.canSplit(paneId, 'right', tabId),
-          action: () => layout.moveTabToNewPane(paneId, tabId, 'right'),
-        },
-        {
-          label: 'New Pane Below',
-          enabled: pane.tabs.length > 1 && layout.canSplit(paneId, 'down', tabId),
-          action: () => layout.moveTabToNewPane(paneId, tabId, 'down'),
-        },
-      ],
-    },
+    moveToPane(pane, tabId),
     {
       label: 'Move to New Window',
       enabled: onDisk,
@@ -209,24 +280,7 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
       ],
     },
     'separator',
-    {
-      label: tab.pinned ? 'Unpin Tab' : 'Pin Tab',
-      action: () => layout.setPinned(paneId, tabId, !tab.pinned),
-    },
-    'separator',
-    { label: 'Close', accelerator: 'CmdOrCtrl+W', action: () => void closeTab(paneId, tabId, opts()) },
-    { label: 'Close Others', enabled: others.length > 0, action: () => void closeTabs(paneId, ids(others), opts()) },
-    { label: 'Close Tabs to the Right', enabled: toRight.length > 0, action: () => void closeTabs(paneId, ids(toRight), opts()) },
-    { label: 'Close Tabs to the Left', enabled: toLeft.length > 0, action: () => void closeTabs(paneId, ids(toLeft), opts()) },
-    { label: 'Close Saved', enabled: saved.length > 0, action: () => void closeTabs(paneId, ids(saved), opts()) },
-    { label: 'Close All', enabled: all.length > 0, action: () => void closeTabs(paneId, ids(all), opts()) },
-    'separator',
-    {
-      label: 'Reopen Closed Tab',
-      accelerator: 'CmdOrCtrl+Shift+T',
-      enabled: layout.closedCount > 0,
-      action: () => layout.reopenClosed(),
-    },
+    ...pinAndClose(h, pane, tab),
   ];
 
   await showContextMenu(entries, at);

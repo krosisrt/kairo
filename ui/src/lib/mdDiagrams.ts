@@ -10,8 +10,7 @@
  * this independent of marked's renderer API, which changes between majors.
  */
 
-import { renderMermaid } from './mermaid';
-import { renderPlantUml } from './plantuml';
+import { drawDiagram } from './drawing';
 import { DIAGRAM_TOKEN, DIAGRAM_TOKEN_ATTR } from './diagramToken';
 import type { DiagramTheme } from './diagramTheme.svelte';
 import { DEFAULT_DIAGRAM_LOOKS, cardStyle, lookFor, ownAppearance, type DiagramLooks } from './diagramLooks';
@@ -49,15 +48,14 @@ export function blockSource(block: DiagramBlock): string {
   return `@startuml\n${block.code}\n@enduml`;
 }
 
-/** Render one extracted block with the engine matching its language, light or dark, in its look. */
+/** Draw one extracted block, light or dark, in its look. `signal`: nobody waits for it any more. */
 export function renderDiagramBlock(
   block: DiagramBlock,
   theme: DiagramTheme = 'light',
   looks: DiagramLooks = DEFAULT_DIAGRAM_LOOKS,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const look = lookFor(looks, block.lang, theme);
-  if (block.lang === 'mermaid') return renderMermaid(block.code, { theme, look });
-  return renderPlantUml(blockSource(block), { theme, look });
+  return drawDiagram(block.lang, blockSource(block), { theme, look: lookFor(looks, block.lang, theme), signal });
 }
 
 /** The card each block is drawn on: its own theme's appearance, else the view's. */

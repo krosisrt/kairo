@@ -1,5 +1,5 @@
 /**
- * Opening the title-bar search field from elsewhere: ⇧⌘P, ⌘T, ⇧⌘O and ⌃G
+ * Opening the title-bar search field from elsewhere: ⇧⌘P, ⌥⌘T, ⇧⌘O and ⌃G
  * open it with their prefix typed (">", "#", "@", ":"), in place of the boxes
  * they used to open in the middle of the window. App answers the request.
  */

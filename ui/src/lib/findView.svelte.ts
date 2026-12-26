@@ -61,8 +61,8 @@ export function hitKey(path: string, line: number, col: number): string {
 type Early = { kind: 'batch'; job: number; files: FindFile[] } | { kind: 'done'; job: number; stats: FindStats | null; error: string | null };
 
 class FindView {
-  /** Which sidebar view shows: the folder tree or this one. */
-  view = $state<'index' | 'find'>('index');
+  /** Which sidebar view shows: the hosts, the folder tree or this one. */
+  view = $state<'hosts' | 'index' | 'find'>('index');
   query = $state('');
   include = $state('');
   exclude = $state('');

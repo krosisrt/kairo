@@ -120,8 +120,8 @@ export interface AppSettings {
   regexPaths: Record<string, string>;
 
   // ── Run Selection in Terminal ─────────────────────────────
-  /** The terminal it runs in: terminal | iterm | ghostty | wezterm | kitty | skein. */
-  runTerminal: string;
+  /** Where it runs: app (a terminal of this window) | terminal | iterm | ghostty | wezterm | kitty. */
+  runIn: string;
   /** A new tab of a window already open, where the terminal can (iTerm2, WezTerm). */
   runInTab: boolean;
   /** Where the shell starts: the file's indexed folder, or its own folder. */
@@ -250,7 +250,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pinnedPaths: [],
   regexFlavours: [],
   regexPaths: {},
-  runTerminal: 'terminal',
+  runIn: 'app',
   runInTab: true,
   runStartIn: 'workspace',
   runConfirmMultiline: true,
@@ -330,7 +330,12 @@ export function loadSettings(): AppSettings {
       merged.notesColors = notesColorsFrom(stored.notesColors);
       merged.notesFont = fontFrom(stored.notesFont);
       merged.codeFont = fontFrom(stored.codeFont);
-      if (!['terminal', 'iterm', 'ghostty', 'wezterm', 'kitty', 'skein'].includes(merged.runTerminal)) merged.runTerminal = 'terminal';
+      // Before the app had terminals: `runTerminal`, saved as "terminal" whether chosen or not. Any
+      // other was chosen, and stays; "skein" is this app now.
+      const before = (stored as Record<string, unknown>).runTerminal;
+      delete (merged as unknown as Record<string, unknown>).runTerminal;
+      if (stored.runIn === undefined && typeof before === 'string' && before !== 'terminal') merged.runIn = before;
+      if (!['app', 'terminal', 'iterm', 'ghostty', 'wezterm', 'kitty'].includes(merged.runIn)) merged.runIn = 'app';
       if (merged.runStartIn !== 'file') merged.runStartIn = 'workspace';
       if (!['follow', 'light', 'dark'].includes(merged.diagramTheme)) merged.diagramTheme = 'follow';
       merged.diagramLooks = diagramLooksFrom(stored.diagramLooks);

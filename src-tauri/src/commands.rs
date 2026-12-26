@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use oculus::{config, db, file_utils, find, locate, search, symbols, usage, AppConfig};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
+use crate::disk;
 use crate::indexing::{IndexWorker, Job};
 use crate::paths::PathPolicy;
 
@@ -125,6 +126,7 @@ pub struct ConfigDto {
     pub index_extensionless: bool,
     pub show_hidden: bool,
     pub check_updates: bool,
+    pub shortcuts: std::collections::BTreeMap<String, oculus::config::OwnKeys>,
 }
 
 impl ConfigDto {
@@ -137,6 +139,7 @@ impl ConfigDto {
             index_extensionless: cfg.index_extensionless,
             show_hidden: cfg.show_hidden,
             check_updates: cfg.check_updates,
+            shortcuts: cfg.shortcuts.clone(),
         }
     }
 }
@@ -1362,6 +1365,7 @@ fn recipe_candidates(
                 }
                 let text = match buffers.get(p.as_str()) {
                     Some(t) => Some(t.to_string()),
+                    None if oculus::database_file::is_left_alone(e.path()) => None,
                     None => std::fs::read(e.path()).ok().and_then(|b| String::from_utf8(b).ok()),
                 };
                 if text.is_some_and(|t| oculus::recipe::touches(&t, steps)) {
@@ -1491,7 +1495,7 @@ pub async fn rename_prepare(name: String, path: String, text: String, window: We
         })?;
         if refs.truncated {
             return Err(format!(
-                "“{name}” occurs in too many places to rename at once: use Find & Replace, with match case, whole word and Code"
+                "“{name}” occurs in too many places to rename at once: use Find in the sidebar, with match case, whole word and Code"
             ));
         }
         if refs.total == 0 {
@@ -1706,9 +1710,13 @@ fn decode_text(buf: Vec<u8>, truncated: bool) -> (String, bool) {
 
 /// `limit`: read no more than this many bytes, to tell what a file is from its start.
 #[tauri::command]
-pub fn read_file_content(path: String, limit: Option<u64>, state: State<AppState>) -> Result<FileContentDto, String> {
+pub async fn read_file_content(path: String, limit: Option<u64>, app: AppHandle) -> Result<FileContentDto, String> {
+    disk::read(move || read_document(&path, limit, &app.state::<AppState>())).await
+}
+
+fn read_document(path: &str, limit: Option<u64>, state: &AppState) -> Result<FileContentDto, String> {
     use std::io::Read;
-    let p = state.policy.check_read(&path)?;
+    let p = state.policy.check_contents(path)?;
     let file = std::fs::File::open(&p).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     let cap = limit.unwrap_or(MAX_READ_BYTES).min(MAX_READ_BYTES);
@@ -1866,7 +1874,7 @@ pub fn follow_read_at(path: &Path, from: Option<u64>, id: Option<u64>) -> Result
 /// Off the main thread: a reset of a large file counts its lines before the part shown.
 #[tauri::command]
 pub async fn follow_read(path: String, from: Option<u64>, id: Option<u64>, state: State<'_, AppState>) -> Result<FollowReadDto, String> {
-    let p = state.policy.check_read(&path)?;
+    let p = state.policy.check_contents(&path)?;
     blocking(move || follow_read_at(&p, from, id)).await
 }
 
@@ -2010,7 +2018,7 @@ pub struct WorkbookDto {
 
 #[tauri::command]
 pub async fn open_workbook(path: String, state: State<'_, AppState>) -> Result<WorkbookDto, String> {
-    let p = state.policy.check_read(&path)?;
+    let p = state.policy.check_contents(&path)?;
     blocking(move || {
         // Before the content: a write in between shows as a change at the next check.
         let meta = std::fs::metadata(&p).map_err(|e| e.to_string())?;
@@ -2022,14 +2030,14 @@ pub async fn open_workbook(path: String, state: State<'_, AppState>) -> Result<W
 
 #[tauri::command]
 pub async fn read_sheet(path: String, sheet: String, state: State<'_, AppState>) -> Result<oculus::workbook::Sheet, String> {
-    let p = state.policy.check_read(&path)?;
+    let p = state.policy.check_contents(&path)?;
     blocking(move || oculus::workbook::read_sheet(&p, &sheet).map_err(|e| e.to_string())).await
 }
 
 /// Where a search hit's line is in an Excel file: the sheet, and the row's number in it.
 #[tauri::command]
 pub async fn workbook_place(path: String, line: u32, state: State<'_, AppState>) -> Result<Option<(String, Option<u32>)>, String> {
-    let p = state.policy.check_read(&path)?;
+    let p = state.policy.check_contents(&path)?;
     blocking(move || oculus::workbook::place(&p, line).map_err(|e| e.to_string())).await
 }
 
@@ -2037,14 +2045,18 @@ pub async fn workbook_place(path: String, line: u32, state: State<'_, AppState>)
 /// or out of reach. The UI polls this for its open documents to notice edits
 /// made outside the app.
 #[tauri::command]
-pub fn file_mtimes(paths: Vec<String>, state: State<AppState>) -> Vec<Option<i64>> {
-    paths
-        .iter()
-        .map(|p| {
-            let canon = state.policy.check_read(p).ok()?;
-            mtime_ms(&std::fs::metadata(canon).ok()?)
-        })
-        .collect()
+pub async fn file_mtimes(paths: Vec<String>, app: AppHandle) -> Result<Vec<Option<i64>>, String> {
+    disk::read(move || {
+        let state = app.state::<AppState>();
+        Ok(paths
+            .iter()
+            .map(|p| {
+                let canon = state.policy.check_read(p).ok()?;
+                mtime_ms(&std::fs::metadata(canon).ok()?)
+            })
+            .collect())
+    })
+    .await
 }
 
 /// Largest image a rendered document may show.
@@ -2058,9 +2070,13 @@ const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp"
 /// allows, rather than opening the asset protocol to the filesystem. Only image
 /// files the path policy already lets the webview read.
 #[tauri::command]
-pub fn read_image(path: String, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
+pub async fn read_image(path: String, app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    disk::read(move || image_bytes(&path, &app.state::<AppState>())).await.map(tauri::ipc::Response::new)
+}
+
+fn image_bytes(path: &str, state: &AppState) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let p = state.policy.check_read(&path)?;
+    let p = state.policy.check_contents(path)?;
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !IMAGE_EXTS.contains(&ext.as_str()) {
         return Err(format!("Not an image: {path}"));
@@ -2071,7 +2087,7 @@ pub fn read_image(path: String, state: State<AppState>) -> Result<tauri::ipc::Re
     if buf.len() as u64 > MAX_IMAGE_BYTES {
         return Err(format!("Image larger than {} MB: {path}", MAX_IMAGE_BYTES / (1024 * 1024)));
     }
-    Ok(tauri::ipc::Response::new(buf))
+    Ok(buf)
 }
 
 /// Name of the recovery copy for `path`: a hash of the full path (so two files
@@ -2129,14 +2145,24 @@ fn emit_saved(window: &WebviewWindow, path: &str, mtime: Option<i64>) {
 /// Save a document. With `expected_mtime` (the mtime it was loaded or last
 /// saved with), refuses with `Conflict` if the file changed on disk since.
 #[tauri::command]
-pub fn save_file_content(
+pub async fn save_file_content(
     path: String,
     content: String,
     expected_mtime: Option<i64>,
     window: WebviewWindow,
-    state: State<AppState>,
 ) -> Result<SavedDto, SaveError> {
-    let p = state.policy.check_write(&path)?;
+    disk::SAVES
+        .write(move || {
+            let mtime = save_document(&path, &content, expected_mtime, &window.state::<AppState>())?;
+            emit_saved(&window, &path, mtime);
+            Ok(SavedDto { path, mtime })
+        })
+        .await
+}
+
+/// The check for a change on disk and the write are one step: saves run one at a time.
+fn save_document(path: &str, content: &str, expected_mtime: Option<i64>, state: &AppState) -> Result<Option<i64>, SaveError> {
+    let p = state.policy.check_write(path)?;
     if oculus::workbook::is_workbook(&p) {
         return Err(EXCEL_READ_ONLY.to_string().into());
     }
@@ -2148,9 +2174,7 @@ pub fn save_file_content(
             }
         }
     }
-    let mtime = write_text(&p, &content).map_err(|e| e.to_string())?;
-    emit_saved(&window, &path, mtime);
-    Ok(SavedDto { path, mtime })
+    Ok(write_text(&p, content).map_err(|e| e.to_string())?)
 }
 
 /// Ask where to save `content` with the native dialog, then write it there.
@@ -2165,7 +2189,8 @@ pub async fn save_file_as(
     state: State<'_, AppState>,
 ) -> Result<Option<SavedDto>, String> {
     let Some(chosen) = ask_save_path(&window, &default_path)? else { return Ok(None) };
-    let mtime = write_text(&chosen, &content).map_err(|e| e.to_string())?;
+    let to = chosen.clone();
+    let mtime = disk::SAVES.write(move || write_text(&to, &content).map_err(|e| e.to_string())).await?;
     Ok(Some(saved_as(&window, &state, &chosen, mtime)))
 }
 
@@ -2189,7 +2214,8 @@ pub async fn save_bytes_as(
         .map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned())
         .unwrap_or_default();
     let Some(chosen) = ask_save_path(&window, &default_path)? else { return Ok(None) };
-    let mtime = write_bytes(&chosen, bytes).map_err(|e| e.to_string())?;
+    let (to, bytes) = (chosen.clone(), bytes.clone());
+    let mtime = disk::SAVES.write(move || write_bytes(&to, &bytes).map_err(|e| e.to_string())).await?;
     Ok(Some(saved_as(&window, &state, &chosen, mtime)))
 }
 
@@ -2380,6 +2406,10 @@ pub async fn get_file_info(path: String, state: State<'_, AppState>) -> Result<F
     blocking(move || file_info(path, p)).await
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn file_info(path: String, p: std::path::PathBuf) -> Result<FileInfoDto, String> {
     use md5::Md5;
     use sha2::{Digest, Sha256};
@@ -2400,7 +2430,9 @@ fn file_info(path: String, p: std::path::PathBuf) -> Result<FileInfoDto, String>
             .map(|d| d.as_secs() as i64)
     };
 
-    let is_binary = oculus::file_utils::is_binary(p);
+    // A database is not opened for this: neither read for its digests nor counted as text.
+    let database = oculus::database_file::is_left_alone(p);
+    let is_binary = database || oculus::file_utils::is_binary(p);
     let (permissions, owner) = format_permissions(&meta);
 
     // The file is read once. A text file small enough for statistics is read
@@ -2409,7 +2441,7 @@ fn file_info(path: String, p: std::path::PathBuf) -> Result<FileInfoDto, String>
     // above, so a file that keeps growing can't keep them going.
     let wants_stats = !is_binary && size <= MAX_STATS_BYTES;
     let mut whole: Option<Vec<u8>> = None;
-    let (md5, sha256) = if size <= MAX_HASH_BYTES {
+    let (md5, sha256) = if size <= MAX_HASH_BYTES && !database {
         let mut f = std::fs::File::open(p).map_err(|e| e.to_string())?.take(size);
         let mut md5h = Md5::new();
         let mut sha = Sha256::new();
@@ -2428,7 +2460,7 @@ fn file_info(path: String, p: std::path::PathBuf) -> Result<FileInfoDto, String>
                 sha.update(&buf[..n]);
             }
         }
-        (Some(format!("{:x}", md5h.finalize())), Some(format!("{:x}", sha.finalize())))
+        (Some(hex(&md5h.finalize())), Some(hex(&sha.finalize())))
     } else {
         (None, None)
     };
@@ -2483,24 +2515,6 @@ fn file_info(path: String, p: std::path::PathBuf) -> Result<FileInfoDto, String>
         line_ending,
         path,
     })
-}
-
-/// Compute a git-style, line-aligned diff between two files for the compare view.
-#[tauri::command]
-pub async fn diff_files(a_path: String, b_path: String, state: State<'_, AppState>) -> Result<DiffResult, String> {
-    use std::io::Read;
-
-    const MAX_BYTES: u64 = 4 * 1024 * 1024; // 4 MB per file
-
-    let read = |p: &Path| -> Result<String, String> {
-        let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
-        let mut buf = Vec::new();
-        f.take(MAX_BYTES).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&buf).into_owned())
-    };
-    let a = read(&state.policy.check_read(&a_path)?)?;
-    let b = read(&state.policy.check_read(&b_path)?)?;
-    diff_off_main_thread(a, b).await
 }
 
 /// Diff two texts the UI already holds: a buffer against its saved version or
@@ -2628,7 +2642,12 @@ pub async fn copy_file(
     let src = state.policy.check_read(&src_path)?;
     let dst = state.policy.check_destination(&dst_path)?;
     let d = dst.clone();
-    blocking(move || copy_to_new(&src, &d).map_err(|e| e.to_string())).await?;
+    blocking(move || {
+        // Copied without what SQLite keeps beside it, a database in use would lack its last changes.
+        oculus::database_file::while_free(&src, || copy_to_new(&src, &d).map_err(|e| e.to_string()))
+            .unwrap_or_else(|| Err(format!("{} is open as a database: close its tab first", src.display())))
+    })
+    .await?;
     worker(&app_handle).submit(Job::Paths(vec![dst]));
     Ok(())
 }
@@ -2754,6 +2773,25 @@ pub fn set_check_updates(value: bool, state: State<AppState>) -> Result<ConfigDt
     Ok(ConfigDto::from_cfg(&app_cfg))
 }
 
+/// Settings › Shortcuts: every changed key, in place of those kept. The windows hear of it, and the
+/// menu bar is built again with them.
+#[tauri::command]
+pub fn set_shortcuts(shortcuts: std::collections::BTreeMap<String, oculus::config::OwnKeys>, app_handle: AppHandle) -> Result<ConfigDto, String> {
+    crate::menu::check_keys(&shortcuts)?;
+    let dto = {
+        let state = app_handle.state::<AppState>();
+        let mut app_cfg = state.app_cfg.lock().unwrap();
+        let mut next = app_cfg.clone();
+        next.shortcuts = shortcuts;
+        next.save().map_err(|e| e.to_string())?;
+        *app_cfg = next;
+        ConfigDto::from_cfg(&app_cfg)
+    };
+    crate::menu::refresh(&app_handle);
+    let _ = app_handle.emit("shortcuts-changed", &dto.shortcuts);
+    Ok(dto)
+}
+
 /// Show or hide hidden files (and `.env` files even where `.gitignore` lists
 /// them): Settings › Files, or View › Show Hidden Files.
 #[tauri::command]
@@ -2774,31 +2812,6 @@ pub fn apply_show_hidden(app: &AppHandle, value: bool) -> Result<ConfigDto, Stri
     // A scan adds the hidden files, or drops them; no wipe needed.
     worker(app).submit(Job::All);
     Ok(dto)
-}
-
-#[tauri::command]
-pub fn set_config_value(
-    key: String,
-    value: String,
-    state: State<AppState>,
-) -> Result<ConfigDto, String> {
-    let mut app_cfg = state.app_cfg.lock().unwrap();
-    match key.as_str() {
-        "log_threshold_mb" => {
-            app_cfg.log_threshold_mb = value
-                .parse()
-                .map_err(|_| "Value must be an integer".to_string())?;
-        }
-        "stream_tail_mb" => {
-            app_cfg.stream_tail_mb = value
-                .parse()
-                .map_err(|_| "Value must be an integer".to_string())?;
-        }
-        _ => return Err(format!("Unknown key: {key}")),
-    }
-    *app_cfg = app_cfg.clone().clamped();
-    app_cfg.save().map_err(|e| e.to_string())?;
-    Ok(ConfigDto::from_cfg(&app_cfg))
 }
 
 /// Replace what the user leaves out of the index, and scan again at once.
@@ -2908,7 +2921,8 @@ pub async fn open_settings_window(show: Option<serde_json::Value>, app: AppHandl
     // no use for native file drops but does need in-page dragging (path
     // reordering), so opt out here. The main window keeps it enabled — that
     // is how files are dropped onto panes.
-    .disable_drag_drop_handler();
+    .disable_drag_drop_handler()
+    .on_web_resource_request(|request, response| crate::drawing::policy(&request, response));
     // JSON is a JavaScript expression, whatever the names in it.
     let builder = match &show {
         Some(show) => builder.initialization_script(format!("window.__SETTINGS_SHOW__ = {show};")),
@@ -2926,11 +2940,23 @@ pub async fn open_settings_window(show: Option<serde_json::Value>, app: AppHandl
     Ok(())
 }
 
-/// This window has finished its unsaved-changes check after a Quit and agrees;
-/// the next window is asked, and the app exits once all have agreed.
+/// This window has saved or given up its documents after a Quit and agrees; `answer` goes for the
+/// other windows too, and the app exits once all have agreed.
 #[tauri::command]
-pub fn confirm_quit(window: WebviewWindow, app: AppHandle) {
-    crate::windows::quit_approved(&app, window.label());
+pub fn confirm_quit(window: WebviewWindow, app: AppHandle, answer: crate::windows::QuitAnswer) {
+    crate::windows::quit_approved(&app, window.label(), answer);
+}
+
+/// What this window would lose if it closed now, for the one question of a Quit.
+#[tauri::command]
+pub fn window_work(window: WebviewWindow, app: AppHandle, work: crate::windows::Work) {
+    crate::windows::set_work(&app, window.label(), work);
+}
+
+/// What was just dropped on this window is to be opened (not uploaded to a host).
+#[tauri::command]
+pub fn take_drop(window: WebviewWindow, app: AppHandle) {
+    crate::windows::take_drop(&app, window.label());
 }
 
 /// This window's user cancelled the Quit.
@@ -2939,8 +2965,7 @@ pub fn cancel_quit(app: AppHandle) {
     crate::windows::quit_cancelled(&app);
 }
 
-/// Quit chosen in the page's menu (Linux): each window is asked about its unsaved edits, as the
-/// menu bar's Quit does.
+/// Quit chosen in the page's menu (Linux): asks as the menu bar's Quit does.
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     crate::windows::request_quit(&app);
@@ -3022,7 +3047,7 @@ pub fn set_window_material(matte: bool, app: AppHandle, state: State<AppState>) 
             cfg.save().map_err(|e| e.to_string())?;
         }
     }
-    for window in app.webview_windows().values() {
+    for window in app.webview_windows().values().filter(|w| w.label() != crate::drawing::LABEL) {
         apply_material(window, matte);
     }
     Ok(())

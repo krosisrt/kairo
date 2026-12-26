@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-logs-open-session"
+description = "Enables the logs_open_session command without any pre-configured scope."
+commands.allow = ["logs_open_session"]
+
+[[permission]]
+identifier = "deny-logs-open-session"
+description = "Denies the logs_open_session command without any pre-configured scope."
+commands.deny = ["logs_open_session"]

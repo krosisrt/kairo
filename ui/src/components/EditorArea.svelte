@@ -6,9 +6,10 @@
    * (lib/paneDrop.ts), and a tab let go outside the window goes to another window or a new one.
    */
   import { SplitView, type DragSource } from '@krosis/theme-kit/svelte';
-  import type { Hit } from '@krosis/theme-kit';
+  import type { Hit, Rect } from '@krosis/theme-kit';
   import Pane from './Pane.svelte';
   import { layout, MIN_FOLD } from '$lib/layout.svelte';
+  import { sessions } from '$sessions/bridge.svelte';
   import { checkFileDrop, checkTabDrop, dropFile, dropTab } from '$lib/paneDrop';
   import { dropTabOutsideWindow } from '$lib/docActions';
   import { dialog } from '$lib/dialog.svelte';
@@ -17,8 +18,10 @@
   interface Props {
     query: string;
     settings: AppSettings;
+    /** Where each pane is, for the sessions' layer under this (App). */
+    placed: Map<string, Rect>;
   }
-  let { query, settings }: Props = $props();
+  let { query, settings, placed = $bindable() }: Props = $props();
 
   let w = $state(0);
   let h = $state(0);
@@ -32,13 +35,18 @@
 
   function check(source: DragSource, hit: Hit) {
     if (isFile(source)) return checkFileDrop(hit);
+    if (source.kind === 'host') return sessions.ui?.checkHostDrop(source, hit) ?? null;
     if (source.kind !== 'tab' || !source.paneId) return null;
     return checkTabDrop(source.id, source.paneId, hit);
   }
 
   function drop(source: DragSource, hit: Hit) {
     if (isFile(source)) dropFile(source.id, hit);
-    else if (source.kind === 'tab' && source.paneId) dropTab(source.id, source.paneId, hit);
+    else if (source.kind === 'host') sessions.ui?.dropHost(source, hit);
+    else if (source.kind === 'tab' && source.paneId) {
+      dropTab(source.id, source.paneId, hit);
+      sessions.focus();
+    }
   }
 
   /** Let go outside the window: into the Kairo window there, or a new one at that point. */
@@ -50,12 +58,13 @@
   }
 </script>
 
-<div class="editor-area" bind:clientWidth={w} bind:clientHeight={h}>
+<div class="editor-area" class:over-sessions={!!sessions.ui} bind:clientWidth={w} bind:clientHeight={h}>
   <SplitView
     tree={layout.m.tree}
     focus={layout.m.focus}
     minFold={MIN_FOLD}
-    onfocus={(id) => layout.setActivePane(id)}
+    bind:placed
+    onfocus={(id) => { layout.setActivePane(id); sessions.focus(); }}
     onratio={(path, ratio) => layout.setRatio(path, ratio)}
     oneven={(path) => layout.evenOut(path)}
     {check}
@@ -82,5 +91,18 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
+  }
+
+  /* The split view lies over the terminals: the pointer goes through it where a pane shows a
+     session, and only its tab row, the dividers and the +N strips take it there. */
+  .over-sessions,
+  .over-sessions > :global(.tk-splitview) {
+    pointer-events: none;
+  }
+  .over-sessions :global(.tk-pane:not(:has(.session-hole))),
+  .over-sessions :global(.tk-tabrow),
+  .over-sessions :global(.tk-split-divider),
+  .over-sessions :global(.tk-fold-strip) {
+    pointer-events: auto;
   }
 </style>

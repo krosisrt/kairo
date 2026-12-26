@@ -220,7 +220,7 @@ const UI_ALIASES = ['--text-primary', '--text-secondary', '--text-snippet', '--b
  *   `--content-font`, `--content-code-font`);
  * - with a scheme background, the secondary colours derived from it
  *   (`--content-fg-2`, `--content-fg-3`, `--content-code-bg`,
- *   `--content-line`, `--content-line-2`), and the interface's own values as
+ *   `--content-line`, `--content-line-2`, `--content-line-numbers`), and the interface's own values as
  *   `--ui-*`, for interface parts that float over the notes;
  * - `data-notes-bg` ("window" | "scheme"), `data-notes-surface` ("own" when the
  *   notes paint their own surface: a scheme background, or their own opacity)
@@ -261,6 +261,8 @@ export function notesPaint(
     props['--content-code-bg'] = mix(bg, fg, dark ? 0.07 : 0.05);
     props['--content-line'] = mix(bg, fg, 0.2);
     props['--content-line-2'] = mix(bg, fg, 0.14);
+    // Behind the line numbers: the scheme's own colour at 85 %, which dims the text under them.
+    props['--content-line-numbers'] = `${bg}d9`;
     const ui = interfaceProperties(mode, options);
     for (const name of UI_ALIASES) props[`--ui-${name.slice(2)}`] = ui[name] as string;
   }
@@ -277,7 +279,7 @@ export function notesPaint(
 
 /** The properties only a scheme background sets: removed when the notes go back on the window. */
 export const OWN_SURFACE_PROPS = [
-  '--content-fg-2', '--content-fg-3', '--content-code-bg', '--content-line', '--content-line-2',
+  '--content-fg-2', '--content-fg-3', '--content-code-bg', '--content-line', '--content-line-2', '--content-line-numbers',
   ...UI_ALIASES.map((n) => `--ui-${n.slice(2)}`),
 ];
 

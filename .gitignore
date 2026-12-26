@@ -9,6 +9,7 @@ target/
 ui/node_modules/
 ui/dist/
 ui/dist-render-check/
+ui/bench/dist/
 ui/.vite/
 
 # macOS
@@ -29,3 +30,4 @@ CLAUDE.local.md
 .claude/settings.local.json
 .claude/worktrees/
 .codegraph/
+__pycache__/

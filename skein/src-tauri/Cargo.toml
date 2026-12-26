@@ -1,0 +1,38 @@
+[package]
+name = "skein-gui"
+version = "1.2.0"
+edition = "2021"
+description = "skein: the commands of the desktop SSH client, a library of Kairo's app"
+publish = false
+
+[lib]
+name = "skein_gui_lib"
+
+[dependencies]
+# macos-private-api: a transparent window on macOS, for the material (theme-kit §4d)
+tauri = { version = "2", features = ["macos-private-api"] }
+# The FTP keep-alive's timer (SKEIN-41: a NOOP every 30 s); the version tauri already uses.
+tokio = { version = "1", features = ["time"] }
+# Copy and paste for Ctrl+Shift+C/V on Linux (WebKitGTK may refuse navigator.clipboard)
+tauri-plugin-clipboard-manager = "2"
+# The Open panel for Import… (theme-kit TK5), attached to the settings window as Kairo's.
+tauri-plugin-dialog = "2"
+# Each window's size and place across restarts (SKEIN-10), as Kairo (oculus windows.rs).
+tauri-plugin-window-state = "2"
+# Notices (SKEIN-27): an OS notification when a background tab's command ends.
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Our core library
+skein = { path = ".." }
+
+# The drag out of the Files panel (SKEIN-42, dragout.rs). The versions tao already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSError", "NSGeometry", "NSObject", "NSOperation", "NSURL", "NSDictionary"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFilePromiseProvider", "NSGraphics", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSView", "NSWindow", "NSWorkspace"] }
+# The drag out of the Files panel (SKEIN-42): the file promise's completion handler.
+block2 = "0.6"
+
+[dev-dependencies]
+tempfile = "3"

@@ -313,7 +313,7 @@
           onchange={change}
         />
         <p class="hint under">
-          System follows macOS. The accent marks the active column, toolbar buttons, drop targets and
+          System follows the computer’s own light or dark. The accent marks the active pane, toolbar buttons, drop targets and
           selection rings. The notes follow the interface too, unless Colours sets one scheme for
           every interface.
         </p>
@@ -553,7 +553,8 @@
             />
             <p class="hint">
               Standard is xterm’s table. From the scheme blends the cube and greys from its colours.
-              Nothing in Kairo draws with these yet: they are kept so a scheme reads as it does in Skein.
+              The notes draw nothing with these yet: they are kept with a theme you save. The terminals have their own,
+              in Terminal › Palette.
             </p>
             {#if show256}
               <Palette256

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { stdlibLoader, unsupportedFile, splitPlantUmlPages } from './plantuml';
+import { stdlibLoader, unsupportedFile } from './plantuml';
+import { splitPlantUmlPages } from './plantumlPages';
 
 describe('stdlibLoader (the engine asks it for on-demand files)', () => {
   it('answers a library Kairo does not ship with a refusal, never the engine’s own script tag', () => {

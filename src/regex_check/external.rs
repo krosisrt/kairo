@@ -225,9 +225,10 @@ pub fn detect(engine: Engine, chosen: Option<&str>) -> Detected {
     d
 }
 
-/// Where the Java and .NET drivers are written (they run from a file).
+/// Where the Java and .NET drivers are written (they run from a file): our own data folder, as another
+/// user of the computer could put theirs in a shared temporary one.
 fn driver_file(name: &str, content: &str) -> std::io::Result<PathBuf> {
-    let dir = std::env::temp_dir().join("kairo-regex-drivers");
+    let dir = crate::config::data_dir().map_err(std::io::Error::other)?.join("regex-drivers");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(name);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(content) {

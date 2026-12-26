@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-store-info"
+description = "Enables the store_info command without any pre-configured scope."
+commands.allow = ["store_info"]
+
+[[permission]]
+identifier = "deny-store-info"
+description = "Denies the store_info command without any pre-configured scope."
+commands.deny = ["store_info"]

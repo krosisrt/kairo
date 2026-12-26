@@ -84,7 +84,7 @@
 
   .modal-detail {
     color: var(--text-secondary);
-    white-space: pre-line;
+    white-space: pre-wrap;
     word-break: break-word;
     max-height: 40vh;
     overflow-y: auto;

@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,8 @@ pub const ALLOWED_EXTENSIONS: &[&str] = &[
     "txt", "log", "md", "json", "jsonl", "ndjson", "yaml", "yml", "csv", "tsv", "conf", "ini",
     // Excel, read-only (src/workbook.rs)
     "xlsx", "xlsm",
+    // SQLite files, listed and never indexed (src/database_file.rs)
+    "db", "sqlite", "sqlite3", "db3",
     // Diagram sources rendered in-app (PlantUML via @plantuml/core, Mermaid via mermaid)
     "puml", "plantuml", "iuml", "mmd", "mermaid",
 ];
@@ -25,9 +28,10 @@ pub const ALLOWED_EXTENSIONS: &[&str] = &[
 const ADDED_EXTENSIONS: &[(u32, &str, &str)] = &[
     (1, "tsv", "csv"), (1, "jsonl", "json"), (1, "ndjson", "json"),
     (2, "xlsx", "csv"), (2, "xlsm", "csv"),
+    (3, "db", "csv"), (3, "sqlite", "csv"), (3, "sqlite3", "csv"), (3, "db3", "csv"),
 ];
 /// The newest revision in `ADDED_EXTENSIONS`.
-const EXTENSIONS_REVISION: u32 = 2;
+const EXTENSIONS_REVISION: u32 = 3;
 
 /// The default allowed-extension list as owned `String`s (for `AppConfig::default`).
 fn default_extensions() -> Vec<String> {
@@ -115,6 +119,19 @@ pub struct AppConfig {
     /// › General › Updates). On unless the user turns it off, so a config.toml
     /// from before it was added checks too.
     pub check_updates: bool,
+    /// The GUI's shortcuts the user changed (Settings › Shortcuts), by item of its list
+    /// (ui/src/lib/shortcuts.json). Last: in the file they are tables.
+    pub shortcuts: std::collections::BTreeMap<String, OwnKeys>,
+}
+
+/// An item's keys in place of its own; an empty list takes them away.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OwnKeys {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Vec<String>>,
+    /// In a terminal, on Linux.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<Vec<String>>,
 }
 
 impl Default for AppConfig {
@@ -133,6 +150,7 @@ impl Default for AppConfig {
             matte_window: false,
             replace_folders: Vec::new(),
             check_updates: true,
+            shortcuts: Default::default(),
         }
     }
 }
@@ -311,25 +329,85 @@ pub fn themes_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// The released app's identifier, as in `src-tauri/tauri.conf.json`.
+pub const APP_ID: &str = "com.kairo.app";
+
+/// The identifier of a copy: a build under another one.
+static COPY_ID: OnceLock<String> = OnceLock::new();
+
+/// Says which app this is, before anything reads the data folder. A build under another
+/// identifier (a copy made to try something) gets a folder of its own; the command line
+/// tool, which has none, says nothing and is the released app's.
+pub fn identify(id: &str) {
+    if id != APP_ID {
+        let _ = COPY_ID.set(id.to_string());
+    }
+}
+
+/// Whether this is the released app on its own data: no other identifier, no `OCULUS_DATA_DIR`.
+pub fn is_the_real_one() -> bool {
+    COPY_ID.get().is_none() && moved_dir().is_none()
+}
+
+/// Where this app keeps its own files, its databases among them.
+pub fn data_dir() -> Result<PathBuf> {
+    app_dir()
+}
+
+/// The folders where programs keep a person's settings and data (one and the same on macOS).
+pub fn user_dirs() -> Option<(PathBuf, PathBuf)> {
+    Some((dirs::config_dir()?, dirs::data_dir()?))
+}
+
+/// What the sessions half keeps (hosts, macros, logs, …). Not made here.
+pub fn sessions_dir() -> Result<PathBuf> {
+    Ok(app_dir()?.join("sessions"))
+}
+
+fn moved_dir() -> Option<PathBuf> {
+    std::env::var_os("OCULUS_DATA_DIR").filter(|d| !d.is_empty()).map(PathBuf::from)
+}
+
+fn folder_in(base: &Path, copy: Option<&str>) -> PathBuf {
+    match copy {
+        Some(id) => base.join(id).join("oculus"),
+        None => base.join("oculus"),
+    }
+}
+
 /// `~/Library/Application Support/oculus`, or `$OCULUS_DATA_DIR` when set — so
 /// benchmarks and experiments can run against a scratch index and config
-/// without touching the real ones.
+/// without touching the real ones. A copy's is in a folder of its identifier.
 fn app_dir() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("OCULUS_DATA_DIR").filter(|d| !d.is_empty()) {
-        let dir = PathBuf::from(dir);
+    if let Some(dir) = moved_dir() {
         std::fs::create_dir_all(&dir)?;
         return Ok(dir);
     }
     let base = dirs::data_dir()
         .ok_or_else(|| anyhow::anyhow!("Could not determine platform data directory"))?;
-    let dir = base.join("oculus");
+    let dir = folder_in(&base, COPY_ID.get().map(String::as_str));
     std::fs::create_dir_all(&dir)?;
+    // The index holds the notes' text: for the user only. On a Mac the folder above is so already.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(&dir).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
     Ok(dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_never_gets_the_real_folder() {
+        let base = Path::new("/data");
+        assert_eq!(folder_in(base, None), Path::new("/data/oculus"));
+        assert_eq!(folder_in(base, Some("com.kairo.next")), Path::new("/data/com.kairo.next/oculus"));
+    }
 
     #[test]
     fn update_checks_are_on_when_config_toml_does_not_say() {
@@ -346,13 +424,13 @@ mod tests {
     #[test]
     fn a_saved_list_gets_the_new_types_once() {
         let mut cfg = loaded("allowed_extensions = [\"md\", \"json\", \"csv\", \"p8\"]\n");
-        assert_eq!(cfg.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "jsonl", "ndjson", "xlsx", "xlsm"]);
+        assert_eq!(cfg.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "jsonl", "ndjson", "xlsx", "xlsm", "db", "sqlite", "sqlite3", "db3"]);
         // Removed by the user, saved and read again: it stays out.
         cfg.allowed_extensions.retain(|e| e != "jsonl");
         let again = loaded(&toml::to_string_pretty(&cfg).unwrap());
-        assert_eq!(again.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "ndjson", "xlsx", "xlsm"]);
+        assert_eq!(again.allowed_extensions, ["md", "json", "csv", "p8", "tsv", "ndjson", "xlsx", "xlsm", "db", "sqlite", "sqlite3", "db3"]);
         // Saved by a version that knew the first revision: only what came since.
-        assert_eq!(loaded("extensions_revision = 1\nallowed_extensions = [\"csv\"]\n").allowed_extensions, ["csv", "xlsx", "xlsm"]);
+        assert_eq!(loaded("extensions_revision = 1\nallowed_extensions = [\"csv\"]\n").allowed_extensions, ["csv", "xlsx", "xlsm", "db", "sqlite", "sqlite3", "db3"]);
     }
 
     #[test]
@@ -369,5 +447,13 @@ mod tests {
         assert!(!cfg.check_updates);
         let again: AppConfig = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
         assert!(!again.check_updates);
+    }
+
+    #[test]
+    fn changed_shortcuts_are_kept() {
+        let mut cfg = AppConfig::default();
+        cfg.shortcuts.insert("find".into(), OwnKeys { keys: Some(vec!["Ctrl+Shift+\\".into()]), terminal: None });
+        cfg.shortcuts.insert("quit".into(), OwnKeys { keys: Some(vec![]), terminal: Some(vec!["Ctrl+Shift+Q".into()]) });
+        assert_eq!(loaded(&toml::to_string_pretty(&cfg).unwrap()).shortcuts, cfg.shortcuts);
     }
 }

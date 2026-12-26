@@ -25,9 +25,18 @@
 
   /* --radius-sm/md/lg and --shadow-popover/dialog are the family's (theme-kit interface.css). */
 
+  /* Behind an editor's line numbers. Long lines scroll under them: dimmed,
+     not hidden, with the numbers easy to read. One look in every theme: the
+     colour the editor has there, at 85 %, and a thin line; no band. The notes
+     on a scheme background take the scheme's (--content-line-numbers,
+     lib/notesTheme). To tune it: the last figure, in all three. */
+  --line-numbers-bg: rgba(13, 13, 13, 0.85);
+
   --shadow-toolbar: 0 1px 0 var(--border-subtle);
   --shadow-panel:   0 0 0 1px var(--border-subtle);
 }
+
+:root[data-theme="light"] { --line-numbers-bg: rgba(227, 227, 230, 0.85); }
 
 /* ------------------------------------------------------------------ */
 /* Reset                                                                */
@@ -116,6 +125,7 @@ button > svg.lucide-icon:only-child { display: block; margin: auto; }
 .kind-log    { color: #ff9500; }
 .kind-config { color: #34c759; }
 .kind-secret { color: #af52de; }
+.kind-database { color: #30b0c7; }
 .kind-unknown{ color: #8e8e93; }
 
 /* ------------------------------------------------------------------ */

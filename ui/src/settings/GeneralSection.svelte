@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMac } from '$lib/shortcuts';
   import { pickDirectory, recentFiles, updateSystem, type AppConfig } from '$lib/tauri';
   import { RECENT_COUNTS } from '$lib/recent';
   import type { AppSettings } from '$lib/settings';
@@ -20,7 +21,6 @@
 
   // Kairo updates itself on the Mac only (the releases are built for Apple silicon), so only there
   // is there something to turn off. On Linux the system does it (OCU-66): said, when it does.
-  const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
   let system = $state<Awaited<ReturnType<typeof updateSystem>> | null>(null);
   if (!isMac) updateSystem().then((s) => { system = s; }).catch(() => {});
 

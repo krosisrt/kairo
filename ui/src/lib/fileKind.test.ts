@@ -20,6 +20,12 @@ describe('file kinds of hidden files', () => {
     expect(classifyPath('/r/notes.md')).toBe('note');
   });
 
+  it('SQLite files are databases', () => {
+    for (const name of ['a.db', 'a.SQLite', 'a.sqlite3', 'a.db3']) expect(classifyPath(`/r/${name}`), name).toBe('database');
+    expect(classifyPath('/r/a.db-wal')).toBe('note');
+    expect(kindClass('database')).toBe('kind-database');
+  });
+
   it('secrets have a colour of their own', () => {
     expect(kindClass('secret')).toBe('kind-secret');
   });

@@ -103,3 +103,18 @@ describe('diagrams in light or dark (OCU-31)', () => {
     expect(loadSettings().diagramTheme).toBe('follow');
   });
 });
+
+describe('where Run Selection in Terminal runs', () => {
+  beforeEach(() => localStorage.clear());
+  const from = (v: Record<string, unknown>) => { stored(v); return loadSettings().runIn; };
+
+  it('is this app, unless another terminal was chosen', () => {
+    expect(loadSettings().runIn).toBe('app');
+    // The old default, saved with the first change of any setting.
+    expect(from({ runTerminal: 'terminal' })).toBe('app');
+    expect(from({ runTerminal: 'skein' })).toBe('app');
+    expect(from({ runTerminal: 'kitty' })).toBe('kitty');
+    expect(from({ runTerminal: 'kitty', runIn: 'terminal' })).toBe('terminal');
+    expect(from({ runIn: 'xterm' })).toBe('app');
+  });
+});

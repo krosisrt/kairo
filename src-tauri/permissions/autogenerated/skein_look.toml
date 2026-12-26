@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skein-look"
+description = "Enables the skein_look command without any pre-configured scope."
+commands.allow = ["skein_look"]
+
+[[permission]]
+identifier = "deny-skein-look"
+description = "Denies the skein_look command without any pre-configured scope."
+commands.deny = ["skein_look"]

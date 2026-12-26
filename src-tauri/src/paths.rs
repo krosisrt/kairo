@@ -255,11 +255,21 @@ impl PathPolicy {
         Ok(p)
     }
 
+    /// As [`check_read`](Self::check_read), for a file about to be opened here: not one a database
+    /// tab has open, as closing it would drop SQLite's locks on it (`oculus::database_file`).
+    pub fn check_contents(&self, raw: &str) -> Result<PathBuf, String> {
+        let p = self.check_read(raw)?;
+        if oculus::database_file::in_use(&p) {
+            return Err(format!("{} is open as a database", p.display()));
+        }
+        Ok(p)
+    }
+
     /// A file to write: an existing regular file that is readable, or a new
     /// entry inside an indexed or granted folder.
     pub fn check_write(&self, raw: &str) -> Result<PathBuf, String> {
         if Path::new(raw).exists() {
-            let p = self.check_read(raw)?;
+            let p = self.check_contents(raw)?;
             if !self.writable(&p) {
                 return Err(format!("{} was opened for reading only", p.display()));
             }

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { keysOf, withKey } from '$lib/shortcuts';
   import { onMount, untrack } from 'svelte';
-  import { ChartNoAxesColumn, RefreshCw } from 'lucide-svelte';
+  import { FilePlus, Plus } from '$lib/icons';
+  import { showContextMenu } from '$lib/contextMenu';
   import type { FileEntry, FolderEntry, SearchResult } from '$lib/tauri';
   import type { AppSettings } from '$lib/settings';
   import { DEFAULT_SETTINGS } from '$lib/settings';
@@ -11,6 +13,8 @@
   import ReferencesPanel from './ReferencesPanel.svelte';
   import FindView from './FindView.svelte';
   import { findView } from '$lib/findView.svelte';
+  import { sessions } from '$sessions/bridge.svelte';
+  import { layoutMotion } from '$sessions/motion.svelte';
   import type { CompareSource } from '$lib/compare';
   import type { Place, ReferencesView } from '$lib/codeNav.svelte';
 
@@ -50,6 +54,8 @@
     onShowFolder?: (path: string) => void;
     /** Scan the indexed folders now. */
     onRefresh?: () => void;
+    onNewDocument?: () => void;
+    onAddFolder?: () => void;
     /** Show what takes the space in the index, or in a folder of it. */
     onUsage?: (folder?: string) => void;
     /** Marks the matching part of each file name while searching. */
@@ -92,6 +98,8 @@
     onShowFolder,
     onRefresh,
     onUsage,
+    onNewDocument,
+    onAddFolder,
     nameMarker = null,
     namesOnly = false,
     selectedPath,
@@ -114,6 +122,10 @@
   }: Props = $props();
 
   const finding = $derived(findView.view === 'find');
+  const hosting = $derived(findView.view === 'hosts');
+  /** The host list is made when first shown, and stays. */
+  let hostsSeen = $state(false);
+  $effect.pre(() => { if (hosting) hostsSeen = true; });
 
   /**
    * The footer line: indexing progress while it runs; otherwise a message for a
@@ -132,6 +144,16 @@
     const n = allFiles.length;
     return `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'} · watching`;
   });
+
+  function showAdd(e: MouseEvent & { currentTarget: HTMLElement }) {
+    const r = e.currentTarget.getBoundingClientRect();
+    void showContextMenu([
+      { label: 'Add Folder…', enabled: !isIndexing, action: () => onAddFolder?.() },
+      'separator',
+      { label: 'Refresh Index', accelerator: keysOf('refresh'), enabled: folders.length > 0 && !isIndexing, action: () => onRefresh?.() },
+      { label: 'Index Usage…', enabled: folders.length > 0, action: () => onUsage?.() },
+    ], { x: r.left, y: r.bottom });
+  }
 
   const isSearchMode = $derived(query.trim() !== '');
   const resultCount = $derived(resultMap.size);
@@ -160,6 +182,7 @@
   function onHandleMousedown(e: MouseEvent) {
     e.preventDefault();
     dragging = true;
+    layoutMotion.moving++; // terminals measure once, at the end
     const startX     = e.clientX;
     const startWidth = sidebarWidth;
 
@@ -172,6 +195,7 @@
     }
     function onMouseup() {
       dragging = false;
+      layoutMotion.moving = Math.max(0, layoutMotion.moving - 1);
       window.removeEventListener('mousemove', onMousemove);
       window.removeEventListener('mouseup',   onMouseup);
     }
@@ -193,10 +217,12 @@
     <div class="drop-label" aria-live="polite">{dropLabel}</div>
   {/if}
   <div class="views" role="tablist" aria-label="Sidebar">
-    <button class="view" class:on={!finding} role="tab" aria-selected={!finding}
-      onclick={() => (findView.view = 'index')} title="The indexed folders">Index</button>
+    <button class="view" class:on={hosting} role="tab" aria-selected={hosting}
+      onclick={() => (findView.view = 'hosts')} title="Hosts and tunnels">Hosts</button>
+    <button class="view" class:on={!finding && !hosting} role="tab" aria-selected={!finding && !hosting}
+      onclick={() => (findView.view = 'index')} title="The indexed folders">Files</button>
     <button class="view" class:on={finding} role="tab" aria-selected={finding}
-      onclick={() => findView.open()} title="Find in files (⇧⌘F)">Find &amp; Replace</button>
+      onclick={() => findView.open()} title={withKey('Find and replace in files', 'findInFiles')}>Find</button>
   </div>
 
   {#if references}
@@ -206,8 +232,8 @@
       onOpen={(p) => onOpenPlace?.(p)}
       onClose={() => onCloseReferences?.()}
     />
-  {:else if finding}
-    <!-- (the Find & Replace view below) -->
+  {:else if finding || hosting}
+    <!-- (their views below) -->
   {:else if isSearchMode && searchError}
     <div class="no-results">{searchError}</div>
   {:else if isSearchMode && resultCount === 0 && named.length === 0 && namedFolders.length === 0}
@@ -226,7 +252,12 @@
     </div>
   {/if}
 
-  <!-- Both views stay mounted under the references, so each keeps its place. -->
+  <!-- The views stay mounted under the references, so each keeps its place. -->
+  {#if hostsSeen}
+    <div class="tree-slot" class:hidden={!!references || !hosting}>
+      {@render sessions.ui?.hosts()}
+    </div>
+  {/if}
   <div class="tree-slot" class:hidden={!!references || !finding}>
     <FindView
       roots={folders.map((f) => f.path)}
@@ -235,7 +266,7 @@
       onCompare={(a, b) => onCompare?.(a, b)}
     />
   </div>
-  <div class="tree-slot" class:hidden={!!references || finding}>
+  <div class="tree-slot" class:hidden={!!references || finding || hosting}>
   <!-- Pinned files (TK11): the list's first section, not while searching (the tree shows results
        then). It scrolls with the rest (owner, 2026-12-23; OCU-64). -->
   {#snippet pinnedSection()}
@@ -300,14 +331,13 @@
 
   <!-- Status footer -->
   <!-- What the index is doing, in words; the version is in its tooltip and in About. -->
-  <div class="sidebar-footer tk-side-footer" title="Kairo v{appVersion} ({appBuild})">
+  <div class="sidebar-footer tk-side-footer" class:hidden={hosting && !references} title="Kairo v{appVersion} ({appBuild})">
     <div class="tk-status-dot status-dot" class:spinning={isIndexing} aria-hidden="true"></div>
     <span class="status-label" role="status">{footerText}</span>
-    {#if onUsage && folders.length}
-      <button class="tk-icon-btn tk-small" onclick={() => onUsage()} title="What takes the space in the index" aria-label="Index usage"><ChartNoAxesColumn size={12} /></button>
-    {/if}
-    {#if onRefresh && folders.length}
-      <button class="tk-icon-btn tk-small" onclick={onRefresh} disabled={isIndexing} title="Refresh the index (⌘R)" aria-label="Refresh the index"><RefreshCw size={12} /></button>
+    <!-- The usual new thing, then what else adds to the list, as in the hosts' footer. -->
+    {#if !finding}
+      <button class="tk-icon-btn tk-small" onclick={onNewDocument} title={withKey('New document', 'newDocument')} aria-label="New document"><FilePlus size={13} /></button>
+      <button class="tk-icon-btn tk-small" onclick={showAdd} title="Add Folder…, Refresh Index, Index Usage" aria-label="Add folder, Refresh, Index usage" aria-haspopup="menu"><Plus size={13} /></button>
     {/if}
   </div>
   <!-- Resize handle -->
@@ -382,7 +412,7 @@
   }
   .tree-slot.hidden { display: none; }
 
-  /* Index | Find & Replace */
+  /* Hosts | Files | Find */
   .views {
     display: flex;
     gap: 2px;
@@ -424,6 +454,8 @@
   /* Status footer */
   /* The family's footer (theme-kit .tk-side-footer, .tk-status-dot); the dot's colour is Kairo's. */
   .sidebar-footer { flex-shrink: 0; }
+  /* The host list has its own. */
+  .sidebar-footer.hidden { display: none; }
 
   .status-label {
     flex: 1;

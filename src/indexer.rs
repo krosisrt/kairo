@@ -125,6 +125,9 @@ pub fn index_paths(
         match std::fs::symlink_metadata(path) {
             Err(_) => changes.removed.extend(remove_under(conn, &path.to_string_lossy())?),
             Ok(m) if m.is_dir() => targets.push((root.clone(), path.clone(), None)),
+            // A database a program works on changes all the time, and only its size and date with
+            // it: a listed one waits for the next scan.
+            Ok(m) if m.is_file() && listed_database(conn, path)? => {}
             Ok(m) if m.is_file() => {
                 if let Some(parent) = path.parent() {
                     targets.push((root.clone(), parent.to_path_buf(), Some(1)));
@@ -165,20 +168,12 @@ pub fn index_paths(
     Ok(changes)
 }
 
-/// Index a single file (e.g. after copy/rename). No-ops on non-existent paths.
-pub fn index_single_file(conn: &mut Connection, path: &Path, cfg: &IndexConfig) -> Result<()> {
-    if !path.is_file() {
-        return Ok(());
+fn listed_database(conn: &Connection, path: &Path) -> Result<bool> {
+    if !crate::database_file::has_name(path) {
+        return Ok(false);
     }
-    // Respect the configured extension allowlist — don't index file types the
-    // user has excluded (e.g. after copying/renaming into a disallowed type).
-    if !file_utils::is_eligible(path, cfg) {
-        return Ok(());
-    }
-    let meta = std::fs::metadata(path)?;
-    let pending = Pending { path: path.to_path_buf(), mtime: mtime_secs(&meta), size: meta.len() };
-    ingest(conn, &[pending], cfg, &mut |_, _| {})?;
-    Ok(())
+    let mut stmt = conn.prepare_cached("SELECT 1 FROM files WHERE path = ?1 AND file_kind = 'database'")?;
+    Ok(stmt.exists([path.to_string_lossy().as_ref()])?)
 }
 
 /// Remove `path` and everything below it from the index. Returns the paths removed.
@@ -230,11 +225,6 @@ pub fn reindex_with_progress(
         }
     }
     Ok(changed)
-}
-
-/// Walk `folder` and return paths of all eligible, non-ignored files.
-pub fn collect_entries(folder: &Path, cfg: &IndexConfig) -> Vec<PathBuf> {
-    walk(folder, folder, None, cfg, &Arc::new(Excludes::new(folder, &cfg.ignore_patterns)))
 }
 
 // ---------------------------------------------------------------------------
@@ -404,6 +394,19 @@ struct IngestedFile {
 }
 
 fn read_file(p: &Pending, cfg: &IndexConfig) -> Option<IngestedFile> {
+    // A SQLite file is listed by its name: its first bytes only are read, never its content. A
+    // `.db` of another program is as any binary file: left out.
+    if crate::database_file::has_name(&p.path) {
+        return crate::database_file::is_database(&p.path).then(|| IngestedFile {
+            path: p.path.clone(),
+            mtime: p.mtime,
+            size: p.size,
+            kind: FileKind::Database,
+            content: None,
+            packed: None,
+            symbols: Vec::new(),
+        });
+    }
     let workbook = crate::workbook::is_workbook(&p.path);
     if !workbook && file_utils::is_binary(&p.path) {
         return None;

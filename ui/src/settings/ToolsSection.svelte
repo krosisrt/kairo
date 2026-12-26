@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMac, label as keyLabel } from '$lib/shortcuts';
   /**
    * Settings › Tools: value hints, and which tools have a button in the
    * document toolbar. Everything else about the toolbox needs no setting.
@@ -32,8 +33,8 @@
   // Run Selection in Terminal: the terminals installed (the chosen one stays listed even if it isn't).
   let terminals = $state<TerminalInfo[]>([]);
   onMount(() => { listTerminals().then((t) => { terminals = t; }).catch(() => {}); });
-  const shownTerminals = $derived(terminals.filter((t) => t.installed || t.id === draft.runTerminal));
-  const chosenTerminal = $derived(terminals.find((t) => t.id === draft.runTerminal));
+  const shownTerminals = $derived(terminals.filter((t) => t.installed || t.id === draft.runIn));
+  const chosenTerminal = $derived(terminals.find((t) => t.id === draft.runIn));
   const LANG_NAMES: Record<string, string> = { perl: 'Perl', java: 'Java', dotnet: 'Windows / .NET' };
   function setPath(engine: string, value: string) {
     const next = { ...(draft.regexPaths ?? {}) };
@@ -111,25 +112,25 @@
   <section>
     <h3 class="section-title">Run Selection in Terminal</h3>
     <p class="intro">
-      Tools › Run Selection in Terminal (⌃⌘↩, also in the editor’s right-click menu and after “&gt;”) runs the selected
+      Tools › Run Selection in Terminal ({keyLabel('runInTerminal')}, also in the editor’s right-click menu and after “&gt;”) runs the selected
       text, or the line at the cursor, in a new shell. Nothing runs until you ask.
     </p>
     <div class="section-body">
       <div class="setting-row span-full">
         <span class="setting-label">Run in</span>
         <div class="input-row left">
-          <select class="select-input" bind:value={draft.runTerminal}>
+          <select class="select-input" bind:value={draft.runIn}>
             {#each shownTerminals as t (t.id)}
               <option value={t.id}>{t.name}{t.installed ? '' : ' (not installed)'}</option>
             {:else}
-              <option value={draft.runTerminal}>Terminal</option>
+              <option value={draft.runIn}>This app</option>
             {/each}
           </select>
           <span class="caption">
-            Terminal and iTerm2 type the text into the new shell, so it lands in your history; the first run asks to let
-            Kairo control them. Ghostty, WezTerm and kitty show the text, run it, then leave the shell open. Skein
-            (when installed) runs it in a new local tab; Tools › Run in Skein… and the right-click menu can also send it
-            to one of Skein’s hosts or open tabs, which Skein asks you about first.
+            This app: in a new terminal tab beside the document. Tools › Run In… and the right-click menu can also
+            send it to a host or an open terminal, which Kairo asks you about first.{#if isMac}{' '}Terminal and iTerm2 type
+            the text into the new shell, so it lands in your history; the first run asks to let Kairo control them.
+            Ghostty, WezTerm and kitty show the text, run it, then leave the shell open.{/if}
           </span>
         </div>
       </div>
@@ -158,7 +159,7 @@
     <h3 class="section-title">Toolbar buttons</h3>
     <p class="intro">
       Tools chosen here get a button in the document toolbar. Every tool is also in the editor’s right-click menu
-      and in the Tools palette (⇧⌘P); ⌘I or ⌥⌘-click inspects the value at the cursor.
+      and in the Tools palette ({keyLabel('tools')}); {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ''} inspects the value at the cursor.
       {draft.pinnedTools.length}/{MAX_PINNED} chosen.
     </p>
     <div class="groups">

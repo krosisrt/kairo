@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "drawing",
+  "description": "The hidden window that draws diagrams (src/drawing.rs): it hands back a drawing, nothing else",
+  "windows": ["drawing"],
+  "permissions": ["allow-drawing-done"]
+}

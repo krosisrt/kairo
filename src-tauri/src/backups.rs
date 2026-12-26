@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use oculus::config;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+use crate::disk::BACKUPS;
+
 /// Where an untitled document came from (lib/documents.svelte.ts `UntitledInfo`) and its name.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct UntitledBackup {
@@ -137,34 +139,46 @@ fn list_one(file: &Path) -> Option<Backup> {
 // ── Commands: each acts on the calling window's own folder ──────────────────
 
 #[tauri::command]
-pub fn backup_write(backup: Backup, window: WebviewWindow) -> Result<(), String> {
-    write(&window_dir(&unsaved_root()?, window.label())?, backup)
+pub async fn backup_write(backup: Backup, window: WebviewWindow) -> Result<(), String> {
+    BACKUPS.write(move || write(&window_dir(&unsaved_root()?, window.label())?, backup)).await
 }
 
 #[tauri::command]
-pub fn backup_drop(path: String, window: WebviewWindow) -> Result<(), String> {
-    drop_one(&window_dir(&unsaved_root()?, window.label())?, &path);
-    Ok(())
+pub async fn backup_drop(path: String, window: WebviewWindow) -> Result<(), String> {
+    BACKUPS
+        .write(move || {
+            drop_one(&window_dir(&unsaved_root()?, window.label())?, &path);
+            Ok(())
+        })
+        .await
 }
 
 /// Every backup of this window: its unsaved edits were given up on purpose (Don't Save).
 #[tauri::command]
-pub fn backup_drop_all(window: WebviewWindow) -> Result<(), String> {
-    drop_all(&window_dir(&unsaved_root()?, window.label())?);
-    Ok(())
+pub async fn backup_drop_all(window: WebviewWindow) -> Result<(), String> {
+    BACKUPS
+        .write(move || {
+            drop_all(&window_dir(&unsaved_root()?, window.label())?);
+            Ok(())
+        })
+        .await
 }
 
 /// This window's backups, to restore as it opens. The main window first takes in those of
 /// windows that are no longer in the session.
 #[tauri::command]
-pub fn backup_list(window: WebviewWindow, app: AppHandle) -> Result<Vec<Backup>, String> {
-    let root = unsaved_root()?;
-    let dir = window_dir(&root, window.label())?;
-    if window.label() == "main" {
-        let labels = app.state::<crate::windows::Session>().labels();
-        adopt_orphans(&root, &labels, &dir);
-    }
-    Ok(list(&dir))
+pub async fn backup_list(window: WebviewWindow, app: AppHandle) -> Result<Vec<Backup>, String> {
+    BACKUPS
+        .write(move || {
+            let root = unsaved_root()?;
+            let dir = window_dir(&root, window.label())?;
+            if window.label() == "main" {
+                let labels = app.state::<crate::windows::Session>().labels();
+                adopt_orphans(&root, &labels, &dir);
+            }
+            Ok(list(&dir))
+        })
+        .await
 }
 
 #[cfg(test)]

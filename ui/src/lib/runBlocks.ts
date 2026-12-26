@@ -114,7 +114,7 @@ export function addRunButtons(
   for (const { pre, block } of matchBlocks(root, blocks)) {
     const text = commandsOf(block);
     if (!text) continue;
-    const button = document.createElement('button');
+    const button = pre.ownerDocument.createElement('button');
     button.type = 'button';
     button.className = RUN_BUTTON_CLASS;
     button.textContent = '▶';

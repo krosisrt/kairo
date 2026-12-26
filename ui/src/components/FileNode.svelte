@@ -4,7 +4,7 @@
    * FileTree lays the rows out (only those in view are drawn), so this draws a
    * single row and never its children.
    */
-  import { Folder, FolderOpen } from 'lucide-svelte';
+  import { Folder, FolderOpen } from '$lib/icons';
   import { kindIcon, kindClass } from '$lib/fileKind.svelte';
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import { withAll } from '$lib/sidebarFold';
@@ -13,6 +13,7 @@
   import { isWorkbook } from '$lib/preview';
   import { canPreviewFile } from '$lib/previewFile';
   import { openWithDefaultApp, revealInFinder, type SearchResult } from '$lib/tauri';
+  import { REVEAL } from '$lib/shortcuts';
   import type { TreeNode } from '$lib/types';
 
   interface Props {
@@ -70,7 +71,7 @@
     const entries: MenuEntry[] = node.isDir
       ? [
           ...(foldMenu ? [...foldMenu(p), 'separator' as const] : []),
-          { label: 'Reveal in Finder', action: () => quiet(revealInFinder(p)) },
+          { label: REVEAL, action: () => quiet(revealInFinder(p)) },
           { label: 'Copy Path', action: () => onCtxCopy(p) },
           ...(onUsage ? [{ label: 'Index Usage…', action: () => onUsage(p) }] : []),
           ...(onPin ? [{ label: pinned ? 'Unpin' : 'Pin', action: () => onPin(p, !pinned) }] : []),
@@ -83,7 +84,7 @@
           { label: 'Open', action: () => onSelect(p) },
           ...(preview ? [{ label: 'Open Preview', action: () => layout.openFile(p, 'preview') }] : []),
           { label: 'Open with Default App', action: () => quiet(openWithDefaultApp(p)) },
-          { label: 'Reveal in Finder', action: () => quiet(revealInFinder(p)) },
+          { label: REVEAL, action: () => quiet(revealInFinder(p)) },
           ...(onPin ? [{ label: pinned ? 'Unpin' : 'Pin', action: () => onPin(p, !pinned) }] : []),
           'separator',
           { label: 'Copy Path', action: () => onCtxCopy(p) },

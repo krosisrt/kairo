@@ -1,7 +1,7 @@
 //! Files another app hands Kairo (OCU-37): Finder's Open With, `open -a Kairo a.log`, Skein's
 //! "Open Logs in Kairo". macOS delivers them as `RunEvent::Opened`; on Linux they come as
 //! arguments, to the first start or, through the single-instance plugin, to the running Kairo
-//! (`Kairo.desktop`, from linux/kairo.desktop, declares `MimeType=text/plain;` and `%F`).
+//! (`Kairo.desktop`, from linux/kairo.desktop, declares `MimeType` and `%F`).
 //!
 //! Each file is granted for reading only (the user chose it, as with a drop, but to view it) and
 //! waits for the front document window, which comes forward. That window's page takes what waits
@@ -57,7 +57,20 @@ pub fn hand(app: &AppHandle, paths: Vec<PathBuf>) {
         handed.early.lock().unwrap().extend(files);
         return;
     }
-    let state = app.state::<AppState>();
+    match windows::front(app) {
+        Ok(w) => {
+            show(&w, files);
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        Err(e) => oculus::say_err!("could not open a window for the files handed over: {e}"),
+    }
+}
+
+/// The same in this window, which is in front already: a session's logs.
+pub fn show(window: &WebviewWindow, files: Vec<PathBuf>) {
+    let state = window.state::<AppState>();
     let shown: Vec<String> = files
         .iter()
         .map(|f| {
@@ -65,16 +78,8 @@ pub fn hand(app: &AppHandle, paths: Vec<PathBuf>) {
             f.canonicalize().unwrap_or_else(|_| f.clone()).to_string_lossy().into_owned()
         })
         .collect();
-    match windows::front(app) {
-        Ok(w) => {
-            handed.waiting.lock().unwrap().entry(w.label().to_string()).or_default().extend(shown);
-            let _ = app.emit_to(w.label(), "files-handed", ());
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
-        }
-        Err(e) => oculus::say_err!("could not open a window for the files handed over: {e}"),
-    }
+    window.state::<Handed>().waiting.lock().unwrap().entry(window.label().to_string()).or_default().extend(shown);
+    let _ = window.emit_to(window.label(), "files-handed", ());
 }
 
 /// Once setup has made the windows: the files handed over before it.

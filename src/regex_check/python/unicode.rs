@@ -4,8 +4,7 @@
 //! From `rustpython-unicode` 0.6.0 (classify.rs, identifier.rs, case.rs and
 //! data.rs, MIT, Copyright (c) 2025 RustPython Team; the licence text is in
 //! `sre/mod.rs`), kept to what the port calls and built on the same crates
-//! (ICU4X `icu_properties`/`icu_casemap`, `unicode_names2`). The crate itself
-//! needs rustc 1.95; these do not.
+//! (ICU4X `icu_properties`/`icu_casemap`, `unicode_names2`).
 
 use icu_casemap::CaseMapper;
 use icu_properties::props::{BidiClass, BinaryProperty, EnumeratedProperty, GeneralCategory, GeneralCategoryGroup, XidContinue, XidStart};

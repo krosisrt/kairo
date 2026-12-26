@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-query-save-text"
+description = "Enables the query_save_text command without any pre-configured scope."
+commands.allow = ["query_save_text"]
+
+[[permission]]
+identifier = "deny-query-save-text"
+description = "Denies the query_save_text command without any pre-configured scope."
+commands.deny = ["query_save_text"]

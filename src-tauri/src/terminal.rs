@@ -1,5 +1,9 @@
-//! Tools › Run Selection in Terminal: hand a piece of text to a terminal app,
-//! which runs it in a new window (or tab) of the user's own shell.
+//! Tools › Run Selection in Terminal: run a piece of text in a terminal of this
+//! app, or hand it to the terminal app chosen in Settings › Tools, which runs it
+//! in a new window (or tab) of the user's own shell.
+//!
+//! In this app the text goes the way of `kairo run` (skein_gui_lib::control),
+//! which decides whether the user is asked first.
 //!
 //! Terminal.app and iTerm2 are driven with AppleScript and the text is typed
 //! into the new shell, as if pasted: it runs with the user's aliases and lands
@@ -13,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use tauri::Manager;
 
 /// A terminal Kairo knows how to start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,13 +27,13 @@ pub enum Terminal {
     Ghostty,
     WezTerm,
     Kitty,
-    /// Skein, through its CLI (see skein.rs): a new tab, or a host or tab chosen from its list.
-    Skein,
+    /// This app: a new tab, or a host or open tab chosen from its list.
+    App,
 }
 
 impl Terminal {
     pub const ALL: [Terminal; 6] =
-        [Terminal::Terminal, Terminal::ITerm, Terminal::Ghostty, Terminal::WezTerm, Terminal::Kitty, Terminal::Skein];
+        [Terminal::App, Terminal::Terminal, Terminal::ITerm, Terminal::Ghostty, Terminal::WezTerm, Terminal::Kitty];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -37,7 +42,7 @@ impl Terminal {
             Terminal::Ghostty => "ghostty",
             Terminal::WezTerm => "wezterm",
             Terminal::Kitty => "kitty",
-            Terminal::Skein => "skein",
+            Terminal::App => "app",
         }
     }
 
@@ -48,7 +53,7 @@ impl Terminal {
             Terminal::Ghostty => "Ghostty",
             Terminal::WezTerm => "WezTerm",
             Terminal::Kitty => "kitty",
-            Terminal::Skein => "Skein",
+            Terminal::App => "This app",
         }
     }
 
@@ -64,7 +69,7 @@ impl Terminal {
             Terminal::Ghostty => "Ghostty.app",
             Terminal::WezTerm => "WezTerm.app",
             Terminal::Kitty => "kitty.app",
-            Terminal::Skein => "Skein.app",
+            Terminal::App => "",
         }
     }
 
@@ -94,9 +99,19 @@ pub struct RunRequest {
     #[serde(default)]
     pub tab: bool,
     pub start_in: StartIn,
-    /// Skein only: where to run; a new local tab when absent.
+    /// This app only: where to run; a new local tab when absent.
     #[serde(default)]
-    pub skein: Option<crate::skein::SkeinTarget>,
+    pub place: Option<RunPlace>,
+}
+
+/// A terminal of this app.
+#[derive(Debug, Deserialize)]
+pub struct RunPlace {
+    /// "new", or an open session's id.
+    pub tab: String,
+    /// A new tab's host; none is a shell of this computer.
+    #[serde(default)]
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -191,7 +206,7 @@ pub fn cli_args(terminal: Terminal, dir: &Path, shell: &Path, script: &Path) -> 
         Terminal::Ghostty => vec![format!("--working-directory={dir}"), "-e".into()],
         Terminal::WezTerm => vec!["start".into(), "--cwd".into(), dir, "--".into()],
         Terminal::Kitty => vec!["--directory".into(), dir],
-        Terminal::Terminal | Terminal::ITerm | Terminal::Skein => Vec::new(),
+        Terminal::Terminal | Terminal::ITerm | Terminal::App => Vec::new(),
     };
     args.push(sh);
     args.extend(sh_args);
@@ -221,7 +236,7 @@ pub fn list_terminals() -> Vec<TerminalInfo> {
         .into_iter()
         .map(|t| {
             let installed = match t {
-                Terminal::Skein => crate::skein::binary().is_some(),
+                Terminal::App => true,
                 _ => cfg!(target_os = "macos") && find_app(t).is_some(),
             };
             TerminalInfo { id: t.id(), name: t.name(), installed, tabs: t.has_tabs() }
@@ -229,19 +244,21 @@ pub fn list_terminals() -> Vec<TerminalInfo> {
         .collect()
 }
 
-/// Run `req.text` in a new window or tab of the chosen terminal. Returns the
-/// terminal's name, for the status line. Off the main thread: Skein may wait
-/// for the user to answer its sheet.
+/// Run `req.text` in a new window or tab of the chosen terminal. False: the user
+/// said no in the sheet. Off the main thread: it waits for that answer.
 #[tauri::command]
-pub async fn run_in_terminal(req: RunRequest) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || run_blocking(req)).await.map_err(|e| e.to_string())?
+pub async fn run_in_terminal(window: tauri::WebviewWindow, req: RunRequest) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || run_blocking(&window, req)).await.map_err(|e| e.to_string())?
 }
 
-fn run_blocking(req: RunRequest) -> Result<String, String> {
+fn run_blocking(window: &tauri::WebviewWindow, req: RunRequest) -> Result<bool, String> {
     let terminal = Terminal::from_id(&req.terminal).ok_or_else(|| format!("Unknown terminal “{}”", req.terminal))?;
     let text = normalize(&req.text);
     if text.is_empty() {
         return Err("Nothing to run: the selection is empty.".into());
+    }
+    if skein_gui_lib::control::has_keys(&text) {
+        return Err("Not run: the text has control characters in it, which a terminal takes as keys.".into());
     }
     let roots: Vec<PathBuf> = crate::commands::get_folders()
         .unwrap_or_default()
@@ -250,16 +267,16 @@ fn run_blocking(req: RunRequest) -> Result<String, String> {
         .collect();
     let path = req.path.as_deref().map(Path::new);
     let mut dir = working_dir(path, &roots, req.start_in, &home_dir());
-    if !dir.is_dir() {
+    // Typed too, by some: a folder whose name has control characters in it is no place to start.
+    if !dir.is_dir() || dir.to_string_lossy().contains(char::is_control) {
         dir = home_dir();
     }
-    if terminal == Terminal::Skein {
-        let target = req.skein.unwrap_or_else(crate::skein::SkeinTarget::new_local);
-        crate::skein::run(&target, Some(&dir), &text)?;
-    } else {
-        launch(terminal, &dir, &text, req.tab)?;
+    if terminal == Terminal::App {
+        let place = req.place.unwrap_or(RunPlace { tab: "new".into(), host: None });
+        return skein_gui_lib::control::run_note(window.app_handle(), window.label(), place.tab, place.host, &dir, text);
     }
-    Ok(terminal.name().to_string())
+    launch(terminal, &dir, &text, req.tab)?;
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]

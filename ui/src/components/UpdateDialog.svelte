@@ -3,15 +3,37 @@
    * The update dialog (OCU-56): draws `updates.step` (lib/updates.svelte.ts). Mounted once by
    * App, in each document window; Kairo › Check for Updates… and the title bar's chip open it.
    */
+  import { tick } from 'svelte';
   import { fadeMotion } from '@krosis/theme-kit/svelte';
   import { dialog } from '$lib/dialog.svelte';
   import { quitApp } from '$lib/tauri';
   import { downloadFraction, downloadText, updates } from '$lib/updates.svelte';
 
+  let { onclosed }: {
+    /** The dialog went away. Given where a terminal may be under it: the dialog then takes the focus,
+     *  or the session would get the keys, and here the terminal has them back. */
+    onclosed?: () => void;
+  } = $props();
+
   const step = $derived(updates.step);
   // Out of the way while restarting: the windows then ask about unsaved changes, in the app's
   // own dialog, and this one comes back only if a window keeps them.
   const shown = $derived(step.kind !== 'closed' && step.kind !== 'restarting');
+
+  let box: HTMLElement | undefined = $state();
+  let wasShown = false;
+  // At each step on its default button, when it has one.
+  $effect(() => {
+    void step.kind;
+    if (!onclosed) return;
+    if (shown) {
+      wasShown = true;
+      void tick().then(() => (box?.querySelector<HTMLElement>('.tk-primary') ?? box)?.focus());
+    } else if (wasShown) {
+      wasShown = false;
+      onclosed();
+    }
+  });
 
   /** Quit, so that the waiting version installs; unsaved edits are asked about first. */
   function quit() {
@@ -54,7 +76,7 @@
   <div class="tk-backdrop update-backdrop" role="presentation"
        onclick={(e) => { if (e.target === e.currentTarget) updates.close(); }}
        in:fadeMotion={{ speed: 'slow' }} out:fadeMotion>
-    <div class="tk-dialog-box" role="dialog" aria-modal="true" aria-labelledby="update-title">
+    <div class="tk-dialog-box" role="dialog" aria-modal="true" aria-labelledby="update-title" tabindex="-1" bind:this={box}>
       {#if step.kind === 'checking'}
         <h2 id="update-title">Checking for updates…</h2>
         <div class="update-progress tk-progress tk-waiting" aria-hidden="true"><div class="tk-progress-fill" style="width: 0%"></div></div>
@@ -119,6 +141,8 @@
   /* Above every popover and the omnibox, below the app's own dialog (2000): a question it asks
      meanwhile comes first. */
   .update-backdrop { z-index: 1990; }
+
+  .tk-dialog-box:focus { outline: none; }
 
   h2 { word-break: break-word; }
 

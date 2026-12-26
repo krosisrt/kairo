@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-appearance-settings"
+description = "Enables the appearance_settings command without any pre-configured scope."
+commands.allow = ["appearance_settings"]
+
+[[permission]]
+identifier = "deny-appearance-settings"
+description = "Denies the appearance_settings command without any pre-configured scope."
+commands.deny = ["appearance_settings"]

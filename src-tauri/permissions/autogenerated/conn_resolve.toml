@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-conn-resolve"
+description = "Enables the conn_resolve command without any pre-configured scope."
+commands.allow = ["conn_resolve"]
+
+[[permission]]
+identifier = "deny-conn-resolve"
+description = "Denies the conn_resolve command without any pre-configured scope."
+commands.deny = ["conn_resolve"]

@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The sidebar's Find & Replace view: find in the indexed folders or the open
+   * The sidebar's Find view: find in the indexed folders or the open
    * files, with include / exclude patterns and context lines; every hit listed
    * by file. Results stream in while the search runs (⏎ or a pause in typing
    * starts one, Stop ends it). A finished search can be opened as a Markdown
@@ -12,7 +12,7 @@
    * the batch can be undone), changed in its open tab, or skipped and why.
    */
   import { untrack } from 'svelte';
-  import { ChevronDown, ChevronRight, FileText, MoreHorizontal, Square, ListCollapse, ReplaceAll, Pencil, X } from 'lucide-svelte';
+  import { ChevronDown, ChevronRight, FileText, MoreHorizontal, Square, ListCollapse, ReplaceAll, Pencil, X } from '$lib/icons';
   import SearchToggles from './SearchToggles.svelte';
   import { isWorkbook } from '$lib/preview';
   import { findView, hitKey, isFixed } from '$lib/findView.svelte';

@@ -15,6 +15,7 @@
     onIndexProgress,
     onDragFolders,
     onFoldersDropped,
+    takeDrop,
     type DroppedFolder,
     onSettingsChanged,
     SETTINGS_CHANGED,
@@ -34,9 +35,11 @@
     onQuitRequested,
     confirmQuit,
     cancelQuit,
+    windowWork,
     onMenuNewDocument,
     onMenuGo,
     onTabReceived,
+    type HandedTab,
     takeHandedFiles,
     onFilesHanded,
     replaceHistory,
@@ -49,10 +52,12 @@
     setShowHidden,
     setWindowMaterial, setAppTheme,
     backupDrop,
-    backupList,
+    backupList, tunnelsWaiting,
   } from '$lib/tauri';
   import Sidebar from './components/Sidebar.svelte';
   import EditorArea from './components/EditorArea.svelte';
+  import { sessions } from '$sessions/bridge.svelte';
+  import { hasSession, tabs as sessionTabs } from '$sessions/tabs.svelte';
   import DiffView from './components/DiffView.svelte';
   import SearchInput from './components/SearchInput.svelte';
   import Dialog from './components/Dialog.svelte';
@@ -62,15 +67,18 @@
   import { layout } from '$lib/layout.svelte';
   import { renamePins } from '$lib/pins';
   import { backups, wantedBackups } from '$lib/backups.svelte';
-  import { hitTest, type Hit } from '@krosis/theme-kit';
+  import { hitTest, type Hit, type Rect } from '@krosis/theme-kit';
   import { AppMenu, BarChips, SplitButton, WindowButtons } from '@krosis/theme-kit/svelte';
-  import { appMenu, linuxShortcut, paneShortcut } from '$lib/appMenu';
+  import { appMenu, linuxShortcut, paneOf } from '$lib/appMenu';
+  import { dialogUp, placeOf } from '$lib/keyPlace';
+  import { followKeys } from '$lib/customKeys.svelte';
+  import { OS, isMac, label as keyLabel, shortcut, withKey } from '$lib/shortcuts';
   import { EDIT_COMMANDS, editCommand, type EditCommand } from '$lib/editCommands';
-  import { checkFileDrop, focusFileDrop, isSide } from '$lib/paneDrop';
+  import { checkFileDrop, focusFileDrop, isSide, uploadsAt } from '$lib/paneDrop';
   import { documents } from '$lib/documents.svelte';
   import { dialog } from '$lib/dialog.svelte';
   import { updates } from '$lib/updates.svelte';
-  import { closeTab, closeTabs, closePathGuarded, confirmDiscard, saveDocument } from '$lib/docActions';
+  import { answerQuit, closeTab, closeTabs, closePathGuarded, confirmClose, saveDocument, unsavedNames } from '$lib/docActions';
   import { statusChips, statusMenu, type StatusState } from '$lib/statusChips';
   import { showContextMenu } from '$lib/contextMenu';
   import { configureTabMenu } from '$lib/tabMenu';
@@ -83,9 +91,12 @@
   import { toolHost } from '$lib/toolbox.svelte';
   import { checkers, isRegexChecker, noteActive, sourceOf, testOn } from '$lib/regexcheck/store.svelte';
   import QuickPick, { type PickItem } from './components/QuickPick.svelte';
-  import Omnibox, { type OmniItem } from './components/Omnibox.svelte';
+  import Omnibox, { type OmniItem, sideOf } from './components/Omnibox.svelte';
+  import { sessionIcon } from '$sessions/sessionIcon';
+  import type { FoundHost } from '$sessions/hostSearch';
+  import type { ControlRun } from '$sessions/control';
   import { omnibox } from '$lib/omnibox.svelte';
-  import { COMMANDS } from '$lib/commands';
+  import { COMMANDS, isSessionCommand } from '$lib/commands';
   import {
     PREFIX_HELP, TIER_COMMAND, baseName, commandScore, exactNameMatches, lineTarget,
     folderPaths, nameMarker as makeNameMarker, namedFiles, parseQuery, rankFiles, rankFolders, searchNames,
@@ -96,7 +107,8 @@
   import { applyTheme } from '$lib/theme';
   import { customSchemes, loadCustomSchemes } from '$lib/customSchemes.svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
-  import { FolderPlus, Settings, PanelLeft, GitCompare, Plus, Logs, FilePen, TriangleAlert, CircleArrowDown } from 'lucide-svelte';
+  import { Settings, PanelLeft, GitCompare, Logs, FilePen, TriangleAlert, CircleArrowDown, Unplug, Bell, ArrowLeftRight } from '$lib/icons';
+  import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
   // Each document window is its own workspace, so each keeps its layout under
@@ -108,7 +120,7 @@
   const windowInit = (window as unknown as {
     __KAIRO_INIT__?: {
       fresh?: boolean;
-      open?: { path: string; mode: 'source' | 'preview' } | null;
+      open?: HandedTab | null;
       /** Check for Updates… chosen with no window open: run it once loaded (OCU-56). */
       check_updates?: boolean;
     };
@@ -126,7 +138,8 @@
     } catch { /* malformed — start fresh */ }
   }
   // A tab moved here from another window.
-  if (windowInit.open) layout.openFile(windowInit.open.path, windowInit.open.mode);
+  if (windowInit.open?.kind === 'file') layout.openFile(windowInit.open.path, windowInit.open.mode);
+  else if (windowInit.open) sessionTabs.receive(windowInit.open.session, windowInit.open.live);
 
   // Resolve a name-template string to an actual filename.
   // Granular tokens: {YYYY} {MM} {DD} {HH} {mm} {ss} {ms}
@@ -234,7 +247,7 @@
   // backend honours this once — before any document is read.
   {
     const legacy = new Set<string>();
-    for (const pane of layout.panes) for (const t of pane.tabs) legacy.add(t.path);
+    for (const t of layout.fileTabs) legacy.add(t.path);
     const newDocDir = untrack(() => appSettings.newDocPath).trim();
     if (newDocDir) legacy.add(newDocDir);
     documents.waitFor(importLegacyGrants([...legacy]));
@@ -268,7 +281,7 @@
           await backupDrop(b.path).catch(() => {});
           continue;
         }
-        if (!layout.panes.some((p) => p.tabs.some((t) => t.path === b.path))) layout.openFile(b.path);
+        if (!layout.fileTabs.some((t) => t.path === b.path)) layout.openFile(b.path);
       } catch { /* that one stays kept, for the next start */ }
     }
   }
@@ -276,7 +289,7 @@
 
   // Free the documents no tab shows any more (ones with unsaved edits stay).
   $effect(() => {
-    const open = new Set(layout.panes.flatMap((p) => p.tabs.map((t) => t.path)));
+    const open = new Set(layout.fileTabs.map((t) => t.path));
     const tabIds = new Set(layout.panes.flatMap((p) => p.tabs.map((t) => t.id)));
     // Documents a Regex Checker tests on stay loaded (a file dropped on it has no tab).
     const tested = Object.values(checkers.sessions).map((c) => sourceOf(c)).filter((p): p is string => !!p);
@@ -298,15 +311,51 @@
 
   // ── Compare (diff) view ────────────────────────────────────────────────────
   // Opened from a tab's Compare With menu, or by the title-bar button, which
-  // compares the active documents of the first two columns.
+  // compares the documents in front in the first two panes that show one (a terminal is passed over).
+  // With a session in front there is nothing to compare: it is about documents.
   let compare = $state<{ a: CompareSource; b: CompareSource } | null>(null);
   const comparePaths = $derived.by(() => {
-    const p0 = layout.panes[0];
-    const p1 = layout.panes[1];
-    if (!p0 || !p1) return null;
-    const a = layout.activePath(p0);
-    const b = layout.activePath(p1);
+    if (layout.activeTab?.session) return null;
+    const [a, b] = layout.panes.map((p) => layout.activePath(p)).filter((p) => !!p);
     return a && b ? { a, b } : null;
+  });
+
+  // ── Sessions (docs/one-app/PLAN.md §2.1) ──────────────────────────────────
+  // Terminals live in a flat layer under the split view, a chunk loaded with the first session tab
+  // or when the sidebar first shows the hosts, or a host is chosen in the search field. A tunnel that starts with the app needs it too: the
+  // layer asks for the login.
+  // It stays outside the editor area, which Compare replaces: unmounting a terminal ends it.
+  let placed = $state<Map<string, Rect>>(new Map());
+  const NOWHERE = new Map<string, Rect>();
+  let SessionLayer = $state.raw<typeof import('./sessions/Sessions.svelte').default | null>(null);
+  let tunnelsAtStart = $state(false);
+  onMount(() => {
+    tunnelsWaiting().then((yes) => { tunnelsAtStart = yes; }, (e) => console.warn('tunnels:', e));
+  });
+  // Text to run in a terminal, from a note or `kairo run` (skein/src-tauri/src/control.rs). Heard here:
+  // the terminals may not be loaded yet. Sent to this window only, so not a global listen().
+  onMount(() => {
+    const here = getCurrentWebviewWindow();
+    const heard = [
+      here.listen<{ id: number }>('control-list', ({ payload }) => void invoke('control_reply', { id: payload.id, code: 0, error: null, data: sessions.ui?.openTabs() ?? [] })),
+      here.listen<ControlRun>('control-run', ({ payload }) => withSessions((ui) => ui.runText(payload))),
+    ];
+    return () => { for (const h of heard) void h.then((stop) => stop()); };
+  });
+  // Where the separate Skein app was used, its import is offered once: the first window to ask gets a yes.
+  onMount(() => {
+    invoke<boolean>('skein_offer').then(async (yes) => {
+      if (!yes) return;
+      const go = await dialog.confirm('Bring your hosts over from Skein?', {
+        okLabel: 'Choose What to Take…',
+        detail: 'Skein was used on this computer. Kairo can take its hosts, macros, tunnels, logs and passwords, now or later from Settings › Connections. Skein’s own files stay as they are.',
+      });
+      if (go) void openSettings({ section: 'connections' });
+    }, (e) => console.warn('the import from Skein:', e));
+  });
+  $effect(() => {
+    if (SessionLayer || !(layout.sessionTabs.length || findView.view === 'hosts' || tunnelsAtStart || sessions.wanted)) return;
+    import('./sessions/Sessions.svelte').then((m) => { SessionLayer = m.default; }, (e) => { statusText = `The terminals did not load: ${e}`; });
   });
 
   function toggleCompare() {
@@ -434,6 +483,14 @@
   // Kinds for the pinned tabs' icons, from the same list as the sidebar.
   $effect(() => fileKinds.update(allFiles));
 
+  // What this window would lose, kept known to the backend: Quit asks once, for every window.
+  const sessionWork = () => ({
+    terminals: sessionTabs.live().map((t) => t.title),
+    changes: sessionTabs.tabs.filter((t) => t.db?.waiting).map((t) => t.title),
+  });
+  const work = $derived(JSON.stringify({ files: unsavedNames({ autoSave: appSettings.autoSaveOnBlur }), ...sessionWork() }));
+  $effect(() => { windowWork(JSON.parse(work)).catch(() => {}); });
+
   // Persist the pane/tab layout whenever it changes.
   $effect(() => {
     const snap = layout.serialize();
@@ -443,8 +500,8 @@
   // The window title is hidden in the title bar, but names the window in the
   // Window menu, the Dock and Mission Control — so name its active document.
   $effect(() => {
-    const p = selectedPath;
-    thisWindow.setTitle(p ? `${p.split('/').pop()} — Kairo` : 'Kairo').catch(() => {});
+    const name = layout.activeTab?.session?.title ?? selectedPath?.split('/').pop();
+    thisWindow.setTitle(name ? `${name} — Kairo` : 'Kairo').catch(() => {});
   });
 
   // Apply the chosen theme (sets <html data-theme> plus the translucent
@@ -480,17 +537,24 @@
   }
 
   // Auto-show sidebar when searching; hide when search cleared (but not on initial render).
-  // The title-bar search shows its hits in the Index view; clearing it leaves
-  // the sidebar open when the Find & Replace view has taken over.
+  // The title-bar search shows its hits in the Files view; clearing it leaves
+  // the sidebar open when another view has taken over, and brings the hosts back.
   let _queryWasActive = false;
+  let hostsBeforeQuery = false;
   $effect(() => {
     const active = !!sidebarQuery.trim();
     if (active) {
+      untrack(() => {
+        if (!_queryWasActive) hostsBeforeQuery = sidebarVisible && findView.view === 'hosts';
+        findView.view = 'index';
+      });
       _queryWasActive = true;
       sidebarVisible = true;
-      untrack(() => { if (findView.view === 'find') findView.view = 'index'; });
     } else if (_queryWasActive) {
-      if (untrack(() => findView.view) !== 'find') sidebarVisible = false;
+      _queryWasActive = false;
+      if (untrack(() => findView.view) !== 'index') return;
+      if (hostsBeforeQuery) findView.view = 'hosts';
+      else sidebarVisible = false;
     }
   });
 
@@ -563,9 +627,8 @@
   }
 
   // ── Linux: no system frame or menu bar (OCU-65; lib/appMenu.ts) ─────────
-  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
   let hiddenShown = $state(false);
-  const menuGroups = $derived(isMac ? [] : appMenu({ editor: !!codeNav.active, showHidden: hiddenShown }, runMenuItem));
+  const menuGroups = $derived(isMac ? [] : appMenu({ editor: !!codeNav.active, showHidden: hiddenShown, terminal: hasSession(layout.activeTab?.session?.kind) }, runMenuItem));
 
   async function windowAction(action: 'close' | 'minimize' | 'toggleMaximize' | 'fullscreen') {
     try {
@@ -594,58 +657,50 @@
 
   /** The menu's keys, before the editor's own, as a menu bar's are. Not over a dialog. */
   function handleLinuxKeydown(e: KeyboardEvent) {
-    if (isMac || document.querySelector('.tk-backdrop, [aria-modal="true"]')) return;
-    const pane = paneShortcut(e);
-    if (pane !== null) {
-      if (layout.focusPaneAt(pane)) e.preventDefault();
-      return;
-    }
-    const id = linuxShortcut(e, !!(e.target as Element | null)?.closest?.('.cm-editor'));
+    if (isMac || dialogUp()) return;
+    const id = linuxShortcut(e, placeOf(e.target));
     if (!id) return;
     e.preventDefault();
     e.stopPropagation();
     // Holding Ctrl+W must not close a run of tabs.
-    if (!e.repeat || id === 'back' || id === 'forward') runMenuItem(id);
+    if (e.repeat && id !== 'back' && id !== 'forward') return;
+    if (!goTo(id)) runMenuItem(id);
   }
 
   function handleAppKeydown(e: KeyboardEvent) {
     // Taken by the editor already (a key it handled isn't also a window shortcut).
-    if (e.defaultPrevented) return;
-    // Find in Files
-    if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyF') {
-      e.preventDefault();
-      openFindView();
-      return;
-    }
-    // Reopen the most recently closed tab
-    if (e.metaKey && e.shiftKey && e.key.toLowerCase() === 't') {
-      e.preventDefault();
-      layout.reopenClosed();
-      return;
-    }
-    if (e.metaKey && e.key === 'b') {
-      e.preventDefault();
-      toggleSidebar();
-      return;
-    }
-    // ⌘\ a second view of the document in a new pane on the right; ⌘⇧\ below (by the key's
-    // place: with Shift it types "|").
-    if (e.metaKey && !e.altKey && e.code === 'Backslash') {
-      e.preventDefault();
-      layout.split(e.shiftKey ? 'down' : 'right');
-      return;
-    }
-    // Close the active tab; in an empty pane beside others, the pane.
-    if (e.metaKey && e.key === 'w') {
+    if (e.defaultPrevented || dialogUp()) return;
+    const id = shortcut(e, OS, 'app', placeOf(e.target));
+    if (!id) return;
+    if (id === 'closeTab') {
+      // The active tab; in an empty pane beside others, the pane. With nothing left the menu closes the window.
       if (closeActiveTab()) e.preventDefault();
-      return;
+    } else {
+      e.preventDefault();
+      if (!goTo(id) && !sessions.ui?.run(id)) runCommand(id);
     }
-    // ⌘1–4: the pane at that place in reading order (Kairo's ⌘1–3 for columns, now that the
-    // layouts reach four panes). Panes past the fourth have no number (OCU-39).
-    if (e.metaKey && !e.shiftKey && !e.altKey && /^[1-4]$/.test(e.key)) {
-      if (layout.focusPaneAt(Number(e.key) - 1)) e.preventDefault();
-      return;
-    }
+  }
+
+  /** The keys that go to a pane or a tab, and the keyboard with them. False: not one of them. */
+  function goTo(id: string): boolean {
+    const p = layout.activePane;
+    const tab = (n: number) => { const t = p.tabs[n]; if (t) layout.selectTab(p.id, t.id); };
+    const at = p.tabs.findIndex((t) => t.id === p.activeTabId);
+    const pane = paneOf(id), nth = /^tab([1-9])$/.exec(id), side = /^focus(Left|Right|Up|Down)$/.exec(id);
+    // The pane at that place in reading order. Panes past the fourth have no number (OCU-39).
+    if (pane !== null) layout.focusPaneAt(pane);
+    else if (nth) tab(Number(nth[1]) - 1);
+    else if (side) layout.focusNeighbour(side[1].toLowerCase() as 'left' | 'right' | 'up' | 'down');
+    else if (id === 'nextTab') tab((at + 1) % p.tabs.length);
+    else if (id === 'previousTab') tab((at - 1 + p.tabs.length) % p.tabs.length);
+    else return false;
+    void tick().then(() => {
+      if (layout.activeTab?.session) return sessions.focus();
+      // Never left in a terminal that is no longer in front: what is typed next would go to it.
+      (document.activeElement as HTMLElement | null)?.blur();
+      codeNav.active?.focus();
+    });
+    return true;
   }
 
 
@@ -695,15 +750,17 @@
     ],
     update: updates.offered?.version ?? null,
   });
-  const chips = $derived(statusChips(status));
+  const chips = $derived([...(sessions.ui?.chips() ?? []), ...statusChips(status)]);
+  /** The host in front is in a folder that warns (SKEIN-44): the bar takes its colour. */
+  const warning = $derived(layout.activeTab?.session ? (sessions.ui?.warning() ?? null) : null);
 
   function openStatus(kinds: string[], at: { x: number; y: number }) {
     if (kinds.length === 1 && kinds[0] === 'update') {
       updates.showOffered();
       return;
     }
-    void showContextMenu(
-      statusMenu(kinds, status, {
+    const ofSessions = sessions.ui?.chipMenu(kinds) ?? [];
+    const rest = statusMenu(kinds, status, {
         // Once the tab is in front, ask its view for the end (it then counts the lines seen).
         openLog: (path) => { openFile(path); setTimeout(() => documents.followJump(path), 0); },
         open: (path) => openFile(path),
@@ -711,9 +768,8 @@
         stopFollowing: (path) => documents.unfollow(path),
         removeFolder: (path) => void handleRemoveFolder(path),
         showUpdate: () => updates.showOffered(),
-      }),
-      at,
-    );
+    });
+    void showContextMenu([...ofSessions, ...(ofSessions.length && rest.length ? ['separator' as const] : []), ...rest], at);
   }
 
   /** The room for the chips: from the centred search's right edge to the actions, never under
@@ -771,7 +827,7 @@
   // The search field (⌘K): one field for a content search, files by name,
   // symbols, commands and lines — the list under it shows what each finds.
   // A first ">", "@", "#" or ":" makes it a command, symbol or line search
-  // (⇧⌘P, ⇧⌘O, ⌘T and ⌃G open it so); the Name toggle (⌥⌘N) makes it a
+  // (⇧⌘P, ⇧⌘O, ⌥⌘T and ⌃G open it so); the Name toggle (⌥⌘N) makes it a
   // search of file names only.
   // ---------------------------------------------------------------------------
   /** The user chose "Search contents for …" for a query starting with a prefix. */
@@ -854,6 +910,49 @@
     return () => { cancelled = true; };
   });
 
+  // Hosts and open sessions among the results (docs/one-app/PLAN.md, 6.6). The hosts come with the
+  // field's first use, in a small chunk; choosing one loads the terminals.
+  let hostSearch = $state.raw<typeof import('$sessions/hostSearch') | null>(null);
+  $effect(() => {
+    if (!omniOpen) return;
+    void (untrack(() => hostSearch) ? Promise.resolve(untrack(() => hostSearch)!) : import('$sessions/hostSearch')).then(
+      (m) => { hostSearch = m; m.hostSearch.read(); },
+      (e) => console.warn('hosts in search:', e),
+    );
+  });
+  const withSessions = (act: (ui: NonNullable<typeof sessions.ui>) => void) => void sessions.want().then(act);
+
+  function hostItem({ host: h, marks }: Pick<FoundHost, 'host' | 'marks'>, section: string, detail = h.group ?? undefined): OmniItem {
+    const terminal = h.kind !== 'ftp' && h.kind !== 'postgres' && h.kind !== 'sqlite';
+    return {
+      key: `${section}:${h.alias}`, section, label: h.title ?? h.alias, marks: h.title ? undefined : marks,
+      description: hostSearch?.hostText(h), detail, icon: sessionIcon(h.kind === 'ftp' ? 'files' : terminal ? 'ssh' : 'database'), color: h.iconColor ?? h.tabColor,
+      run: () => withSessions((ui) => ui.connect(h.alias, null)),
+      beside: (side) => withSessions((ui) => ui.connect(h.alias, side)),
+      debug: terminal && h.kind !== 'local' && h.kind !== 'command' ? () => withSessions((ui) => ui.debug(h.alias)) : undefined,
+    };
+  }
+
+  function addressItem(address: string, section: string, detail?: string): OmniItem {
+    return {
+      key: `${section}:${address}`, section, label: `Connect to ${address}`, detail, icon: sessionIcon(/^ftps?:/i.test(address) ? 'files' : 'ssh'),
+      run: () => withSessions((ui) => ui.connectTarget(address, null)),
+      beside: (side) => withSessions((ui) => ui.connectTarget(address, side)),
+    };
+  }
+
+  /** The open sessions of this window; for `text`, those whose name or host holds it. */
+  function sessionItems(text: string, section: string, limit: number): OmniItem[] {
+    const t = text.toLowerCase();
+    return layout.sessionTabs
+      .filter((tab) => tab.id !== layout.activeTab?.id && (tab.session.title.toLowerCase().includes(t) || (tab.session.target ?? '').toLowerCase().includes(t)))
+      .slice(0, limit)
+      .map((tab) => ({
+        key: `session:${tab.id}`, section, label: tab.session.title, icon: sessionIcon(tab.session.kind), detail: 'open',
+        run: () => { layout.selectTab('', tab.id); sessions.focus(); },
+      }));
+  }
+
   const note = (section: string, label: string): OmniItem => ({ key: `note:${section}`, section, label, disabled: true });
 
   function relativeDir(path: string): string {
@@ -889,15 +988,20 @@
     const ed = codeNav.active;
     const t = text.trim();
     const scored: { item: OmniItem; score: number }[] = [];
-    const add = (key: string, label: string, description: string, detail: string | undefined, run: () => void) => {
+    const add = (key: string, label: string, description: string, detail: string | undefined, run: () => void, more?: Partial<OmniItem>) => {
       const score = commandScore(t, label);
       if (score === null || score < minScore) return;
       const m = t ? fuzzy(t, label) : null;
-      scored.push({ score, item: { key, section: 'Commands', label, marks: m ? toRanges(m.positions) : undefined, description, detail, run } });
+      scored.push({ score, item: { key, section: 'Commands', label, marks: m ? toRanges(m.positions) : undefined, description, detail, run, ...more } });
     };
     for (const c of COMMANDS) {
       if (c.editor && !ed) continue;
-      add(`cmd:${c.id}`, c.label, c.menu, c.keys, () => runCommand(c.id));
+      if (c.terminal && !hasSession(layout.activeTab?.session?.kind)) continue;
+      add(`cmd:${c.id}`, c.label, c.menu, keyLabel(c.id) || undefined, () => runCommand(c.id));
+    }
+    for (const c of sessions.ui?.commands() ?? []) {
+      const { second } = c;
+      add(`session:${c.id}`, c.label, 'Session', c.hint || undefined, c.run, second && { beside: () => second(), besideClick: c.secondClick });
     }
     if (withTools && ed) {
       ed.tools().forEach((tool, i) => add(`tool:${i}`, tool.label, `Tools · ${tool.description}`, tool.detail, tool.run));
@@ -916,10 +1020,14 @@
       if (!t) {
         if (namesOnly) return [];
         // The open documents, and what each prefix does.
-        const open = [...new Set(layout.panes.flatMap((p) => p.tabs.map((tab) => tab.path)))].slice(0, 6);
+        const open = [...new Set(layout.fileTabs.map((tab) => tab.path))].slice(0, 6);
         for (const path of open) out.push(fileItem(path, 'Open'));
+        out.push(...sessionItems('', 'Open', 6));
+        for (const r of hostSearch?.hostSearch.recents('', 4) ?? []) {
+          out.push(r.host ? hostItem({ host: r.host, marks: [] }, 'Last connected') : addressItem(r.target, 'Last connected'));
+        }
         for (const h of PREFIX_HELP) {
-          out.push({ key: `help:${h.prefix}`, section: 'Type first', label: `${h.prefix}  ${h.label}`, detail: h.keys, run: () => { query = h.prefix; } });
+          out.push({ key: `help:${h.prefix}`, section: 'Type first', label: `${h.prefix}  ${h.label}`, detail: keyLabel(h.id), run: () => { query = h.prefix; } });
         }
         return out;
       }
@@ -929,11 +1037,22 @@
       const dirItems = dirs.map((d) => folderItem(d.path, d.marks, d.dir));
       // Folders come after the files, unless one fits the query better than any file.
       const foldersFirst = dirs.length > 0 && dirs[0].score > (files[0]?.score ?? -Infinity);
+      const found = namesOnly || !hostSearch ? [] : hostSearch.rankHosts(t, hostSearch.hostSearch.list, 5);
+      const hostItems = [
+        ...found.map((f) => hostItem(f, 'Hosts', f.host === hostNamed && !exact.length ? '⏎ connect' : undefined)),
+        ...(namesOnly ? [] : (hostSearch?.hostSearch.recents(t, 2) ?? []).filter((r) => !r.host).map((r) => addressItem(r.target, 'Hosts', 'recent'))),
+        ...(!namesOnly && hostSearch?.isAddress(t) ? [addressItem(t, 'Hosts')] : []),
+        ...(namesOnly ? [] : sessionItems(t, 'Open sessions', 3)),
+      ];
+      // As the folders: after the files, unless one fits better.
+      const hostsFirst = !!found.length && found[0].score > (files[0]?.score ?? -Infinity);
+      if (hostsFirst) out.push(...hostItems);
       if (foldersFirst) out.push(...dirItems);
       for (const f of files) {
         out.push(fileItem(f.path, 'Files', f.marks, exact.length === 1 && exact[0] === f.path ? '⏎ open' : undefined));
       }
       if (!foldersFirst) out.push(...dirItems);
+      if (!hostsFirst) out.push(...hostItems);
       if (namesOnly) return out;
       if (wsSymbols.q === t) wsSymbols.defs.slice(0, 4).forEach((d, i) => out.push(symbolItem(d, i, 'Symbols')));
       out.push(...commandItems(t, 4, TIER_COMMAND, false));
@@ -994,14 +1113,20 @@
     return out;
   });
 
-  /** The row ⏎ runs before any is chosen: an exact file name in a search; the first row after a prefix. */
+  /** The host a search names whole. */
+  const hostNamed = $derived(parsed.mode === 'search' && !namesOnly && omniOpen ? hostSearch?.exactHost(parsed.text, hostSearch.hostSearch.list) : undefined);
+
+  /** The row ⏎ runs before any is chosen: an exact file name in a search, or a host's, or an address; the first row after a prefix. */
   const defaultSelected = $derived.by(() => {
     if (parsed.mode === 'search') {
       const t = parsed.text.trim();
       if (!t) return -1;
       if (namesOnly) return omniItems.length ? 0 : -1;
       const exact = exactNameMatches(t, allPaths);
-      return exact.length === 1 ? omniItems.findIndex((i) => i.key === `Files:${exact[0]}`) : -1;
+      if (exact.length === 1) return omniItems.findIndex((i) => i.key === `Files:${exact[0]}`);
+      if (exact.length) return -1;
+      const host = hostNamed?.alias ?? (hostSearch?.isAddress(t) ? t : null);
+      return host === null ? -1 : omniItems.findIndex((i) => i.key === `Hosts:${host}`);
     }
     return omniItems.findIndex((i) => !i.disabled && i.key !== 'literal');
   });
@@ -1018,7 +1143,7 @@
     if (untrack(() => fieldFocused)) omniOpen = true;
   });
 
-  // ⇧⌘P, ⇧⌘O, ⌘T, ⌃G (and the commands that open it): the field, with a prefix typed.
+  // ⇧⌘P, ⇧⌘O, ⌥⌘T, ⌃G (and the commands that open it): the field, with a prefix typed.
   $effect(() => {
     const r = omnibox.request;
     if (!r) return;
@@ -1037,8 +1162,12 @@
 
   const omniHints = $derived.by(() => {
     if (parsed.mode !== 'search') return ['↑↓ choose', '⏎ go', 'esc close'];
-    if (namesOnly) return ['↑↓ choose', '⏎ open', '⌥⌘N search contents again'];
-    return ['↑↓ choose', '⏎ open', '⇧⏎ Find & Replace', '> commands · @ symbols · # workspace · : line'];
+    const at = omniItems[omniSelected];
+    const mod = isMac ? '⌘' : 'Ctrl+';
+    if (at?.beside && /^(Hosts|Last connected)/.test(at.key)) return ['⏎ new tab', `${mod}⏎ right`, isMac ? '⇧⌘⏎ below' : 'Ctrl+Shift+⏎ below', ...(at.debug ? [`${isMac ? '⌥' : 'Alt+'}⏎ debug`] : [])];
+    if (at?.beside) return ['⏎ loads it', `${mod}⏎ runs it, read-only`];
+    if (namesOnly) return ['↑↓ choose', '⏎ open', `${keyLabel('toggleNames')} search contents again`];
+    return ['↑↓ choose', '⏎ open', '⇧⏎ in Find', '> commands · @ symbols · # workspace · : line'];
   });
 
   function titleSearchInput(): HTMLInputElement | null {
@@ -1047,6 +1176,7 @@
 
   function blurField() {
     titleSearchInput()?.blur();
+    sessions.focus();
   }
 
   function moveSelection(step: number) {
@@ -1065,7 +1195,7 @@
     }
   }
 
-  function runItem(item: OmniItem) {
+  function runItem(item: OmniItem, side: 'right' | 'down' | null = null, click = false) {
     // Rows that change the query keep the field and its list.
     if (item.key.startsWith('help:') || item.key === 'literal') {
       item.run?.();
@@ -1073,9 +1203,12 @@
       return;
     }
     omniOpen = false;
-    if (parsed.mode !== 'search') query = '';
+    // A host or a session is no search: its words go. A file's stay, marked in its text.
+    if (parsed.mode !== 'search' || item.icon) query = '';
     blurField();
-    item.run?.();
+    if (side && click && item.besideClick) item.besideClick();
+    else if (side && item.beside) item.beside(side);
+    else item.run?.();
   }
 
   /** ⏎ with no row chosen: a file named exactly so, else the first hit of the content search. */
@@ -1115,6 +1248,17 @@
       else moveSelection(e.key === 'ArrowDown' ? 1 : -1);
       return true;
     }
+    const chosen = omniOpen ? omniItems[omniSelected] : undefined;
+    if (e.key === 'Enter' && sideOf(e) && !e.altKey && chosen?.beside) {
+      e.preventDefault();
+      runItem(chosen, sideOf(e));
+      return true;
+    }
+    if (e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && chosen?.debug) {
+      e.preventDefault();
+      runItem({ ...chosen, run: chosen.debug });
+      return true;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       if (e.metaKey || e.ctrlKey) {
@@ -1148,6 +1292,7 @@
     else if (action === 'replaceHistory') void openReplaceHistory();
     else if (action === 'closeColumn') closeActiveColumn();
     else if (action === 'refresh') void handleRefresh();
+    else if (action === 'newTerminal') sessions.newTerminal();
     else if ((action === 'find' || action === 'findReplace') && !codeNav.active) focusTitleSearch();
     else codeNav.active?.run(action as EditorAction);
   }
@@ -1161,8 +1306,10 @@
     else if (id === 'reopenClosed') layout.reopenClosed();
     else if (id === 'newDocument') void handleNewDoc();
     else if (id === 'addFolder') void handleAddFolder();
+    else if (id === 'indexUsage') void openSettings({ section: 'files', usage: true });
     else if (id === 'settings') void openSettings();
     else if (id === 'showHidden') void getConfig().then((c) => setShowHidden(!c.show_hidden)).catch((e) => { statusText = `Show Hidden Files: ${e}`; });
+    else if (isSessionCommand(id)) withSessions((ui) => void ui.run(id));
     else runMenuAction(id);
   }
 
@@ -1346,23 +1493,24 @@
       keep(await onFileSaved((e) => documents.savedElsewhere(e.path, e.mtime)));
       keep(await findView.listen());
 
-      // Quit (⌘Q) and closing the window both check for unsaved edits first.
-      // On Quit the backend asks each window in turn; this one answers.
+      // Quit (⌘Q), the restart into an update and closing the window ask once, about unsaved
+      // edits and terminals. On Quit the window in front asks for all; the others go by its answer.
       let quitting = false;
-      keep(await onQuitRequested(async () => {
+      keep(await onQuitRequested(async (ask) => {
         if (quitting) return;
         quitting = true;
         try {
-          const ok = await confirmDiscard(documents.dirtyPaths, { autoSave: appSettings.autoSaveOnBlur });
+          const answer = await answerQuit(ask, { autoSave: appSettings.autoSaveOnBlur });
           // Saved, or given up on purpose: nothing to keep for the next start.
-          if (ok) await backups.dropAll();
-          await (ok ? confirmQuit() : cancelQuit());
+          if (answer) await backups.dropAll();
+          await (answer ? confirmQuit(answer) : cancelQuit());
         } finally {
           quitting = false;
         }
       }));
       keep(await onMenuNewDocument(() => { void handleNewDoc(); }));
-      keep(await onMenuGo(runMenuAction));
+      keep(await followKeys());
+      keep(await onMenuGo(runCommand));
       if (!isMac) {
         const { listen } = await import('@tauri-apps/api/event');
         const read = () => getConfig().then((c) => { hiddenShown = c.show_hidden; }).catch(() => {});
@@ -1376,7 +1524,11 @@
       // into the pane under the pointer, at that slot (see `drop_tab` in windows.rs).
       keep(await onTabReceived(({ tab, x, y }) => {
         const hit = hitTest(document, x, y);
-        layout.receiveTab(tab.path, tab.mode, hit ? { paneId: hit.paneId, index: hit.zone === 'row' ? hit.index : undefined } : null);
+        if (tab.kind === 'session') {
+          const side = hit && hit.zone !== 'row' && hit.zone !== 'centre' && layout.canSplit(hit.paneId, hit.zone) ? hit.zone : undefined;
+          sessionTabs.receive(tab.session, tab.live, hit ? { pane: hit.paneId, side, index: hit.zone === 'row' ? hit.index : undefined } : {});
+          sessions.focus();
+        } else layout.receiveTab(tab.path, tab.mode, hit ? { paneId: hit.paneId, index: hit.zone === 'row' ? hit.index : undefined } : null);
       }));
       // Files another app handed Kairo (Finder's Open With, Skein's Open Logs in Kairo; OCU-37):
       // each in a tab of the active pane, read-only (the backend granted them for reading only).
@@ -1388,24 +1540,35 @@
       };
       keep(await onFilesHanded(() => void takeHanded()));
       void takeHanded();
+      // Settings › Macros' Run on the current tab, where no session was ever opened (Sessions.svelte has the rest).
+      const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+      keep(await getCurrentWebviewWindow().listen('macro-test', () => {
+        if (!sessions.ui) void dialog.alert('There is no terminal here to run the macro on.');
+      }));
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       keep(await getCurrentWindow().onCloseRequested(async (e) => {
-        if (!(await confirmDiscard(documents.dirtyPaths, { autoSave: appSettings.autoSaveOnBlur }))) e.preventDefault();
+        if (!(await confirmClose(sessionWork(), { autoSave: appSettings.autoSaveOnBlur }))) e.preventDefault();
         else await backups.dropAll();
       }));
 
       // Native drag-drop. Files open in the pane under the cursor. Folders,
       // wherever they land, are the backend's: it adds each as an indexed
       // folder, or finds the one already holding it, and reports back in
-      // `folders-dropped` (see `handle_drops` in windows.rs).
+      // `folders-dropped` (see `handle_drops` in windows.rs). Over a host's files
+      // the drop is that panel's, and nothing happens here.
       keep(await onDragFolders((f) => { dragFolders = f; }));
       keep(await onFoldersDropped(foldersDropped));
       const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-      keep(await getCurrentWebview().onDragDropEvent((event) => {
+      keep(await getCurrentWebview().onDragDropEvent(async (event) => {
         const p = event.payload;
         if (p.type === 'enter' || p.type === 'over') {
-          dragging = true;
           if (p.type === 'enter') dragPaths = p.paths;
+          // Without a path it is no file of this machine: a host's, on its way out of its panel.
+          dragging = dragPaths.length > 0 && !uploads(p.position);
+          if (!dragging) {
+            layout.fileDrop = null;
+            return;
+          }
           // (Re-checked on every move: the backend's `drag-folders` may land
           // after the webview's `enter`.)
           const folderPaths = new Set(dragFolders.map((f) => f.path));
@@ -1423,6 +1586,8 @@
           layout.fileDrop = null;
           const folderPaths = new Set(dragFolders.map((f) => f.path));
           dragFolders = [];
+          if (uploads(p.position)) return;
+          await takeDrop();
           const paths = (p.paths ?? []).filter((x) => !folderPaths.has(x));
           if (!paths.length) return;
           // Dropped on a Regex Checker (not on its edge): the first file becomes what it tests on.
@@ -1482,6 +1647,8 @@
     if (failed.length) statusText = `Could not add ‘${failed[0].name}’: ${failed[0].error}`;
   }
 
+  const uploads = (at: { x: number; y: number }) => !!uploadsAt(at.x / (window.devicePixelRatio || 1), at.y / (window.devicePixelRatio || 1));
+
   // A physical drop position as the split view's hit test sees it (CSS px): the pane under it,
   // and its tab row, centre or edge.
   function hitAt(px: number, py: number): Hit | null {
@@ -1497,15 +1664,16 @@
        One mousedown handler on the bar itself: it bubbles from the drag zones,
        and skips the buttons/search via a target check. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="title-bar tk-topbar" class:tk-mac={isMac} onmousedown={onTitleBarMouseDown} bind:clientWidth={barWidth}>
+  <div class="title-bar tk-topbar" class:tk-mac={isMac} class:warn={!!warning} style:--bar-warn={warning?.colour ?? null} onmousedown={onTitleBarMouseDown} bind:clientWidth={barWidth}>
     {#if !isMac}
       <WindowButtons
         onclose={() => void windowAction('close')}
         onminimise={() => void windowAction('minimize')}
         onmaximise={() => void windowAction('toggleMaximize')}
       />
-      <AppMenu groups={menuGroups} />
+      <AppMenu groups={menuGroups} allowkey={() => placeOf(document.activeElement) !== 'terminal'} />
     {/if}
+    {#if warning?.label}<span class="warn-label" style:background={warning.colour} style:color={warning.text}>{warning.label}</span>{/if}
     <!-- Left drag zone -->
     <div class="title-drag"></div>
 
@@ -1515,7 +1683,7 @@
         bind:value={query}
         onchange={() => {}}
         placeholder={namesOnly ? 'Search file and folder names' : 'Search, or > @ # :'}
-        shortcut={isMac ? '⌘K' : 'Ctrl+K'}
+        shortcut={keyLabel('searchField')}
         toggles
         names
         onShiftEnter={() => { if (parsed.mode === 'search' && !namesOnly) sendQueryToFind(parsed.text); }}
@@ -1532,7 +1700,7 @@
       <div class="title-chips" style:width="{chipsRoom}px">
         <BarChips {chips} onopen={openStatus}>
           {#snippet icon(chip)}
-            {#if chip.icon === 'gone'}<TriangleAlert size={11} />{:else if chip.icon === 'follow'}<Logs size={11} />{:else if chip.icon === 'update'}<CircleArrowDown size={11} />{:else}<FilePen size={11} />{/if}
+            {#if chip.icon === 'gone'}<TriangleAlert size={11} />{:else if chip.icon === 'follow'}<Logs size={11} />{:else if chip.icon === 'update'}<CircleArrowDown size={11} />{:else if chip.icon === 'down'}<Unplug size={11} />{:else if chip.icon === 'notices'}<Bell size={11} />{:else if chip.icon === 'tunnels'}<ArrowLeftRight size={11} />{:else}<FilePen size={11} />{/if}
           {/snippet}
         </BarChips>
       </div>
@@ -1540,8 +1708,15 @@
 
     <!-- Action buttons -->
     <div class="title-actions tk-bar-actions" bind:clientWidth={actionsWidth}>
-      <button class="tk-icon-btn new-doc-btn" onclick={handleNewDoc} title="New document" aria-label="New document"><Plus size={14} /></button>
-      <button class="tk-icon-btn" class:tk-on={sidebarVisible} onclick={toggleSidebar} title={isMac ? 'Toggle sidebar (⌘B)' : 'Toggle sidebar (Ctrl+B)'}>
+      <!-- What acts on the tab in front, shown only while it can; it comes and goes left of the three
+           that stay, so those keep their place (docs/one-app/PLAN.md §6, D13). -->
+      {#if compare || comparePaths}
+        <button class="tk-icon-btn" class:tk-on={!!compare} onclick={toggleCompare} title={compare ? 'Close compare' : 'Compare the two files'} aria-label="Compare" aria-pressed={!!compare}>
+          <GitCompare size={14} />
+        </button>
+      {/if}
+      {@render sessions.ui?.bar()}
+      <button class="tk-icon-btn" class:tk-on={sidebarVisible} onclick={toggleSidebar} title={withKey('Toggle sidebar', 'toggleSidebar')}>
         <PanelLeft size={14} />
       </button>
       <!-- The family's split button: ⌘\ (a second view on the right); its arrow holds ⌘⇧\ and
@@ -1550,18 +1725,12 @@
         onsplit={() => layout.split('right')}
         splitLabel="New Pane on the Right"
         ondown={() => layout.split('down')}
-        rightKey={isMac ? '⌘\\' : 'Ctrl+\\'}
-        downKey={isMac ? '⌘⇧\\' : 'Ctrl+Shift+\\'}
+        rightKey={keyLabel('split')}
+        downKey={keyLabel('splitDown')}
         current={layout.currentLayout}
         onlayout={(name) => layout.applyLayout(name)}
         oneven={() => layout.evenOut()}
       />
-      <button class="tk-icon-btn" class:tk-on={!!compare} onclick={toggleCompare} disabled={!compare && !comparePaths} title={compare ? 'Close compare' : 'Compare the two columns'}>
-        <GitCompare size={14} />
-      </button>
-      <button class="tk-icon-btn" onclick={handleAddFolder} disabled={isIndexing} title="Add folder to index">
-        <FolderPlus size={14} />
-      </button>
       <button class="tk-icon-btn" onclick={() => void openSettings()} title="Settings">
         <Settings size={14} />
       </button>
@@ -1573,7 +1742,7 @@
       items={omniItems}
       selected={omniSelected}
       hints={omniHints}
-      onPick={(i) => { const item = omniItems[i]; if (item) runItem(item); }}
+      onPick={(i, side) => { const item = omniItems[i]; if (item) runItem(item, side, true); }}
       onHover={(i) => { omniSelected = i; movedFor = query; }}
     />
   {/if}
@@ -1599,6 +1768,8 @@
       onShowFolder={(p) => { omniOpen = false; blurField(); revealInSidebar(p, true); }}
       onRefresh={() => void handleRefresh()}
       onUsage={(folder) => void openSettings({ section: 'files', usage: true, folder })}
+      onNewDocument={() => void handleNewDoc()}
+      onAddFolder={() => void handleAddFolder()}
       pinned={appSettings.pinnedPaths}
       onPins={setPins}
       nameMarker={sidebarNameMarker}
@@ -1628,11 +1799,18 @@
       />
     {/if}
 
-    {#if compare}
-      <DiffView a={compare.a} b={compare.b} settings={appSettings} onClose={() => (compare = null)} />
-    {:else}
-      <EditorArea query={contentQuery} settings={appSettings} />
-    {/if}
+    <div class="main-column">
+      {@render sessions.ui?.banner()}
+      <div class="work-area">
+        {#if SessionLayer}<SessionLayer placed={compare ? NOWHERE : placed} settings={appSettings} sidebar={sidebarVisible} />{/if}
+        {#if compare}
+          <DiffView a={compare.a} b={compare.b} settings={appSettings} onClose={() => (compare = null)} />
+        {:else}
+          <EditorArea query={contentQuery} settings={appSettings} bind:placed />
+        {/if}
+      </div>
+    </div>
+    {@render sessions.ui?.side()}
   </div>
 </div>
 
@@ -1656,6 +1834,27 @@
     max-height: 30px;
     flex-shrink: 0;
     overflow: hidden;
+  }
+
+  /* A session of a folder that warns (SKEIN-44): the bar leans towards the folder's colour, as
+     Skein's, and says its name. */
+  .title-bar.warn {
+    background: color-mix(in srgb, var(--bar-warn, var(--danger)) 16%, var(--bg-toolbar));
+    border-bottom-color: color-mix(in srgb, var(--bar-warn, var(--danger)) 55%, var(--border-divider));
+  }
+  .warn-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 160px;
+    overflow: hidden;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* The status chips' room (OCU-50): all of it from the search to the actions (chipsRoom), so
@@ -1717,7 +1916,22 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    position: relative; /* for the ⌘T picker */
+    position: relative; /* for the ⌥⌘T picker */
+  }
+
+  .main-column {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .work-area {
+    position: relative; /* the sessions' layer */
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
   }
 
   /* --- Tab drag ghost + selection lock --- */

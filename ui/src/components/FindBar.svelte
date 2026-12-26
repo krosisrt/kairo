@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { withKey } from '$lib/shortcuts';
   /**
    * Find and replace in one document: the find row (query, options, hit
    * counter, previous / next, find in selection, select all hits, close) and,
@@ -9,7 +10,7 @@
    * all; replace field: ⏎ replace, ⌘⏎ replace all; both: ↑ ↓ history. Esc is
    * left to the panel, which closes the bar.
    */
-  import { ChevronDown, ChevronRight, ChevronUp, Replace, ReplaceAll, Search, TextCursor, TextSelect, X } from 'lucide-svelte';
+  import { ChevronDown, ChevronRight, ChevronUp, Replace, ReplaceAll, Search, TextCursor, TextSelect, X } from '$lib/icons';
   import SearchToggles from './SearchToggles.svelte';
   import { searchState } from '$lib/searchState.svelte';
   import { findHistory, replaceHistory, HistoryCursor } from '$lib/findHistory';
@@ -130,7 +131,7 @@
         class="tk-icon-btn tk-small twisty"
         onmousedown={keepFocus}
         onclick={() => (showReplace = !showReplace)}
-        title={showReplace ? 'Hide replace' : 'Show replace (⌥⌘F)'}
+        title={showReplace ? 'Hide replace' : withKey('Show replace', 'findReplace')}
         aria-expanded={showReplace}
       >
         {#if showReplace}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if}

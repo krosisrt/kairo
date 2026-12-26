@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-waits"
+description = "Enables the db_waits command without any pre-configured scope."
+commands.allow = ["db_waits"]
+
+[[permission]]
+identifier = "deny-db-waits"
+description = "Denies the db_waits command without any pre-configured scope."
+commands.deny = ["db_waits"]

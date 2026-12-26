@@ -1,10 +1,11 @@
-//! Document windows: `main`, `main-2`, `main-3`, …
+//! The app's windows, for files and sessions alike: `main`, `main-2`, `main-3`, …
 //!
 //! Each is an independent workspace — its own columns and tabs, kept by its
 //! page under its own storage key — over the same indexed folders, settings
 //! and backend. The labels of the open windows live in `session.json`, so every
 //! window comes back on relaunch.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,12 +19,23 @@ pub fn is_main(label: &str) -> bool {
     label == "main" || label.starts_with("main-")
 }
 
-/// A tab to open in a new window (one moved there from another window).
+/// A tab on its way to another window, moved or copied there. The one message for every kind.
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-pub struct OpenTab {
-    pub path: String,
-    /// "source" or "preview".
-    pub mode: String,
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum OpenTab {
+    File {
+        path: String,
+        /// "source" or "preview".
+        mode: String,
+    },
+    Session {
+        /// What it opens, as the page's layout keeps it.
+        session: serde_json::Value,
+        /// A connected session handed over: its number here and its screen. The other window attaches
+        /// to it (`session_attach`) instead of opening it again.
+        #[serde(default)]
+        live: Option<serde_json::Value>,
+    },
 }
 
 /// What a window's page starts with, as `window.__KAIRO_INIT__`.
@@ -39,6 +51,65 @@ pub struct WindowInit {
     pub check_updates: bool,
 }
 
+/// What a window would lose if it closed now.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Work {
+    /// Names of the documents to ask about: unsaved, and not saved by themselves on the way out.
+    pub files: Vec<String>,
+    /// Titles of the connected terminals.
+    pub terminals: Vec<String>,
+    /// Titles of the database tabs with a change that waits for Commit: it is rolled back.
+    pub changes: Vec<String>,
+}
+
+/// What the user chose for the unsaved documents of every window.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuitAnswer {
+    Save,
+    Discard,
+}
+
+/// A quit on its way through the windows. The first one asks for them all; the others then save or
+/// give up their documents as it was answered, without a question of their own.
+struct Quit {
+    /// The windows still to come.
+    queue: Vec<String>,
+    /// The one at it now.
+    asking: String,
+    answer: Option<QuitAnswer>,
+}
+
+/// `quit-requested`, to one window.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+struct QuitAsk {
+    /// What all windows still to come would lose, this one's first.
+    #[serde(flatten)]
+    work: Work,
+    restart: bool,
+    /// Answered already, in another window.
+    answer: Option<QuitAnswer>,
+}
+
+/// The work of these windows together, in their order.
+fn work_of<'a>(work: &HashMap<String, Work>, labels: impl Iterator<Item = &'a String>) -> Work {
+    let mut all = Work::default();
+    for w in labels.filter_map(|l| work.get(l)) {
+        all.files.extend(w.files.iter().cloned());
+        all.terminals.extend(w.terminals.iter().cloned());
+        all.changes.extend(w.changes.iter().cloned());
+    }
+    all
+}
+
+/// The windows in the order they are asked: the one in front first, so that the question comes up
+/// where the user is.
+fn quit_order(labels: Vec<String>, recent: &[String]) -> Vec<String> {
+    let mut order: Vec<String> = recent.iter().filter(|l| labels.contains(l)).cloned().collect();
+    order.extend(labels.into_iter().filter(|l| !recent.contains(l)));
+    order
+}
+
 pub struct Session {
     /// Open document windows, in opening order.
     labels: Mutex<Vec<String>>,
@@ -48,9 +119,12 @@ pub struct Session {
     /// Set while the app exits, so windows closing on the way out stay in the
     /// session for the next launch.
     quitting: AtomicBool,
-    /// While quitting: the windows still to be asked about unsaved changes, and
-    /// the one being asked now.
-    quit: Mutex<Option<(Vec<String>, String)>>,
+    /// While quitting: who is asked and what was answered.
+    quit: Mutex<Option<Quit>>,
+    /// What each document window would lose, as its page last told it (`window_work`).
+    work: Mutex<HashMap<String, Work>>,
+    /// What was last dropped on each document window, until its page takes it (`take_drop`).
+    dropped: Mutex<HashMap<String, Vec<PathBuf>>>,
     /// This quit is a restart into an update just installed (`request_restart`).
     restart: AtomicBool,
 }
@@ -72,6 +146,8 @@ impl Session {
             recent: Mutex::new(Vec::new()),
             quitting: AtomicBool::new(false),
             quit: Mutex::new(None),
+            work: Mutex::new(HashMap::new()),
+            dropped: Mutex::new(HashMap::new()),
             restart: AtomicBool::new(false),
         }
     }
@@ -115,14 +191,14 @@ fn main_windows(app: &AppHandle) -> Vec<WebviewWindow> {
     app.webview_windows().into_values().filter(|w| is_main(w.label())).collect()
 }
 
-/// The document window the user is working in: the focused one, else any.
+/// The window the user is working in: the focused one, else the one focused last, else any.
 pub fn current(app: &AppHandle) -> Option<WebviewWindow> {
     let windows = main_windows(app);
-    windows
-        .iter()
-        .find(|w| w.is_focused().unwrap_or(false))
-        .or_else(|| windows.first())
-        .cloned()
+    if let Some(w) = windows.iter().find(|w| w.is_focused().unwrap_or(false)) {
+        return Some(w.clone());
+    }
+    let recent = app.state::<Session>().recent.lock().unwrap().clone();
+    recent.iter().find_map(|l| windows.iter().find(|w| w.label() == l)).or_else(|| windows.first()).cloned()
 }
 
 /// Open a new, empty document window (or one holding `open`).
@@ -150,6 +226,7 @@ pub fn build(app: &AppHandle, label: &str, init: WindowInit) -> tauri::Result<We
         .inner_size(1200.0, 780.0)
         .min_inner_size(800.0, 500.0)
         .resizable(true)
+        .on_web_resource_request(|request, response| crate::drawing::policy(&request, response))
         .initialization_script(&script);
     let builder = match cascade {
         Some((x, y)) => builder.position(x, y),
@@ -215,7 +292,10 @@ fn describe_folder(state: &AppState, raw: &Path) -> Option<DroppedFolder> {
 /// - a folder becomes an indexed folder, unless one already holds it.
 ///
 /// The page hears `drag-folders` when a drag enters (to say what a drop would
-/// do) and `folders-dropped` once the folders are handled.
+/// do). It knows what was under the pointer: over a host's files the drop is an
+/// upload, and nothing here is opened or indexed; anywhere else it calls
+/// `take_drop`, which names no path, and hears `folders-dropped` once the
+/// folders are handled.
 fn handle_drops(window: &WebviewWindow) {
     let handle = window.app_handle().clone();
     let label = window.label().to_string();
@@ -229,34 +309,41 @@ fn handle_drops(window: &WebviewWindow) {
                 let _ = handle.emit_to(label.as_str(), "drag-folders", folders);
             }
             tauri::DragDropEvent::Drop { paths, .. } => {
-                let state = handle.state::<AppState>();
-                for p in paths.iter().filter(|p| p.is_file()) {
-                    commands::grant_path(&state, p);
-                }
-                if !paths.iter().any(|p| p.is_dir()) {
-                    return;
-                }
-                // Off the main thread: adding one waits on the database.
-                let (handle, label, paths) = (handle.clone(), label.clone(), paths.clone());
-                std::thread::spawn(move || {
-                    let state = handle.state::<AppState>();
-                    let mut folders = Vec::new();
-                    // One at a time, so a folder dropped with its own parent
-                    // is revealed in it rather than added twice.
-                    for p in &paths {
-                        let Some(mut f) = describe_folder(&state, p) else { continue };
-                        if f.inside.is_none() {
-                            if let Err(e) = commands::add_source(&handle, &state, PathBuf::from(&f.canonical)) {
-                                f.error = Some(e);
-                            }
-                        }
-                        folders.push(f);
-                    }
-                    let _ = handle.emit_to(label.as_str(), "folders-dropped", folders);
-                });
+                handle.state::<Session>().dropped.lock().unwrap().insert(label.clone(), paths.clone());
             }
             _ => {}
         }
+    });
+}
+
+/// The last drop on this window is for Kairo to open: its files are granted before this returns,
+/// its folders are added after (see `handle_drops`). Each drop is taken once.
+pub fn take_drop(app: &AppHandle, label: &str) {
+    let Some(paths) = app.state::<Session>().dropped.lock().unwrap().remove(label) else { return };
+    let state = app.state::<AppState>();
+    for p in paths.iter().filter(|p| p.is_file()) {
+        commands::grant_path(&state, p);
+    }
+    if !paths.iter().any(|p| p.is_dir()) {
+        return;
+    }
+    // On a thread of its own: adding one waits on the database.
+    let (handle, label) = (app.clone(), label.to_string());
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let mut folders = Vec::new();
+        // One at a time, so a folder dropped with its own parent
+        // is revealed in it rather than added twice.
+        for p in &paths {
+            let Some(mut f) = describe_folder(&state, p) else { continue };
+            if f.inside.is_none() {
+                if let Err(e) = commands::add_source(&handle, &state, PathBuf::from(&f.canonical)) {
+                    f.error = Some(e);
+                }
+            }
+            folders.push(f);
+        }
+        let _ = handle.emit_to(label.as_str(), "folders-dropped", folders);
     });
 }
 
@@ -462,13 +549,15 @@ fn forget_when_closed(window: &WebviewWindow) {
         if !matches!(event, tauri::WindowEvent::Destroyed) {
             return;
         }
+        skein_gui_lib::windows::closed(&handle, &label);
         let session = handle.state::<Session>();
         let others = main_windows(&handle).iter().any(|w| w.label() != label);
         if others && !session.quitting.load(Ordering::SeqCst) {
             session.update(|labels| labels.retain(|l| *l != label));
         }
-        // A window closed while being asked about quitting answers "yes".
-        let asking = session.quit.lock().unwrap().as_ref().map(|(_, l)| l.clone());
+        session.work.lock().unwrap().remove(&label);
+        // A window closed while being asked about quitting answers "yes", for itself.
+        let asking = session.quit.lock().unwrap().as_ref().map(|q| q.asking.clone());
         if asking.as_deref() == Some(&label) {
             ask_next(&handle);
         }
@@ -488,27 +577,32 @@ pub fn should_terminate(app: &AppHandle) -> bool {
     false
 }
 
-/// Quit: ask each document window in turn about its unsaved changes (its page
-/// answers with `confirm_quit` or `cancel_quit`), and exit once all agree.
+/// A window's page says what it would lose now.
+pub fn set_work(app: &AppHandle, label: &str, work: Work) {
+    app.state::<Session>().work.lock().unwrap().insert(label.to_string(), work);
+}
+
+/// Quit: one question for the unsaved documents and the connected terminals of all windows, asked by
+/// the window in front. Each window then saves or gives up its own (its page answers with
+/// `confirm_quit` or `cancel_quit`), and the app exits once all agree.
 pub fn request_quit(app: &AppHandle) {
     let session = app.state::<Session>();
     {
         let mut quit = session.quit.lock().unwrap();
-        if let Some((_, asking)) = quit.as_ref() {
+        if let Some(Quit { asking, .. }) = quit.as_ref() {
             // Already asking: bring that window forward again.
             if let Some(w) = app.get_webview_window(asking) {
                 let _ = w.set_focus();
             }
             return;
         }
-        let order = session.labels();
-        *quit = Some((order, String::new()));
+        let queue = quit_order(session.labels(), &session.recent.lock().unwrap());
+        *quit = Some(Quit { queue, asking: String::new(), answer: None });
     }
     ask_next(app);
 }
 
-/// Restart into an update just installed (updates.rs): asked like Quit, each
-/// window about its unsaved changes; once all agree, the new version starts
+/// Restart into an update just installed (updates.rs): asked like Quit; once all agree, the new version starts
 /// (on macOS in front: `relaunch`). Cancelled, the windows hear `restart-cancelled`.
 pub fn request_restart(app: &AppHandle) {
     app.state::<Session>().restart.store(true, Ordering::SeqCst);
@@ -519,24 +613,24 @@ fn ask_next(app: &AppHandle) {
     let session = app.state::<Session>();
     let next = {
         let mut quit = session.quit.lock().unwrap();
-        let Some((queue, asking)) = quit.as_mut() else { return };
+        let Some(q) = quit.as_mut() else { return };
         loop {
-            if queue.is_empty() {
+            if q.queue.is_empty() {
                 *quit = None;
                 break None;
             }
-            let label = queue.remove(0);
-            if let Some(w) = app.get_webview_window(&label) {
-                *asking = label;
-                break Some(w);
+            q.asking = q.queue.remove(0);
+            if let Some(w) = app.get_webview_window(&q.asking) {
+                let work = work_of(&session.work.lock().unwrap(), std::iter::once(&q.asking).chain(&q.queue));
+                break Some((w, QuitAsk { work, restart: session.restart.load(Ordering::SeqCst), answer: q.answer }));
             }
         }
     };
     match next {
-        Some(w) => {
+        Some((w, ask)) => {
             let _ = w.unminimize();
             let _ = w.set_focus();
-            let _ = app.emit_to(w.label(), "quit-requested", ());
+            let _ = app.emit_to(w.label(), "quit-requested", ask);
         }
         None => {
             session.quitting.store(true, Ordering::SeqCst);
@@ -591,11 +685,16 @@ fn app_bundle(exe: &Path) -> Option<PathBuf> {
 }
 
 /// The window being asked agreed to quit: move on to the next.
-pub fn quit_approved(app: &AppHandle, label: &str) {
-    let asking = app.state::<Session>().quit.lock().unwrap().as_ref().map(|(_, l)| l.clone());
-    if asking.as_deref() == Some(label) {
-        ask_next(app);
+pub fn quit_approved(app: &AppHandle, label: &str, answer: QuitAnswer) {
+    {
+        let session = app.state::<Session>();
+        let mut quit = session.quit.lock().unwrap();
+        match quit.as_mut() {
+            Some(q) if q.asking == label => q.answer = q.answer.or(Some(answer)),
+            _ => return,
+        }
     }
+    ask_next(app);
 }
 
 /// A window cancelled: stay open. A restart into an update is put off: the
@@ -611,6 +710,32 @@ pub fn quit_cancelled(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn labels(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_window_in_front_asks_first() {
+        let open = labels(&["main", "main-2", "main-3"]);
+        assert_eq!(quit_order(open.clone(), &labels(&["main-3", "gone", "main"])), labels(&["main-3", "main", "main-2"]));
+        assert_eq!(quit_order(open.clone(), &[]), open);
+    }
+
+    #[test]
+    fn the_question_holds_what_every_window_would_lose() {
+        let work = HashMap::from([
+            ("main".to_string(), Work { files: labels(&["a.md"]), terminals: labels(&["zsh"]), changes: vec![] }),
+            ("main-2".to_string(), Work { files: labels(&["b.md"]), terminals: labels(&["web1", "db1"]), changes: labels(&["shop"]) }),
+            ("main-3".to_string(), Work { files: labels(&["c.md"]), ..Work::default() }),
+        ]);
+        let ask = QuitAsk { work: work_of(&work, labels(&["main-2", "unknown", "main"]).iter()), restart: false, answer: None };
+        assert_eq!(
+            serde_json::to_value(&ask).unwrap(),
+            serde_json::json!({"files": ["b.md", "a.md"], "terminals": ["web1", "db1", "zsh"], "changes": ["shop"], "restart": false, "answer": null})
+        );
+        assert_eq!(serde_json::to_value(QuitAnswer::Discard).unwrap(), "discard");
+    }
 
     fn frame(label: &str, x: f64, y: f64, width: f64, height: f64) -> Frame {
         Frame { label: label.into(), x, y, width, height }
@@ -662,6 +787,17 @@ mod tests {
     fn negative_coordinates_on_a_screen_left_of_the_main_one() {
         let frames = [frame("main-2", -1440.0, 0.0, 1200.0, 800.0)];
         assert_eq!(window_at(&frames, &[], -700.0, 400.0).as_deref(), Some("main-2"));
+    }
+
+    #[test]
+    fn a_tab_on_its_way_says_its_kind() {
+        let file = r#"{"kind":"file","path":"/a.md","mode":"preview"}"#;
+        let copy = r#"{"kind":"session","session":{"kind":"ssh","target":"lab","title":"lab"}}"#;
+        assert!(matches!(serde_json::from_str::<OpenTab>(file).unwrap(), OpenTab::File { path, .. } if path == "/a.md"));
+        let OpenTab::Session { session, live } = serde_json::from_str(copy).unwrap() else { panic!("not a session") };
+        assert_eq!((session["target"].as_str(), live), (Some("lab"), None));
+        assert!(serde_json::from_str::<OpenTab>(r#"{"path":"/a.md","mode":"source"}"#).is_err());
+        assert_eq!(serde_json::to_string(&serde_json::from_str::<OpenTab>(file).unwrap()).unwrap(), file);
     }
 
     #[test]

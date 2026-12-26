@@ -1,5 +1,5 @@
 /** Digests of text (UTF-8): SHA-1/256/384/512 through Web Crypto, MD5 here (Web Crypto has none). */
-import { toHex, toBase64, utf8Bytes } from './bytes';
+import { toHex, utf8Bytes } from './bytes';
 
 export type HashAlgo = 'MD5' | 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512';
 export const HASH_ALGOS: HashAlgo[] = ['MD5', 'SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'];
@@ -13,10 +13,6 @@ export async function digest(algo: HashAlgo, data: string | Uint8Array): Promise
 
 export async function digestHex(algo: HashAlgo, data: string | Uint8Array): Promise<string> {
   return toHex(await digest(algo, data));
-}
-
-export async function digestBase64(algo: HashAlgo, data: string | Uint8Array): Promise<string> {
-  return toBase64(await digest(algo, data));
 }
 
 // ── MD5 (RFC 1321) ───────────────────────────────────────────────────────────

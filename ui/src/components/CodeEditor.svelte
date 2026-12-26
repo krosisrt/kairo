@@ -35,6 +35,7 @@
 </script>
 
 <script lang="ts">
+  import { isMac } from '$lib/shortcuts';
   /**
    * The source editor: CodeMirror 6 around one document.
    *
@@ -50,12 +51,14 @@
     Decoration, EditorView, keymap, lineNumbers, drawSelection, dropCursor, rectangularSelection, layer,
     RectangleMarker, ViewPlugin, type DecorationSet,
   } from '@codemirror/view';
-  import { cursorMatchingBracket, defaultKeymap, history, historyKeymap, indentWithTab, undo as cmUndo } from '@codemirror/commands';
+  import { cursorMatchingBracket, history, undo as cmUndo } from '@codemirror/commands';
+  import { TEXT_KEYS } from '$lib/editor/textKeys';
   import {
     bracketMatching, ensureSyntaxTree, foldEffect, foldable, foldedRanges, indentUnit, indentOnInput, syntaxHighlighting,
   } from '@codemirror/language';
   import { highlightSelectionMatches } from '@codemirror/search';
   import { snippet } from '@codemirror/autocomplete';
+  import { keepScrollOnFocus } from '$lib/focusInPlace';
   import { blockPlacement } from '$lib/components/placement';
   import { folding } from '$lib/editor/folding';
   import { traceLinks, traceLinkAt, type TraceLink } from '$lib/editor/traceLinks';
@@ -124,7 +127,6 @@
   let view: EditorView | null = null;
 
   /** On a Mac, ⌃-click is a right-click: WebKit opens the menu for it. */
-  const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
 
   /** Marks transactions that bring in text changed elsewhere (not to be echoed back). */
   const external = Annotation.define<boolean>();
@@ -373,13 +375,7 @@
         bracketMatching(),
         linkField,
         linkHover,
-        keymap.of([
-          indentWithTab,
-          ...historyKeymap,
-          // ⌘/ belongs to the app (focus the file search), not to comment toggling;
-          // ⌘I to the toolbox (Inspect), not to selecting the enclosing syntax node.
-          ...defaultKeymap.filter((b) => b.key !== 'Mod-/' && b.key !== 'Mod-i'),
-        ]),
+        keymap.of(TEXT_KEYS),
         ...slots(),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) {
@@ -515,6 +511,7 @@
 
   onMount(() => {
     view = new EditorView({ parent: host, state: createState(text) });
+    keepScrollOnFocus(view);
     pendingFolds = folds ?? null;
     shownTab = tabId;
     lastText = text;
@@ -904,7 +901,7 @@
   }
   :global(:root[data-theme="light"]) .code-editor { background: rgba(0, 0, 0, 0.03); }
   /* On a scheme background (lib/notesTheme) the editor shows that colour as
-     it is: no tint over it, and no band behind the line numbers. */
+     it is: no tint over it, and behind the line numbers the same colour. */
   :global(:root[data-notes-bg="scheme"]) .code-editor { background: transparent; }
 
   /* The notes content's colours and code font (lib/notesTheme); the fallbacks
@@ -930,21 +927,17 @@
     background: var(--content-selection, color-mix(in srgb, var(--accent, #007aff) 30%, transparent)) !important;
   }
 
-  /* The line-number gutter, as before: a darker band that stays put. */
+  /* The line-number gutter stays put and dims the text scrolled under it
+     (--line-numbers-bg, app.css), with a thin line at its side. */
   .code-editor :global(.cm-gutters) {
-    background: rgba(0, 0, 0, 0.50);
+    background: var(--line-numbers-bg);
     border-right: none;
-    box-shadow: 1px 0 0 rgba(255, 255, 255, 0.06);
+    box-shadow: 1px 0 0 var(--border-divider);
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
   }
-  :global(:root[data-theme="light"]) .code-editor :global(.cm-gutters) {
-    background: rgba(0, 0, 0, 0.06);
-    box-shadow: 1px 0 0 rgba(0, 0, 0, 0.08);
-  }
   :global(:root[data-notes-bg="scheme"]) .code-editor :global(.cm-gutters) {
-    background: transparent;
-    box-shadow: 1px 0 0 var(--border-divider);
+    background: var(--content-line-numbers);
   }
   .code-editor :global(.cm-lineNumbers .cm-gutterElement) {
     min-width: 20px;

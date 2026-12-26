@@ -44,6 +44,8 @@ import {
   splitPane,
   type Tree,
 } from '@krosis/theme-kit';
+import { againTitle, readSession, saveSession, type TabSession, uniqueTitle } from '$sessions/tabInfo';
+import { fileKinds } from './fileKind.svelte';
 import { isWorkbook } from './preview';
 import { readBook, readView, type TableView } from './table/model';
 import type { BookView } from './table/sheet';
@@ -63,7 +65,13 @@ export interface Tab {
   table?: TableView;
   /** An Excel file: its sheet shown, and each sheet's view. */
   book?: BookView;
+  /** Not a file: a terminal, a host's files, a database or a replay. Its `path` is then
+   *  `session:<id>`, which no file has, and nothing about files applies to it. */
+  session?: TabSession;
 }
+
+/** A tab that shows a file, an untitled document or a tool, not a session. */
+export const isFileTab = (t: Tab): boolean => !t.session;
 
 /** A pane as the app reads it: a live view of the model's pane. */
 export interface Pane {
@@ -88,13 +96,28 @@ function uid(prefix: string): string {
 /** An Excel file has no text to show: it is always its table. */
 const modeFor = (path: string, mode: TabMode): TabMode => (isWorkbook(path) ? 'preview' : mode);
 
+/** A file's tab. A SQLite file's is a database tab, a session with no host (docs/one-app/PLAN.md §9);
+ *  one that turns out to be something else is shown as a file after all (`showAsFile`). */
 function newTab(path: string, mode: TabMode = 'source'): Tab {
+  if (fileKinds.of(path) === 'database') return newSessionTab({ kind: 'database', target: null, title: baseName(path), file: path });
   return { id: uid('tab'), path, mode: modeFor(path, mode) };
 }
 
-/** A tab as it is saved. Plain strings are an older form. */
+const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/** Whether `t` shows this file the way `tab` would. */
+const shows = (tab: Tab, path: string) => (t: Tab) => (tab.session ? t.session?.file === path : t.path === path && t.mode === tab.mode);
+
+function newSessionTab(session: TabSession): Tab {
+  const id = uid('tab');
+  return { id, path: `session:${id}`, mode: 'source', session };
+}
+
+/** A tab as it is saved. Plain strings are an older form. A session has no path, so a Kairo from
+ *  before the sessions leaves it out and keeps the files. */
 export interface SavedTab {
-  path: string;
+  path?: string;
+  session?: TabSession;
   mode?: TabMode;
   pinned?: boolean;
   folds?: number[];
@@ -113,7 +136,13 @@ export interface LegacySnapshot {
 
 function loadTab(t: SavedTab | string): Tab | null {
   if (typeof t === 'string') return t ? newTab(t) : null;
+  if (t?.session) {
+    const session = readSession(t.session);
+    return session && { ...newSessionTab(session), ...(t.pinned ? { pinned: true } : {}) };
+  }
   if (!t || typeof t.path !== 'string' || !t.path) return null;
+  const opened = newTab(t.path);
+  if (opened.session) return { ...opened, ...(t.pinned ? { pinned: true } : {}) };
   const folds = Array.isArray(t.folds) ? t.folds.filter((n) => Number.isInteger(n) && n > 0) : [];
   const table = readView(t.table);
   const book = readBook(t.book);
@@ -128,8 +157,12 @@ function loadTab(t: SavedTab | string): Tab | null {
   };
 }
 
-/** Untitled documents and tool tabs (kairo:…) live only in memory: they are not saved. */
+/** Untitled documents, tool tabs (kairo:…) and replays live only in memory: they are not saved. */
 function saveTab(t: Tab): SavedTab | null {
+  if (t.session) {
+    const session = saveSession(t.session);
+    return session && { session, ...(t.pinned ? { pinned: true } : {}) };
+  }
   if (t.path.startsWith('untitled:') || t.path.startsWith('kairo:')) return null;
   return {
     path: t.path,
@@ -204,8 +237,26 @@ class LayoutStore {
     return this.m.panes[id] ? this.view(id) : undefined;
   }
 
+  /** The file (or untitled document, or tool) a pane shows; null for a session. */
   activePath(pane: Pane): string | null {
-    return pane.tabs.find((t) => t.id === pane.activeTabId)?.path ?? null;
+    const t = pane.tabs.find((x) => x.id === pane.activeTabId);
+    return t && isFileTab(t) ? t.path : null;
+  }
+
+  /** The focused pane's tab. */
+  get activeTab(): Tab | null {
+    const p = this.activePane;
+    return p.tabs.find((t) => t.id === p.activeTabId) ?? null;
+  }
+
+  /** Every tab that is not a session, in every pane. */
+  get fileTabs(): Tab[] {
+    return this.panes.flatMap((p) => p.tabs.filter(isFileTab));
+  }
+
+  /** Every session's tab, in every pane. */
+  get sessionTabs(): (Tab & { session: TabSession })[] {
+    return this.panes.flatMap((p) => p.tabs.filter((t): t is Tab & { session: TabSession } => !!t.session));
   }
 
   /** Path of the active tab in the focused pane (for the tree's highlight, etc.). */
@@ -238,8 +289,44 @@ class LayoutStore {
   // ── Opening ──────────────────────────────────────────────────────────────
   /** Open a file in the focused pane (or show its tab there, if it is open there already). */
   openFile(path: string, mode: TabMode = 'source'): void {
+    const tab = this.freshFile(path, mode);
+    openTab(this.m, tab, { match: shows(tab, path) });
+  }
+
+  /** Open a session: a tab of a pane (the focused one, unless told) at a slot, or a new pane
+   *  beside it. Its name is made unique among the sessions. Returns the tab's id. */
+  openSession(session: TabSession, where: { pane?: string; index?: number; side?: Side; focus?: boolean } = {}): string {
+    const tab = this.freshSession(session);
+    const pane = where.pane && this.m.panes[where.pane] ? where.pane : this.m.focus;
+    if (where.side) openTabBeside(this.m, tab, pane, where.side, { focus: where.focus });
+    else openTab(this.m, tab, { pane, index: where.index, focus: where.focus });
+    return tab.id;
+  }
+
+  /** A file's tab, a database's with a name no other session has. */
+  private freshFile(path: string, mode: TabMode = 'source'): Tab {
     const tab = newTab(path, mode);
-    openTab(this.m, tab, { match: (t) => t.path === path && t.mode === tab.mode });
+    return tab.session ? this.freshSession(tab.session) : tab;
+  }
+
+  /** A tab opened as a database whose file is none: the file as it is, in the tab's place. */
+  showAsFile(tabId: string): void {
+    const at = findTab(this.m, (t) => t.id === tabId);
+    const pane = at && this.m.panes[at.paneId];
+    if (!pane || !at.tab.session?.file) return;
+    const tab: Tab = { id: uid('tab'), path: at.tab.session.file, mode: 'source', ...(at.tab.pinned ? { pinned: true } : {}) };
+    pane.tabs = pane.tabs.map((t) => (t.id === tabId ? tab : t));
+    if (pane.activeId === tabId) pane.activeId = tab.id;
+  }
+
+  private freshSession(session: TabSession): Tab {
+    return newSessionTab({ ...session, title: uniqueTitle(session.title, this.sessionTabs.map((t) => t.session.title)) });
+  }
+
+  /** A session's tab takes another name (a shell's own, once it has started). */
+  setSessionTitle(tabId: string, title: string): void {
+    const s = this.tabById(tabId)?.session;
+    if (s && s.title !== title) s.title = title;
   }
 
   /**
@@ -267,23 +354,33 @@ class LayoutStore {
    * the new document is what you work on next.
    */
   openBeside(path: string): void {
+    const { pane, side } = this.beside();
+    if (side) openTabBeside(this.m, this.freshFile(path), pane, side);
+    else openTab(this.m, this.freshFile(path), { pane });
+  }
+
+  /** Where something opened beside the focused pane goes, as `openSession` takes it. */
+  beside(): { pane: string; side?: Side } {
     const focus = this.m.focus;
     const right = neighbour(this.m.tree, focus, 'right');
-    if (right) { openTab(this.m, newTab(path), { pane: right }); return; }
-    if (this.canSplit(focus, 'right')) { openTabBeside(this.m, newTab(path), focus, 'right'); return; }
-    openTab(this.m, newTab(path), { pane: neighbour(this.m.tree, focus, 'left') ?? focus });
+    if (right) return { pane: right };
+    if (this.canSplit(focus, 'right')) return { pane: focus, side: 'right' };
+    return { pane: neighbour(this.m.tree, focus, 'left') ?? focus };
   }
 
   /**
    * ⌘\ (and ⌘⇧\ below): a new pane beside the focused one, holding a second view of its
-   * document (VS Code's split); empty when the focused pane shows nothing.
+   * document (VS Code's split); empty when the focused pane shows nothing. A session cannot be
+   * shown twice: its tab moves there, or, alone in its pane, its host is opened again.
    */
   split(side: Side = 'right'): void {
     const at = this.m.focus;
-    if (!this.canSplit(at, side)) return;
     const p = this.m.panes[at];
     const active = p?.tabs.find((t) => t.id === p.activeId);
-    if (active) openTabBeside(this.m, newTab(active.path, active.mode), at, side);
+    if (active?.session && p.tabs.length > 1) return this.moveTabToNewPane(at, active.id, side);
+    if (!this.canSplit(at, side)) return;
+    if (active?.session) this.openSession({ ...active.session, title: againTitle(active.session) }, { pane: at, side });
+    else if (active) openTabBeside(this.m, newTab(active.path, active.mode), at, side);
     else this.addEmptyPane(at, side);
   }
 
@@ -297,12 +394,8 @@ class LayoutStore {
    *  slot (`at`), else the focused pane's end. A document already open there the same way is
    *  shown instead of opened twice. That pane gets the focus. */
   receiveTab(path: string, mode: TabMode, at: { paneId: string; index?: number } | null): void {
-    const tab = newTab(path, mode);
-    openTab(this.m, tab, {
-      pane: at?.paneId,
-      index: at?.index,
-      match: (t) => t.path === path && t.mode === tab.mode,
-    });
+    const tab = this.freshFile(path, mode);
+    openTab(this.m, tab, { pane: at?.paneId, index: at?.index, match: shows(tab, path) });
   }
 
   // ── Focus and selection ──────────────────────────────────────────────────
@@ -314,7 +407,7 @@ class LayoutStore {
     activateTab(this.m, tabId);
   }
 
-  /** ⌘1–4: the pane at that place in reading order (the first four; more panes are reached with
+  /** ⌃⌘1–4: the pane at that place in reading order (the first four; more panes are reached with
    *  ⌘⌥ arrows or a click). */
   focusPaneAt(n: number): boolean {
     const id = paneOrder(this.m)[n];
@@ -355,7 +448,8 @@ class LayoutStore {
   /** Close every tab of a deleted path (or under it, for a folder), with no reopen record. */
   closePath(path: string, isDir = false): void {
     const prefix = path + '/';
-    removeTabsWhere(this.m, (t) => t.path === path || (isDir && t.path.startsWith(prefix)));
+    const gone = (p: string) => p === path || (isDir && p.startsWith(prefix));
+    removeTabsWhere(this.m, (t) => gone(t.session?.file ?? t.path));
   }
 
   // ── Moving ───────────────────────────────────────────────────────────────
@@ -375,11 +469,14 @@ class LayoutStore {
     splitOutTab(this.m, tabId, at, side);
   }
 
-  /** A second view of a tab's document in a new pane beside it. */
+  /** A second view of a tab's document in a new pane beside it; for a session, its host again. */
   duplicateToNewPane(paneId: string, tabId: string, side: Side = 'right'): void {
     const tab = this.tabById(tabId);
     if (!tab || !this.canSplit(paneId, side)) return;
-    duplicateTab(this.m, tabId, newTab(tab.path, tab.mode), side);
+    const again = tab.session
+      ? this.freshSession({ ...tab.session, title: againTitle(tab.session) })
+      : newTab(tab.path, tab.mode);
+    duplicateTab(this.m, tabId, again, side);
   }
 
   // ── Layouts ──────────────────────────────────────────────────────────────
@@ -408,6 +505,12 @@ class LayoutStore {
   renamePath(oldPath: string, newPath: string): void {
     const prefix = oldPath + '/';
     mapTabs(this.m, (t) => {
+      const file = t.session?.file;
+      if (t.session && file && (file === oldPath || file.startsWith(prefix))) {
+        const now = newPath + file.slice(oldPath.length);
+        t.session = { ...t.session, file: now, title: file === oldPath ? baseName(now) : t.session.title };
+        return t;
+      }
       if (t.path === oldPath) t.path = newPath;
       else if (t.path.startsWith(prefix)) t.path = newPath + t.path.slice(oldPath.length);
       t.mode = modeFor(t.path, t.mode);

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ssh-plan-remove"
+description = "Enables the ssh_plan_remove command without any pre-configured scope."
+commands.allow = ["ssh_plan_remove"]
+
+[[permission]]
+identifier = "deny-ssh-plan-remove"
+description = "Denies the ssh_plan_remove command without any pre-configured scope."
+commands.deny = ["ssh_plan_remove"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-conn-create"
+description = "Enables the conn_create command without any pre-configured scope."
+commands.allow = ["conn_create"]
+
+[[permission]]
+identifier = "deny-conn-create"
+description = "Denies the conn_create command without any pre-configured scope."
+commands.deny = ["conn_create"]

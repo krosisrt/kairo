@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-logs-hosts"
+description = "Enables the logs_hosts command without any pre-configured scope."
+commands.allow = ["logs_hosts"]
+
+[[permission]]
+identifier = "deny-logs-hosts"
+description = "Denies the logs_hosts command without any pre-configured scope."
+commands.deny = ["logs_hosts"]

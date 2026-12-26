@@ -1,0 +1,5 @@
+# Backups
+[[set.backup.rule]]
+name = "finished"
+pattern = "backup finished"
+style = { fg = "green", bold = true }

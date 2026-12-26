@@ -5,5 +5,18 @@
 <dict>
   <key>NSAppleEventsUsageDescription</key>
   <string>Kairo opens a new Terminal or iTerm2 window to run the text you choose with Tools › Run Selection in Terminal.</string>
+  <!-- macOS charges what a shell or ssh in a tab does to Kairo itself, as it does for Terminal. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Kairo connects to servers on your local network.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Kairo shows the folders you add, and a command in one of its terminals may read your Documents folder.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Kairo shows the folders you add, and a command in one of its terminals may read your Desktop folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Kairo shows the folders you add, and a command in one of its terminals may read your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Kairo shows the folders you add, and a command in one of its terminals may read a removable volume.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Kairo shows the folders you add, and a command in one of its terminals may read a network volume.</string>
 </dict>
 </plist>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-ended"
+description = "Enables the db_ended command without any pre-configured scope."
+commands.allow = ["db_ended"]
+
+[[permission]]
+identifier = "deny-db-ended"
+description = "Denies the db_ended command without any pre-configured scope."
+commands.deny = ["db_ended"]

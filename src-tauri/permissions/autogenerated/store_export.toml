@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-store-export"
+description = "Enables the store_export command without any pre-configured scope."
+commands.allow = ["store_export"]
+
+[[permission]]
+identifier = "deny-store-export"
+description = "Denies the store_export command without any pre-configured scope."
+commands.deny = ["store_export"]

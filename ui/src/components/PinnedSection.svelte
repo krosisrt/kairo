@@ -10,12 +10,13 @@
    * .tk-side-dropline).
    */
   import { onMount, untrack } from 'svelte';
-  import { Folder, FolderOpen } from 'lucide-svelte';
+  import { Folder, FolderOpen } from '$lib/icons';
   import { listInsertionIndex, type Box } from '@krosis/theme-kit';
   import { addDropZone, beginDrag, drag, type DragSource } from '@krosis/theme-kit/svelte';
   import { kindIcon, kindClass } from '$lib/fileKind.svelte';
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import { openWithDefaultApp, revealInFinder, type FileEntry } from '$lib/tauri';
+  import { REVEAL } from '$lib/shortcuts';
   import { childrenOf, pinAt, pinKind, sharedNames, unpin } from '$lib/pins';
   import { addFoldPart, closeUnder, foldEntries, foldersUnder, withAll } from '$lib/sidebarFold';
 
@@ -167,7 +168,7 @@
         ? [
             ...folderFold(path),
             'separator',
-            { label: 'Reveal in Finder', action: () => quiet(revealInFinder(path)) },
+            { label: REVEAL, action: () => quiet(revealInFinder(path)) },
             'separator',
             { label: 'Copy Path', action: () => onCopyPath(path) },
             'separator',
@@ -176,7 +177,7 @@
         : [
             { label: 'Open', action: () => onOpen(path) },
             { label: 'Open with Default App', action: () => quiet(openWithDefaultApp(path)) },
-            { label: 'Reveal in Finder', action: () => quiet(revealInFinder(path)) },
+            { label: REVEAL, action: () => quiet(revealInFinder(path)) },
             'separator',
             { label: 'Copy Path', action: () => onCopyPath(path) },
             'separator',

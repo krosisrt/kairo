@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { X } from 'lucide-svelte';
+  import { label as keyLabel } from '$lib/shortcuts';
+  import { X } from '$lib/icons';
   import Checkbox from './Checkbox.svelte';
   import RuleRow from './RuleRow.svelte';
   import type { AppSettings, HighlightRule } from '$lib/settings';
@@ -94,7 +95,7 @@
       </label>
       <label class="toggle-item">
         <Checkbox bind:checked={draft.onTheFlyHighlight} label="On-the-fly highlight" />
-        <span>On-the-fly highlight (⌥Space)</span>
+        <span>On-the-fly highlight ({keyLabel('pinHighlight')})</span>
       </label>
     </div>
     <div class="ref-row">

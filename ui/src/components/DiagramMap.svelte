@@ -1,5 +1,6 @@
 <script lang="ts">
   import { prefixSvgIds } from '$lib/svgIds';
+  import Sealed from '$lib/sealed/Sealed.svelte';
   /**
    * Thumbnail navigator for a diagram preview — the diagram's counterpart to the
    * source view's Minimap. Draws the whole SVG scaled into the rail with the
@@ -21,6 +22,14 @@
   // The preview shows the same SVG: this copy needs ids of its own. Re-parsing
   // and re-serializing sanitized markup can change it, so it is sanitized again.
   const thumbSvg = $derived(sanitize(prefixSvgIds(svg, 'dmap-')));
+
+  /** Its frame does not grow with what it holds: the drawing's own shape gives the height. */
+  const shape = $derived.by(() => {
+    const open = svg.match(/<svg\b[^>]*>/i)?.[0] ?? '';
+    const box = open.match(/viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i)
+      ?? open.match(/\swidth="([\d.]+)(?:px)?"[^>]*\sheight="([\d.]+)(?:px)?"/i);
+    return box && Number(box[1]) > 0 && Number(box[2]) > 0 ? `${box[1]} / ${box[2]}` : '1';
+  });
 
   let thumbEl = $state<HTMLDivElement | undefined>();
   /** Viewport rectangle in thumbnail-percentage coordinates. */
@@ -95,8 +104,7 @@
     onpointermove={onPointerMove}
     onclick={(e) => e.preventDefault()}
   >
-    <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-    {@html thumbSvg}
+    <div class="thumb-frame" style="aspect-ratio: {shape}"><Sealed label="Diagram map" cls="dmap-inner" html={thumbSvg} /></div>
     {#if scrollable}
       <div
         class="dmap-viewport"
@@ -130,12 +138,8 @@
     cursor: crosshair;
     touch-action: none;
   }
-  .dmap-thumb :global(svg) {
-    display: block;
-    width: 100%;
-    height: auto;
-    pointer-events: none;
-  }
+  /* No pointer in the drawing: it is a map, and pressing it pans. */
+  .thumb-frame { display: flex; width: 100%; pointer-events: none; }
 
   .dmap-viewport {
     position: absolute;

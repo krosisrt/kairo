@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drawing-done"
+description = "Enables the drawing_done command without any pre-configured scope."
+commands.allow = ["drawing_done"]
+
+[[permission]]
+identifier = "deny-drawing-done"
+description = "Denies the drawing_done command without any pre-configured scope."
+commands.deny = ["drawing_done"]

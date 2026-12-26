@@ -4,8 +4,11 @@
  */
 import { documents, isUntitled } from './documents.svelte';
 import { dialog } from './dialog.svelte';
-import { layout, type Tab } from './layout.svelte';
-import { dropTabOutside, openMainWindow } from './tauri';
+import { isFileTab, layout, type Tab } from './layout.svelte';
+import { dropTabOutside, type HandedTab, openMainWindow, type QuitAnswer, type QuitAsk, type WindowWork } from './tauri';
+import { againTitle } from '$sessions/tabInfo';
+import { sessions as sessionLayer } from '$sessions/bridge.svelte';
+import { hasSession, tabs as sessions } from '$sessions/tabs.svelte';
 
 function baseName(path: string): string {
   return path.split('/').pop() ?? path;
@@ -64,39 +67,87 @@ export interface CloseOptions {
   autoSave?: boolean;
 }
 
+/** Unsaved, and to be asked about: auto-save takes the others along, but can't name a file for an untitled one. */
+const mustAsk = (dirty: string[], autoSave: boolean) => dirty.length > 0 && (!autoSave || dirty.some(isUntitled));
+
+/** Names of this window's documents that closing it asks about. */
+export function unsavedNames({ autoSave = false }: CloseOptions = {}): string[] {
+  const dirty = documents.dirtyPaths;
+  return mustAsk(dirty, autoSave) ? dirty.map(baseName) : [];
+}
+
+/** What to do with these unsaved documents; null: nothing, stay. `more` is said under it. */
+async function askSave(names: string[], more = ''): Promise<QuitAnswer | null> {
+  const one = names.length === 1;
+  const choice = await dialog.choose(
+    one ? `Save changes to “${names[0]}”?` : `Save changes to ${names.length} documents?`,
+    [
+      { label: 'Cancel', value: 'cancel', cancel: true },
+      { label: 'Don’t Save', value: 'discard', danger: true },
+      { label: one ? 'Save' : 'Save All', value: 'save', primary: true },
+    ],
+    (one ? '' : names.join('\n') + '\n\n') + 'Your changes will be lost if you don’t save them.' + more,
+  );
+  return choice === 'save' || choice === 'discard' ? choice : null;
+}
+
+/** Save or give up the edits. False: one could not be saved, or its question was cancelled. */
+async function settle(dirty: string[], answer: QuitAnswer, autoSave: boolean): Promise<boolean> {
+  if (answer === 'discard' && mustAsk(dirty, autoSave)) {
+    dirty.forEach((p) => documents.revert(p));
+    return true;
+  }
+  for (const p of dirty) {
+    if (!(await saveDocument(p))) return false;
+  }
+  return true;
+}
+
 /**
  * Before documents lose their last editable view: save or ask about the ones
  * with unsaved edits. Resolves false if the close should not go ahead.
  */
 export async function confirmDiscard(paths: Iterable<string>, { autoSave = false }: CloseOptions = {}): Promise<boolean> {
   const dirty = [...new Set(paths)].filter((p) => documents.isDirty(p));
-  if (!dirty.length) return true;
-  // Auto-save can't name a file for an untitled document: ask about those.
-  if (autoSave && dirty.every((p) => !isUntitled(p))) {
-    for (const p of dirty) {
-      if (!(await saveDocument(p))) return false;
-    }
-    return true;
-  }
-  const one = dirty.length === 1;
-  const choice = await dialog.choose(
-    one ? `Save changes to “${baseName(dirty[0])}”?` : `Save changes to ${dirty.length} documents?`,
-    [
-      { label: 'Cancel', value: 'cancel', cancel: true },
-      { label: 'Don’t Save', value: 'discard', danger: true },
-      { label: one ? 'Save' : 'Save All', value: 'save', primary: true },
-    ],
-    (one ? '' : dirty.map(baseName).join('\n') + '\n\n') + 'Your changes will be lost if you don’t save them.',
-  );
-  if (choice === 'discard') {
-    dirty.forEach((p) => documents.revert(p));
-    return true;
-  }
-  if (choice !== 'save') return false;
-  for (const p of dirty) {
-    if (!(await saveDocument(p))) return false;
-  }
-  return true;
+  const answer = mustAsk(dirty, autoSave) ? await askSave(dirty.map(baseName)) : 'save';
+  return !!answer && settle(dirty, answer, autoSave);
+}
+
+const LEAVING = {
+  quit: { ask: 'Quit Kairo', also: 'Quitting', ok: 'Quit' },
+  restart: { ask: 'Restart Kairo', also: 'Restarting', ok: 'Restart' },
+  window: { ask: 'Close this window', also: 'Closing the window', ok: 'Close' },
+};
+
+/**
+ * The one question before a window or the app goes: about unsaved documents, with the terminals that
+ * end named under it, or about the terminals alone. One terminal closes as asked; several ask (owner,
+ * 2026-11-30, SKEIN-9), and so does a change in a database that waits for Commit.
+ */
+async function askLeaving(how: keyof typeof LEAVING, { files, terminals, changes }: WindowWork): Promise<QuitAnswer | null> {
+  const w = LEAVING[how];
+  const n = terminals.length;
+  const list = terminals.join(', ');
+  const ends = n ? `${w.also} also ends ${n === 1 ? 'a terminal' : `${n} terminals`}: ${list}.` : '';
+  const waits = changes.length ? `A change that waits for Commit is rolled back: ${changes.join(', ')}.` : '';
+  if (files.length) return askSave(files, [waits, ends].map((t) => t && `\n\n${t}`).join(''));
+  if (waits) return (await dialog.confirm(`${w.ask} without Commit?`, { okLabel: w.ok, danger: true, detail: [waits, ends].filter(Boolean).join('\n\n') })) ? 'save' : null;
+  if (n < 2) return 'save';
+  return (await dialog.confirm(`${w.ask} and its ${n} terminals?`, { okLabel: w.ok, danger: true, detail: list })) ? 'save' : null;
+}
+
+/** Before this window closes. False: it stays. */
+export async function confirmClose({ terminals, changes }: Omit<WindowWork, 'files'>, opts: CloseOptions = {}): Promise<boolean> {
+  const answer = await askLeaving('window', { files: unsavedNames(opts), terminals, changes });
+  return !!answer && settle(documents.dirtyPaths, answer, !!opts.autoSave);
+}
+
+/** Quit, or the restart into an update, has come to this window: the answer it goes by, or null to stay. */
+export async function answerQuit(ask: QuitAsk, opts: CloseOptions = {}): Promise<QuitAnswer | null> {
+  // The backend knows of this window's edits a moment later than the window does.
+  const files = ask.files.length ? ask.files : unsavedNames(opts);
+  const answer = ask.answer ?? (await askLeaving(ask.restart ? 'restart' : 'quit', { ...ask, files }));
+  return answer && (await settle(documents.dirtyPaths, answer, !!opts.autoSave)) ? answer : null;
 }
 
 /**
@@ -106,12 +157,10 @@ export async function confirmDiscard(paths: Iterable<string>, { autoSave = false
 function orphanedBy(closing: Tab[]): string[] {
   const ids = new Set(closing.map((t) => t.id));
   const stillOpen = new Set<string>();
-  for (const pane of layout.panes) {
-    for (const t of pane.tabs) {
-      if (!ids.has(t.id) && t.mode === 'source') stillOpen.add(t.path);
-    }
+  for (const t of layout.fileTabs) {
+    if (!ids.has(t.id) && t.mode === 'source') stillOpen.add(t.path);
   }
-  return closing.filter((t) => t.mode === 'source' && !stillOpen.has(t.path)).map((t) => t.path);
+  return closing.filter((t) => isFileTab(t) && t.mode === 'source' && !stillOpen.has(t.path)).map((t) => t.path);
 }
 
 /** Close a tab, first offering to save its unsaved edits if it's the last view of them. */
@@ -129,13 +178,16 @@ export async function closeTabs(paneId: string, tabIds: string[], opts: CloseOpt
   const ids = new Set(tabIds);
   const closing = pane.tabs.filter((t) => ids.has(t.id));
   if (!closing.length) return;
+  // One terminal closes as asked; several connected ones at once ask (owner, 2026-11-30, SKEIN-9).
+  const live = sessions.live(tabIds);
+  if (live.length > 1 && !(await dialog.confirm(`Close ${live.length} terminals?`, { okLabel: 'Close', danger: true, detail: live.map((t) => t.title).join(', ') }))) return;
   if (!(await confirmDiscard(orphanedBy(closing), opts))) return;
   layout.closeTabs(paneId, closing.map((t) => t.id));
 }
 
-/** A tab with a file behind it: an untitled document or a tool has none to open elsewhere. */
-function onDisk(path: string): boolean {
-  return !path.startsWith('untitled:') && !path.startsWith('kairo:');
+/** A tab with a file behind it: an untitled document, a tool or a session has none to open elsewhere. */
+function onDisk({ path, session }: Tab): boolean {
+  return !session && !path.startsWith('untitled:') && !path.startsWith('kairo:');
 }
 
 /**
@@ -159,12 +211,29 @@ async function savedForAnotherWindow(path: string, opts: CloseOptions): Promise<
   return saveDocument(path);
 }
 
+/** A terminal can go to another window; a host's files, a query and a replay stay in theirs. */
+export const canLeave = (tab: Tab): boolean => (tab.session ? hasSession(tab.session.kind) : onDisk(tab));
+
+/**
+ * A terminal goes to another window, through `send`. Connected, it goes on there with its screen
+ * (`handOver` in sessions/Sessions.svelte); not connected, its tab opens there.
+ */
+async function moveSession(tab: Tab, send: (t: HandedTab) => Promise<unknown>): Promise<void> {
+  if (!tab.session || !canLeave(tab)) return;
+  const state = sessions.byId(tab.id)?.state;
+  if (state === 'starting') throw 'It is still connecting.';
+  if (state === 'running') return sessionLayer.ui?.handOver(tab.id, send);
+  await send({ kind: 'session', session: tab.session });
+  layout.detachTab('', tab.id);
+}
+
 /** Move a tab into a new window: it leaves this one (not as a closed tab). */
 export async function moveTabToNewWindow(paneId: string, tabId: string, opts: CloseOptions = {}): Promise<void> {
   const tab = layout.paneById(paneId)?.tabs.find((t) => t.id === tabId);
-  if (!tab || !onDisk(tab.path)) return;
+  if (tab?.session) return moveSession(tab, openMainWindow);
+  if (!tab || !onDisk(tab)) return;
   if (!(await savedForAnotherWindow(tab.path, opts))) return;
-  await openMainWindow({ path: tab.path, mode: tab.mode });
+  await openMainWindow({ kind: 'file', path: tab.path, mode: tab.mode });
   layout.detachTab(paneId, tabId);
 }
 
@@ -175,7 +244,8 @@ export async function moveTabToNewWindow(paneId: string, tabId: string, opts: Cl
  */
 export async function copyTabToNewWindow(paneId: string, tabId: string, opts: CloseOptions = {}): Promise<void> {
   const tab = layout.paneById(paneId)?.tabs.find((t) => t.id === tabId);
-  if (!tab || !onDisk(tab.path)) return;
+  if (tab?.session) return openMainWindow({ kind: 'session', session: { ...tab.session, title: againTitle(tab.session) } });
+  if (!tab || !onDisk(tab)) return;
   if (documents.isDirty(tab.path)) {
     const choice = opts.autoSave ? 'save' : await dialog.choose(
       `Save “${baseName(tab.path)}” before copying it to a new window?`,
@@ -189,7 +259,7 @@ export async function copyTabToNewWindow(paneId: string, tabId: string, opts: Cl
     if (choice !== 'save' && choice !== 'saved') return;
     if (choice === 'save' && !(await saveDocument(tab.path))) return;
   }
-  await openMainWindow({ path: tab.path, mode: tab.mode });
+  await openMainWindow({ kind: 'file', path: tab.path, mode: tab.mode });
 }
 
 /**
@@ -199,9 +269,10 @@ export async function copyTabToNewWindow(paneId: string, tabId: string, opts: Cl
  */
 export async function dropTabOutsideWindow(paneId: string, tabId: string, x: number, y: number, opts: CloseOptions = {}): Promise<void> {
   const tab = layout.paneById(paneId)?.tabs.find((t) => t.id === tabId);
-  if (!tab || !onDisk(tab.path)) return;
+  if (tab?.session) return moveSession(tab, (t) => dropTabOutside(t, x, y));
+  if (!tab || !onDisk(tab)) return;
   if (!(await savedForAnotherWindow(tab.path, opts))) return;
-  await dropTabOutside({ path: tab.path, mode: tab.mode }, x, y);
+  await dropTabOutside({ kind: 'file', path: tab.path, mode: tab.mode }, x, y);
   layout.detachTab(paneId, tabId);
 }
 

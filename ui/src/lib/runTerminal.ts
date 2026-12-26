@@ -1,17 +1,17 @@
-import type { SkeinState, SkeinTarget } from './tauri';
+import type { RunPlace } from './tauri';
 import { commandsOf } from './runBlocks';
 
 /**
- * Tools › Run Selection in Terminal: what runs, as the page decides it. The
- * terminal itself is started by the app (src-tauri/src/terminal.rs).
+ * Tools › Run Selection in Terminal: what runs, as the page decides it. Where,
+ * and whether the user is asked first, is src-tauri/src/terminal.rs.
  */
 export const TERMINAL_NAMES: Record<string, string> = {
+  app: 'Kairo',
   terminal: 'Terminal',
   iterm: 'iTerm2',
   ghostty: 'Ghostty',
   wezterm: 'WezTerm',
   kitty: 'kitty',
-  skein: 'Skein',
 };
 
 /**
@@ -33,55 +33,39 @@ export function textToRun(sel: { text: string; line: { text: string } } | null):
   return commandsOf({ lang: 'console', text: lines.join('\n') });
 }
 
-/** A place in Skein to run in, as the Run in Skein menus list it. */
-export interface SkeinChoice {
+/** A place in this app to run in, as the Run In menus list it. */
+export interface RunChoice {
   label: string;
-  /** Quieter, beside it: the host or group. */
+  /** Quieter, beside it: the host or folder. */
   description?: string;
   kind: 'local' | 'host' | 'tab';
-  target: SkeinTarget;
+  place: RunPlace;
 }
 
-/**
- * Where Skein can run the text: a new local tab, a new tab on each of its
- * hosts, then its open tabs. Skein asks the user before an open tab or a host.
- */
-export function skeinChoices(state: SkeinState): SkeinChoice[] {
-  const hostName = new Map(state.hosts.map((h) => [h.alias, h.label || h.alias]));
-  const out: SkeinChoice[] = [{ label: 'New Local Tab', kind: 'local', target: { tab: 'new' } }];
-  for (const h of state.hosts) {
+export interface RunHost { alias: string; title?: string | null; group?: string | null }
+/** An open terminal; `host` null is a shell of this computer. */
+export interface RunTab { id: string; title: string; host: string | null }
+
+/** Where the text can run: a new local tab, a new tab on each host, then the open tabs. The app
+ *  asks the user before an open tab or a host. */
+export function runChoices(hosts: readonly RunHost[], tabs: readonly RunTab[]): RunChoice[] {
+  const names = new Map(hosts.map((h) => [h.alias, h.title || h.alias]));
+  const out: RunChoice[] = [{ label: 'New Local Tab', kind: 'local', place: { tab: 'new' } }];
+  for (const h of hosts) {
     out.push({
-      label: `New Tab on ${h.label || h.alias}`,
-      description: [h.group, h.label && h.label !== h.alias ? h.alias : null].filter(Boolean).join(' · ') || undefined,
+      label: `New Tab on ${h.title || h.alias}`,
+      description: [h.group, h.title && h.title !== h.alias ? h.alias : null].filter(Boolean).join(' · ') || undefined,
       kind: 'host',
-      target: { tab: 'new', host: h.alias },
+      place: { tab: 'new', host: h.alias },
     });
   }
-  for (const t of state.tabs) {
+  for (const t of tabs) {
     out.push({
       label: t.title || `Tab ${t.id}`,
-      description: t.host ? hostName.get(t.host) ?? t.host : 'local',
+      description: t.host ? names.get(t.host) ?? t.host : 'local',
       kind: 'tab',
-      target: { tab: t.id },
+      place: { tab: t.id },
     });
   }
   return out;
-}
-
-/**
- * Open Skein, then run: wait for `skein list` to say Skein is running. Asks
- * every `everyMs` until `timeoutMs` has passed. A list that fails or doesn't
- * answer counts as not running yet. Null when Skein never came up.
- */
-export async function waitForSkein(
-  list: () => Promise<SkeinState>,
-  { timeoutMs = 20_000, everyMs = 500, now = Date.now, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) } = {},
-): Promise<SkeinState | null> {
-  const end = now() + timeoutMs;
-  for (;;) {
-    const s = await list().catch(() => null);
-    if (s?.running) return s;
-    if (now() + everyMs > end) return null;
-    await sleep(everyMs);
-  }
 }

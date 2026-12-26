@@ -48,6 +48,7 @@ macro_rules! say_err {
 }
 
 pub mod config;
+pub mod database_file;
 pub mod db;
 pub mod exclude;
 pub mod file_utils;

@@ -43,6 +43,10 @@ export function dropTab(tabId: string, fromPane: string, hit: Hit): void {
   else layout.moveTabToNewPane(fromPane, tabId, hit.zone, hit.paneId);
 }
 
+/** The panel of a host's files at this place, if one is on top there: what is dropped on it from
+ *  Finder is uploaded by it (FilesPanel), and is not for the window to open. */
+export const uploadsAt = (x: number, y: number): Element | null => document.elementFromPoint(x, y)?.closest('[data-uploads]') ?? null;
+
 /** Files from Finder over `hit`: a pane takes them; an edge makes a new pane for them. */
 export function checkFileDrop(hit: Hit): Verdict {
   if (!isSide(hit.zone)) return { ok: true };

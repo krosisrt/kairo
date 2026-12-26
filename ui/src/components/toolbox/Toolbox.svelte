@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { X } from 'lucide-svelte';
+  import { keysOf, label as keyLabel } from '$lib/shortcuts';
+  import { X } from '$lib/icons';
   /**
    * The toolbox in one editor panel: Inspect (a popover on the value at the
    * cursor), Transform (replace the selection, one undo step), Convert (a new
@@ -236,7 +237,7 @@
   async function afterReplace(message: string, toolId?: string, inspectorId?: string) {
     const ed = editor();
     if (!ed) return;
-    const undo: ToastAction = { label: 'Undo ⌘Z', run: () => { ed.undo(); toast = null; } };
+    const undo: ToastAction = { label: `Undo ${keyLabel('undo')}`, run: () => { ed.undo(); toast = null; } };
     showToast(message, [undo]);
     if (!toolId || !inspectorId) return;
     const tool = toolById(toolId);
@@ -251,7 +252,7 @@
         // Worked out again on the text as it is now.
         const fresh = await editsForAll(ed.docText(), ins, tool, ctx());
         if (fresh.length && ed.applyEdits(fresh)) {
-          showToast(`Replaced ${fresh.length} more ${fresh.length === 1 ? 'value' : 'values'}`, [{ label: 'Undo ⌘Z', run: () => { ed.undo(); toast = null; } }]);
+          showToast(`Replaced ${fresh.length} more ${fresh.length === 1 ? 'value' : 'values'}`, [{ label: `Undo ${keyLabel('undo')}`, run: () => { ed.undo(); toast = null; } }]);
         }
       },
     }], 10000);
@@ -462,7 +463,7 @@
       action: () => toolHost.updateSettings?.({ valueHints: mode }),
     });
     return [
-      { label: 'Inspect', accelerator: 'CmdOrCtrl+I', enabled: hasValue, action: () => inspect() },
+      { label: 'Inspect', accelerator: keysOf('inspect'), enabled: hasValue, action: () => inspect() },
       {
         label: readOnly ? 'Transform and Copy' : 'Transform',
         submenu: [
@@ -510,7 +511,7 @@
         submenu: [hint('off', 'Off'), hint('logs', 'In Log Files'), hint('everywhere', 'Everywhere')],
       },
       { label: showInvisibles ? 'Hide Invisible Characters' : 'Show Invisible Characters', action: toggleInvisibles },
-      { label: 'All Tools…', accelerator: 'CmdOrCtrl+Shift+P', action: openPalette },
+      { label: 'All Tools…', accelerator: keysOf('tools'), action: openPalette },
     ];
   }
 
