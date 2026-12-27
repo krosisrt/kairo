@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { marked, renderPieces, track } from './pieces';
+import { marked, renderPieces, track, withoutFrontMatter } from './pieces';
 import { Kept, byPiece, inSlices } from './slices';
 import { PieceView } from '../sealed/pieceView';
 
@@ -37,6 +37,29 @@ describe('renderPieces', () => {
   });
 
   it('lists the shell blocks', () => expect(renderPieces('```sh\nls\n```\n\n```js\nx\n```').shell).toEqual([{ lang: 'sh', text: 'ls' }]));
+
+  it('leaves front matter out, and only that', () => {
+    const html = (s: string) => renderPieces(s).pieces.join('');
+    for (const s of ['---\ntitle: x\ntags: [a]\n---\n\n# A\n', '\uFEFF---\r\n# a comment\r\ntitle: x\r\n---\r\n# A\r\n', '---\nlist:\n  - a\n\nb: 1\n...\n# A\n', '\uFEFF# A\n']) expect(html(s), s).toBe('<h1>A</h1>\n');
+    expect(html('---\ntitle: x\n---')).toBe('');
+    for (const s of ['---\n\nA rule, and text\n\n---\n', '---\nhttps://example.com\n---\n', 'x\n\n---\na: 1\n---\n', '---\na: never closed\n']) expect(withoutFrontMatter(s)).toBe(s);
+  });
+
+  it('gives each diagram its place, wherever its block stands', () => {
+    const place = (n: number) => `<div class="md-diagram" data-diagram="${n}"></div>`;
+    const { pieces, blocks } = renderPieces('1. a\n\n   ```mermaid\n   graph TD\n     A --> B\n   ```\n\n2. b\n\n> ```puml title="x"\n> A -> B\n> ```\n\n~~~Mermaid\npie\n~~~\n*after*');
+    const html = pieces.join('');
+    expect(blocks).toEqual([{ lang: 'mermaid', code: 'graph TD\n  A --> B' }, { lang: 'plantuml', code: 'A -> B' }, { lang: 'mermaid', code: 'pie' }]);
+    for (let i = 0; i < 3; i++) expect(html).toContain(place(i));
+    expect(html.match(/<ol/g)).toHaveLength(1);
+    expect(html).toContain('<em>after</em>');
+  });
+
+  it('does not draw a diagram that is only quoted', () => {
+    const { pieces, blocks } = renderPieces('````md\n```mermaid\ngraph TD\n```\n````\n');
+    expect(blocks).toEqual([]);
+    expect(pieces.join('')).toContain('```mermaid\ngraph TD\n```');
+  });
 
   it('follows tags', () => {
     const left = (html: string) => { const open: string[] = []; track(html, open); return open; };

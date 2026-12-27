@@ -5,6 +5,7 @@ import {
   expandAlias,
   LineTracker,
   matchKeys,
+  whyNotKeys,
   parseKeys,
   plain,
   resolveSend,
@@ -27,6 +28,8 @@ describe('send text', () => {
   });
   it('a cancelled question stops', async () => {
     expect(await resolveSend('{{ask:x}}', { ...vars, ask: async () => null })).toBeNull();
+    // The clipboard's question answered with no: nothing of the step is sent.
+    expect(await resolveSend('ls {{clipboard}}', { ...vars, clipboard: async () => null })).toBeNull();
   });
   it('plain drops colour codes', () => {
     expect(plain('\x1b[1;32mpostgres=#\x1b[0m \x1b]0;title\x07ok\r\n')).toBe('postgres=# ok\n');
@@ -120,6 +123,23 @@ describe('keys', () => {
     expect(parseKeys('Cmd+Shift+F5')).toEqual({ ctrl: false, alt: false, shift: true, meta: true, code: 'F5' });
     expect(parseKeys('P')).toBeNull();
     expect(parseKeys('Hyper+P')).toBeNull();
+  });
+
+  it('keys that type, or that a terminal needs, are no shortcut', () => {
+    const press = (code: string, m: object) => ({ code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...m });
+    for (const [spec, code, m] of [
+      ['Shift+D', 'KeyD', { shiftKey: true }],
+      ['Shift+1', 'Digit1', { shiftKey: true }],
+      ['Shift+Space', 'Space', { shiftKey: true }],
+      ['Ctrl+C', 'KeyC', { ctrlKey: true }],
+      ['ctrl+d', 'KeyD', { ctrlKey: true }],
+      ['Ctrl+Z', 'KeyZ', { ctrlKey: true }],
+    ] as const) {
+      expect(matchKeys(press(code, m), parseKeys(spec)!), spec).toBe(false);
+      expect(whyNotKeys(spec), spec).not.toBe('');
+    }
+    expect(matchKeys(press('F5', { shiftKey: true }), parseKeys('Shift+F5')!)).toBe(true);
+    for (const spec of ['Ctrl+Shift+C', 'Ctrl+Alt+D', 'Shift+F5', 'Ctrl+P', 'Cmd+D']) expect(whyNotKeys(spec), spec).toBe('');
   });
   it('shows per platform', () => {
     expect(showKeys('Ctrl+Alt+P', 'mac')).toBe('⌃⌥P');

@@ -3,6 +3,7 @@
  * Toolbox uses ($lib/tools/csv `objectsToRows`: nested objects as "db.host", lists as JSON text).
  */
 import { objectsToRows } from '$lib/tools/csv';
+import { parseExact } from '$lib/tools/exactJson';
 import { makeTable, type TableData } from './model';
 
 /** More cells than this are not drawn: a list whose entries share few keys makes a column of each. */
@@ -35,6 +36,8 @@ export function entryLines(text: string): number[] {
 
 /** `lines`: JSON Lines, an entry on each line. `truncated`: only the file's start was read. */
 export function jsonTable(text: string, lines: boolean, truncated = false): TableData {
+  // Long numbers keep their digits. JSON.parse is faster, for a text that has none.
+  const parse = /\d[\d.]{15}/.test(text) ? (s: string) => parseExact(s).value : (s: string): unknown => JSON.parse(s);
   let list: unknown[];
   let at: number[];
   if (lines) {
@@ -46,13 +49,13 @@ export function jsonTable(text: string, lines: boolean, truncated = false): Tabl
       if (!l.trim()) return;
       at.push(i + 1);
       // A line that is not JSON is shown as it is, in the column "value".
-      try { list.push(JSON.parse(l)); } catch { list.push(l.trim()); }
+      try { list.push(parse(l)); } catch { list.push(l.trim()); }
     });
   } else {
     if (truncated) return none('This list is larger than 8 MB: too large to show as a table');
     let data: unknown;
     try {
-      data = JSON.parse(text.replace(/^\ufeff/, ''));
+      data = parse(text.replace(/^\ufeff/, ''));
     } catch (e) {
       return none(`This is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
     }

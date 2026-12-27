@@ -113,6 +113,19 @@ export function fixSlides(root: ShadowRoot): SlideFix {
   };
 }
 
+/** Each slide's speaker notes under it, as the text they are. */
+export function showNotes(root: ParentNode, notes: string[][]): void {
+  root.querySelectorAll('.marpit > svg[data-marpit-svg]').forEach((slide, i) => {
+    const text = (notes[i] ?? []).map((n) => n.trim()).filter(Boolean).join('\n\n');
+    if (!text) return;
+    const el = slide.ownerDocument.createElement('aside');
+    el.className = 'slide-notes';
+    el.setAttribute('aria-label', `Speaker notes of slide ${i + 1}`);
+    el.textContent = text;
+    slide.after(el);
+  });
+}
+
 /** Never let the deck's CSS close the <style> it is written into. */
 export const cssForStyleTag = (css: string) => css.replace(/<\/style/gi, '<\\/style');
 
@@ -124,6 +137,10 @@ export const MARP_FRAME_CSS = `
   display: block; width: 100%; height: auto;
   border-radius: 4px;
   box-shadow: 0 1px 4px rgba(0,0,0,.25), 0 0 0 1px rgba(127,127,127,.25);
+}
+.slide-notes {
+  margin: -16px 0 8px; padding: 8px 12px; border-left: 3px solid rgba(127,127,127,.45);
+  white-space: pre-wrap; font: .9em/1.5 system-ui, sans-serif; color: inherit; opacity: .8;
 }
 .md-diagram { display: flex; justify-content: center; }
 .md-diagram svg { max-width: 100%; height: auto; display: block; }

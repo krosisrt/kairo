@@ -13,7 +13,7 @@ import { DIAGRAM_TOKEN, DIAGRAM_TOKEN_ATTR } from './diagramToken';
 const ALLOWED_URI = /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
 
 const BASE: Config = {
-  USE_PROFILES: { html: true, svg: true, svgFilters: true },
+  USE_PROFILES: { html: true, svg: true, svgFilters: true, mathMl: true },
   // Mermaid draws its labels as HTML inside <foreignObject>: allow the element,
   // and allow (sanitized) HTML inside it, which DOMPurify otherwise drops.
   ADD_TAGS: ['foreignobject'],

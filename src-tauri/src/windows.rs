@@ -49,6 +49,8 @@ pub struct WindowInit {
     /// Run Check for Updates once the page has loaded: the menu item was chosen
     /// with no document window open, and an event sent now would find no page.
     pub check_updates: bool,
+    /// Open the guide at this topic: Settings › About asked with no document window open.
+    pub guide: Option<String>,
 }
 
 /// What a window would lose if it closed now.
@@ -87,6 +89,8 @@ struct QuitAsk {
     #[serde(flatten)]
     work: Work,
     restart: bool,
+    /// The transfers under way, whichever window began them: quitting stops them.
+    transfers: Vec<String>,
     /// Answered already, in another window.
     answer: Option<QuitAnswer>,
 }
@@ -100,6 +104,16 @@ fn work_of<'a>(work: &HashMap<String, Work>, labels: impl Iterator<Item = &'a St
         all.changes.extend(w.changes.iter().cloned());
     }
     all
+}
+
+fn transfers(app: &AppHandle) -> Vec<String> {
+    app.state::<skein_gui_lib::files::Files>().transfers()
+}
+
+/// The transfers that end if this window closes: Kairo ends with its last window.
+pub fn transfers_ending_with(app: &AppHandle, label: &str) -> Vec<String> {
+    let last = !app.webview_windows().keys().any(|l| l != label && l != crate::drawing::LABEL);
+    if last { transfers(app) } else { Vec::new() }
 }
 
 /// The windows in the order they are asked: the one in front first, so that the question comes up
@@ -199,6 +213,14 @@ pub fn current(app: &AppHandle) -> Option<WebviewWindow> {
     }
     let recent = app.state::<Session>().recent.lock().unwrap().clone();
     recent.iter().find_map(|l| windows.iter().find(|w| w.label() == l)).or_else(|| windows.first()).cloned()
+}
+
+/// Every document window, the one the user is working in first.
+pub fn all(app: &AppHandle) -> Vec<WebviewWindow> {
+    let first = current(app).map(|w| w.label().to_string());
+    let mut windows = main_windows(app);
+    windows.sort_by_key(|w| (Some(w.label()) != first.as_deref(), w.label().to_string()));
+    windows
 }
 
 /// Open a new, empty document window (or one holding `open`).
@@ -622,7 +644,7 @@ fn ask_next(app: &AppHandle) {
             q.asking = q.queue.remove(0);
             if let Some(w) = app.get_webview_window(&q.asking) {
                 let work = work_of(&session.work.lock().unwrap(), std::iter::once(&q.asking).chain(&q.queue));
-                break Some((w, QuitAsk { work, restart: session.restart.load(Ordering::SeqCst), answer: q.answer }));
+                break Some((w, QuitAsk { work, transfers: transfers(app), restart: session.restart.load(Ordering::SeqCst), answer: q.answer }));
             }
         }
     };
@@ -674,8 +696,7 @@ pub fn relaunch(app: &AppHandle) {
 }
 
 /// The `….app` that holds the binary `exe` (`….app/Contents/MacOS/<binary>`); None outside one.
-#[cfg(any(target_os = "macos", test))]
-fn app_bundle(exe: &Path) -> Option<PathBuf> {
+pub(crate) fn app_bundle(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
     if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" {
@@ -729,10 +750,10 @@ mod tests {
             ("main-2".to_string(), Work { files: labels(&["b.md"]), terminals: labels(&["web1", "db1"]), changes: labels(&["shop"]) }),
             ("main-3".to_string(), Work { files: labels(&["c.md"]), ..Work::default() }),
         ]);
-        let ask = QuitAsk { work: work_of(&work, labels(&["main-2", "unknown", "main"]).iter()), restart: false, answer: None };
+        let ask = QuitAsk { work: work_of(&work, labels(&["main-2", "unknown", "main"]).iter()), transfers: labels(&["a.iso to web1"]), restart: false, answer: None };
         assert_eq!(
             serde_json::to_value(&ask).unwrap(),
-            serde_json::json!({"files": ["b.md", "a.md"], "terminals": ["web1", "db1", "zsh"], "changes": ["shop"], "restart": false, "answer": null})
+            serde_json::json!({"files": ["b.md", "a.md"], "terminals": ["web1", "db1", "zsh"], "changes": ["shop"], "transfers": ["a.iso to web1"], "restart": false, "answer": null})
         );
         assert_eq!(serde_json::to_value(QuitAnswer::Discard).unwrap(), "discard");
     }

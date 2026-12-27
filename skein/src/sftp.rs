@@ -5,8 +5,16 @@
 //! Remote paths are POSIX strings (`/var/log`); local ones `Path`s. Transfers copy in chunks,
 //! report their progress and stop when asked; a target that exists is a choice
 //! ([`Exists`]), never overwritten silently.
+//!
+//! A file comes under its name only when it is whole: until then it is beside it, under a name of
+//! its own ([`part_name`]). Written straight, as it once was, are only: another account's file (a new
+//! one would be ours), what is no plain file, and a place that takes no other name or no rename (a
+//! folder one may not write in, a drop box).
 
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::fs::{File as RemoteFile, Metadata};
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::{OpenFlags, StatusCode};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -167,6 +175,132 @@ pub fn numbered(name: &str, n: u32) -> String {
     }
 }
 
+/// The name a file has while it is on its way, or while it steps aside: `name.1a2b3c4d.kairo-part`,
+/// told from every other one's by what is in the middle.
+pub(crate) fn part_name(name: &str) -> String {
+    // A name may have 255 bytes on most disks, 143 on an encrypted one.
+    let cut = (0..=name.len().min(100)).rev().find(|i| name.is_char_boundary(*i)).unwrap_or(0);
+    let some = crate::askpass::token().unwrap_or_else(|_| format!("{:08x}", std::process::id()));
+    format!("{}.{}.kairo-part", &name[..cut], &some[..8])
+}
+
+/// The same on a host: hidden, so that nothing there takes it for one of its files.
+pub(crate) fn remote_part(path: &str) -> String {
+    let (dir, name) = split(path);
+    join(dir, &format!(".{}", part_name(name)))
+}
+
+/// A remote path's folder and last part.
+fn split(path: &str) -> (&str, &str) {
+    match path.trim_end_matches('/').rsplit_once('/') {
+        Some(("", name)) => ("/", name),
+        Some((dir, name)) => (dir, name),
+        None => (".", path),
+    }
+}
+
+/// What an upload says that ended while it wrote straight over a file.
+pub(crate) fn half_written(name: &str, why: &Failure) -> Failure {
+    other(format!("{why}; {name} on the host is incomplete now: upload it again"))
+}
+
+/// What an upload says whose hidden file could not be taken away again.
+pub(crate) fn left_behind(why: Failure, part: &str) -> Failure {
+    match why {
+        Failure::Other(e) => other(format!("{e}; an incomplete file may be left on the host: {}", base_name(part))),
+        why => why,
+    }
+}
+
+/// What an upload says when it does not know whether the old file stepped aside.
+pub(crate) fn maybe_aside(why: &Failure, aside: &str) -> Failure {
+    other(format!("{why}; the file that was there may be called {} now", base_name(aside)))
+}
+
+/// A local file on its way: beside its place until it is whole, gone if it never is.
+pub(crate) struct Landing {
+    pub file: tokio::fs::File,
+    part: PathBuf,
+    to: PathBuf,
+    landed: bool,
+}
+
+impl Landing {
+    pub async fn open(to: &Path) -> Result<Landing, Failure> {
+        let name = to.file_name().and_then(|n| n.to_str()).ok_or_else(|| other("not a file name"))?;
+        let part = to.with_file_name(part_name(name));
+        let mut new = tokio::fs::File::options();
+        new.write(true).create_new(true);
+        // Never open to more people than the one it may replace, not while it comes either.
+        #[cfg(unix)]
+        if let Ok(m) = std::fs::metadata(to) {
+            use std::os::unix::fs::PermissionsExt;
+            new.mode((m.permissions().mode() & 0o777) | 0o200);
+        }
+        let file = new.open(&part).await.map_err(other)?;
+        Ok(Landing { file, part, to: to.to_path_buf(), landed: false })
+    }
+
+    /// Whole: it gets its name, or, when that was taken meanwhile and is not to be replaced
+    /// (`over`), the next free one. Returns where it is.
+    pub async fn land(mut self, over: bool) -> Result<PathBuf, Failure> {
+        self.file.flush().await.map_err(other)?;
+        if over {
+            // Through a link, to the file it leads to; with the permissions that one had.
+            let to = std::fs::canonicalize(&self.to).unwrap_or_else(|_| self.to.clone());
+            if let Ok(m) = std::fs::metadata(&to) {
+                let _ = std::fs::set_permissions(&self.part, m.permissions());
+            }
+            std::fs::rename(&self.part, &to).map_err(other)?;
+            self.landed = true;
+            return Ok(self.to.clone());
+        }
+        let (dir, name) = (self.to.parent().unwrap_or(Path::new("")).to_path_buf(), self.to.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string());
+        let mut to = self.to.clone();
+        for n in 2.. {
+            // A second name for the file: the one way that never replaces another.
+            match std::fs::hard_link(&self.part, &to) {
+                Ok(()) => break, // the first name goes with `self`
+                Err(_) if std::fs::symlink_metadata(&to).is_ok() => to = dir.join(numbered(&name, n)),
+                // A disk without such names (exFAT).
+                Err(_) => {
+                    std::fs::rename(&self.part, &to).map_err(other)?;
+                    self.landed = true;
+                    break;
+                }
+            }
+        }
+        Ok(to)
+    }
+}
+
+impl Drop for Landing {
+    fn drop(&mut self) {
+        if !self.landed {
+            let _ = std::fs::remove_file(&self.part);
+        }
+    }
+}
+
+/// What to do when the name a file is meant for has been taken by the time it is whole.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Taken {
+    Replace,
+    /// The next free name.
+    Next,
+    Refuse,
+}
+
+impl From<Exists> for Taken {
+    fn from(e: Exists) -> Taken {
+        match e {
+            Exists::Replace => Taken::Replace,
+            Exists::Keep => Taken::Next,
+            Exists::Ask | Exists::Skip => Taken::Refuse,
+        }
+    }
+}
+
 /// A host's files: the ssh process and the SFTP session over it.
 pub struct Remote {
     session: SftpSession,
@@ -263,8 +397,24 @@ impl Remote {
         Ok(out)
     }
 
-    pub async fn exists(&self, path: &str) -> bool {
-        self.session.try_exists(path).await.unwrap_or(false)
+    /// Whether the name is taken, by a link that leads nowhere too. No answer is an error, never a no.
+    pub async fn exists(&self, path: &str) -> Result<bool, Failure> {
+        Ok(self.at(path).await?.is_some())
+    }
+
+    /// What is at `path`, a link itself; None when the server says that nothing is.
+    async fn at(&self, path: &str) -> Result<Option<Metadata>, Failure> {
+        match self.session.symlink_metadata(path).await {
+            Ok(m) => Ok(Some(m)),
+            Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(None),
+            // Some servers have one word for every failure: the folder's list knows.
+            Err(SftpError::Status(s)) if matches!(s.status_code, StatusCode::Failure | StatusCode::OpUnsupported) => {
+                let (dir, name) = split(path);
+                let mut list = self.session.read_dir(dir).await.map_err(other)?;
+                Ok(list.find(|e| e.file_name() == name).map(|e| e.metadata()))
+            }
+            Err(e) => Err(other(e)),
+        }
     }
 
     /// A small text file's contents (at most `max` bytes, else an error).
@@ -279,7 +429,6 @@ impl Remote {
 
     /// Adds `text` at the end of the file at `path`, created when missing.
     pub async fn append(&self, path: &str, text: &str) -> Result<(), Failure> {
-        use russh_sftp::protocol::OpenFlags;
         let mut f = self
             .session
             .open_with_flags(path, OpenFlags::WRITE | OpenFlags::APPEND | OpenFlags::CREATE)
@@ -301,7 +450,7 @@ impl Remote {
         let (rc, lines) = osc7_lines(&shell).ok_or_else(|| format!("Kairo can set this up for bash and zsh; this account's shell is {shell}"))?;
         let path = join(&home, rc);
         let file = format!("~/{rc}");
-        let before = if self.exists(&path).await { self.read_text(&path, RC_MAX).await.map_err(|e| e.to_string())? } else { String::new() };
+        let before = if self.exists(&path).await.map_err(|e| e.to_string())? { self.read_text(&path, RC_MAX).await.map_err(|e| e.to_string())? } else { String::new() };
         if before.contains(OSC7_MARK) {
             return Ok(Osc7Setup::There { file });
         }
@@ -315,7 +464,7 @@ impl Remote {
     }
 
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Failure> {
-        if self.exists(to).await {
+        if self.exists(to).await? {
             return Err(Failure::Exists(base_name(to).into()));
         }
         self.session.rename(from, to).await.map_err(other)
@@ -362,7 +511,7 @@ impl Remote {
     /// Where a remote target goes under `exists`: its path, or None to skip.
     async fn remote_target(&self, dir: &str, name: &str, exists: Exists) -> Result<Option<String>, Failure> {
         let p = join(dir, name);
-        if !self.exists(&p).await {
+        if !self.exists(&p).await? {
             return Ok(Some(p));
         }
         match exists {
@@ -372,7 +521,7 @@ impl Remote {
             Exists::Keep => {
                 for n in 2.. {
                     let q = join(dir, &numbered(name, n));
-                    if !self.exists(&q).await {
+                    if !self.exists(&q).await? {
                         return Ok(Some(q));
                     }
                 }
@@ -387,54 +536,223 @@ impl Remote {
         let name = local.file_name().and_then(|n| n.to_str()).ok_or_else(|| other("not a file name"))?.to_string();
         let Some(target) = self.remote_target(dir, &name, exists).await? else { return Ok(None) };
         let mut sent = 0u64;
-        if local.is_dir() {
-            if !self.exists(&target).await {
-                self.mkdir(&target).await?;
-            }
-            let mut stack = vec![(local.to_path_buf(), target.clone())];
-            while let Some((from, to)) = stack.pop() {
-                for e in std::fs::read_dir(&from).map_err(other)?.flatten() {
-                    let Some(n) = e.file_name().to_str().map(str::to_string) else { continue };
-                    let p = e.path();
-                    let q = join(&to, &n);
-                    let t = e.file_type().map_err(other)?;
-                    if t.is_dir() {
-                        if !self.exists(&q).await {
-                            self.mkdir(&q).await?;
-                        }
-                        stack.push((p, q));
-                    } else if t.is_file() {
-                        sent += self.put_file(&p, &q, sent, progress, stop).await?;
+        // Whether this server renames: known after the first file.
+        let mut renames = false;
+        if !local.is_dir() {
+            return self.put_file(local, &target, exists.into(), &mut renames, 0, progress, stop).await.map(|(_, at)| Some(at));
+        }
+        if !self.exists(&target).await? {
+            self.mkdir(&target).await?;
+        }
+        let mut stack = vec![(local.to_path_buf(), target.clone())];
+        while let Some((from, to)) = stack.pop() {
+            for e in std::fs::read_dir(&from).map_err(other)?.flatten() {
+                let Some(n) = e.file_name().to_str().map(str::to_string) else { continue };
+                let p = e.path();
+                let q = join(&to, &n);
+                let t = e.file_type().map_err(other)?;
+                if t.is_dir() {
+                    if !self.exists(&q).await? {
+                        self.mkdir(&q).await?;
                     }
+                    stack.push((p, q));
+                } else if t.is_file() {
+                    sent += self.put_file(&p, &q, exists.into(), &mut renames, sent, progress, stop).await?.0;
                 }
             }
-        } else {
-            self.put_file(local, &target, 0, progress, stop).await?;
         }
         Ok(Some(target))
     }
 
-    async fn put_file(&self, from: &Path, to: &str, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<u64, Failure> {
+    /// Sends one file to `to`: beside it, then in its place (above). Returns its bytes and where it is.
+    #[allow(clippy::too_many_arguments)]
+    async fn put_file(&self, from: &Path, to: &str, taken: Taken, renames: &mut bool, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<(u64, String), Failure> {
         let mut src = tokio::fs::File::open(from).await.map_err(other)?;
-        let mut dst = self.session.create(to).await.map_err(other)?;
+        let mut to = to.to_string();
+        let mut old = if taken == Taken::Replace { self.at(&to).await? } else { None };
+        if old.as_ref().is_some_and(|m| m.is_symlink()) {
+            // The file the link leads to, as a write through it would: the link stays.
+            to = self.canonical(&to).await?;
+            old = self.at(&to).await?;
+        }
+        let name = base_name(&to).to_string();
+        if let Some(m) = &old {
+            if m.is_dir() {
+                return Err(other(format!("{name} is a folder on the host")));
+            }
+            // One that may not be written is not replaced either, though its folder would let us.
+            if plain(m) {
+                self.session.open_with_flags(&to, OpenFlags::WRITE).await.map_err(other)?.close().await.map_err(other)?;
+            }
+        }
+        let beside = if old.as_ref().is_none_or(plain) { self.open_beside(&to, old.as_ref(), renames).await? } else { None };
+        let Some((mut dst, part)) = beside else {
+            let mut dst = self.session.create(&to).await.map_err(other)?;
+            let sent = match self.send(&mut src, &mut dst, before, progress, stop).await {
+                Ok(n) => dst.shutdown().await.map(|()| n).map_err(other),
+                Err(e) => Err(e),
+            };
+            return match sent {
+                Ok(n) => Ok((n, to)),
+                Err(e) if old.is_some() => Err(half_written(&name, &e)),
+                Err(e) => {
+                    drop(dst);
+                    self.clear(&to).await;
+                    Err(e)
+                }
+            };
+        };
+        let sent = match self.send(&mut src, &mut dst, before, progress, stop).await {
+            Ok(n) => {
+                if let Some(mode) = old.as_ref().and_then(|m| m.permissions) {
+                    let mut m = Metadata::empty();
+                    m.permissions = Some(mode & 0o7777);
+                    let _ = dst.set_metadata(m).await;
+                }
+                dst.shutdown().await.map(|()| n).map_err(other)
+            }
+            Err(e) => Err(e),
+        };
+        drop(dst);
+        let done = match sent {
+            Ok(n) => self.settle(&part, &to, taken).await.map(|at| (n, at)),
+            Err(e) => Err(e),
+        };
+        match done {
+            Err(e) if !self.clear(&part).await => Err(left_behind(e, &part)),
+            done => done,
+        }
+    }
+
+    /// Removes what a transfer leaves, if the connection still stands.
+    async fn clear(&self, path: &str) -> bool {
+        self.ended().is_none() && self.session.remove_file(path).await.is_ok()
+    }
+
+    /// The bytes of one file, in chunks.
+    async fn send(&self, src: &mut tokio::fs::File, dst: &mut RemoteFile, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<u64, Failure> {
         let mut buf = vec![0u8; CHUNK];
         let mut n = 0u64;
         loop {
             if stop.load(Ordering::Relaxed) {
-                drop(dst);
-                let _ = self.session.remove_file(to).await;
                 return Err(Failure::Stopped);
             }
             let k = src.read(&mut buf).await.map_err(other)?;
             if k == 0 {
-                break;
+                return Ok(n);
             }
             dst.write_all(&buf[..k]).await.map_err(other)?;
             n += k as u64;
             progress(before + n);
         }
-        dst.shutdown().await.map_err(other)?;
-        Ok(n)
+    }
+
+    /// A new, empty file beside `to`, open, and its path; None when `to` can only be written straight.
+    /// The first of an upload is renamed once while it is empty: a server that does not rename is
+    /// found out before anything is sent.
+    async fn open_beside(&self, to: &str, old: Option<&Metadata>, renames: &mut bool) -> Result<Option<(RemoteFile, String)>, Failure> {
+        let mut part = remote_part(to);
+        let mut like = Metadata::empty();
+        // Never open to more people than the old one, not for a moment either.
+        like.permissions = old.and_then(|m| m.permissions).map(|m| (m & 0o777) | 0o200);
+        let new = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
+        let mut dst = match self.session.open_with_flags_and_attributes(&part, new, like).await {
+            Ok(f) => f,
+            Err(SftpError::Status(s)) if old.is_none() || matches!(s.status_code, StatusCode::PermissionDenied | StatusCode::OpUnsupported) => return Ok(None),
+            Err(e) => return Err(other(e)),
+        };
+        if !*renames {
+            dst.close().await.map_err(other)?;
+            let second = remote_part(to);
+            match self.session.rename(&part, &second).await {
+                Ok(()) => *renames = true,
+                Err(SftpError::Status(_)) => {
+                    self.clear(&part).await;
+                    return Ok(None);
+                }
+                Err(e) => return Err(other(e)),
+            }
+            part = second;
+            dst = match self.session.open_with_flags(&part, OpenFlags::WRITE).await {
+                Ok(f) => f,
+                Err(e) => {
+                    self.clear(&part).await;
+                    return Err(other(e));
+                }
+            };
+        }
+        if let Some(m) = old {
+            if !self.same_owner(&dst, m).await {
+                let _ = dst.close().await;
+                self.clear(&part).await;
+                return Ok(None);
+            }
+        }
+        Ok(Some((dst, part)))
+    }
+
+    /// Whether the new file belongs to whom the old one does, or could be given to them.
+    async fn same_owner(&self, new: &RemoteFile, old: &Metadata) -> bool {
+        let theirs = |m: &Metadata| (old.uid.is_none() || m.uid == old.uid) && (old.gid.is_none() || m.gid == old.gid);
+        let Ok(m) = new.metadata().await else { return true };
+        if m.uid.is_none() || theirs(&m) {
+            return true;
+        }
+        let mut give = Metadata::empty();
+        (give.uid, give.gid) = (old.uid, old.gid);
+        let _ = new.set_metadata(give).await;
+        new.metadata().await.is_ok_and(|m| theirs(&m))
+    }
+
+    /// The whole file gets its name. Returns where it is.
+    async fn settle(&self, part: &str, to: &str, taken: Taken) -> Result<String, Failure> {
+        if taken == Taken::Replace {
+            // In one step, where the server can (OpenSSH).
+            if self.session.posix_rename(part, to).await.map_err(other)? {
+                return Ok(to.into());
+            }
+        }
+        let mut to = to.to_string();
+        loop {
+            // Asked first: some servers rename over a file without a word.
+            let e = if taken != Taken::Replace && self.exists(&to).await? {
+                Failure::Exists(base_name(&to).into())
+            } else {
+                let Err(e) = self.session.rename(part, &to).await else { return Ok(to) };
+                if !self.exists(&to).await? {
+                    return Err(other(e));
+                }
+                other(e)
+            };
+            let (dir, name) = split(&to);
+            match taken {
+                Taken::Refuse => return Err(Failure::Exists(name.into())),
+                Taken::Next => {
+                    let first = to.clone();
+                    let Some(next) = self.remote_target(dir, name, Exists::Keep).await? else { return Err(e) };
+                    if next == first {
+                        return Err(e);
+                    }
+                    to = next;
+                }
+                // The old one steps aside, and comes back if the new one does not take its place.
+                Taken::Replace => {
+                    let aside = remote_part(&to);
+                    self.session.rename(&to, &aside).await.map_err(|e| match &e {
+                        russh_sftp::client::error::Error::Status(_) => other(e),
+                        _ => maybe_aside(&other(e), &aside),
+                    })?;
+                    if let Err(e) = self.session.rename(part, &to).await {
+                        return Err(match self.session.rename(&aside, &to).await {
+                            Ok(()) => other(e),
+                            Err(_) => other(format!("{e}; the file that was there is now called {}", base_name(&aside))),
+                        });
+                    }
+                    let _ = self.session.remove_file(&aside).await;
+                    return Ok(to);
+                }
+            }
+        }
     }
 
     /// Downloads a remote file or folder into the local folder `dir` (a copy that keeps both
@@ -447,6 +765,7 @@ impl Remote {
         }
         let Some(target) = local_target(dir, name, exists)? else { return Ok(None) };
         let m = self.session.metadata(remote).await.map_err(other)?;
+        let over = exists == Exists::Replace;
         let mut got = 0u64;
         if m.is_dir() {
             std::fs::create_dir_all(&target).map_err(other)?;
@@ -463,37 +782,35 @@ impl Remote {
                         std::fs::create_dir_all(&q).map_err(other)?;
                         stack.push((p, q));
                     } else if !e.link {
-                        got += self.get_file(&p, &q, got, progress, stop).await?;
+                        got += self.get_file(&p, &q, over, got, progress, stop).await?.0;
                     }
                 }
             }
         } else {
-            self.get_file(remote, &target, 0, progress, stop).await?;
+            return self.get_file(remote, &target, over, 0, progress, stop).await.map(|(_, at)| Some(at));
         }
         Ok(Some(target))
     }
 
-    async fn get_file(&self, from: &str, to: &Path, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<u64, Failure> {
+    /// Receives one file, beside its place until it is whole. Returns its bytes and where it is.
+    async fn get_file(&self, from: &str, to: &Path, over: bool, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<(u64, PathBuf), Failure> {
         let mut src = self.session.open(from).await.map_err(other)?;
-        let mut dst = tokio::fs::File::create(to).await.map_err(other)?;
+        let mut dst = Landing::open(to).await?;
         let mut buf = vec![0u8; CHUNK];
         let mut n = 0u64;
         loop {
             if stop.load(Ordering::Relaxed) {
-                drop(dst);
-                let _ = std::fs::remove_file(to);
                 return Err(Failure::Stopped);
             }
             let k = src.read(&mut buf).await.map_err(other)?;
             if k == 0 {
                 break;
             }
-            dst.write_all(&buf[..k]).await.map_err(other)?;
+            dst.file.write_all(&buf[..k]).await.map_err(other)?;
             n += k as u64;
             progress(before + n);
         }
-        dst.flush().await.map_err(other)?;
-        Ok(n)
+        Ok((n, dst.land(over).await?))
     }
 
     /// The total size of a remote file or folder, for a transfer's progress.
@@ -536,6 +853,11 @@ impl Remote {
             let _ = c.kill().await;
         }
     }
+}
+
+/// A file with nothing special about it (or a server that does not say what it is).
+fn plain(m: &Metadata) -> bool {
+    m.permissions.is_none_or(|p| p & 0o170000 == 0) || m.is_regular()
 }
 
 /// The total size of a local file or folder.
@@ -619,6 +941,65 @@ mod tests {
         assert_eq!(numbered("dump.tar.gz", 3), "dump.tar 3.gz");
         assert_eq!(numbered(".bashrc", 2), ".bashrc 2");
         assert_eq!(numbered("Makefile", 2), "Makefile 2");
+    }
+
+    #[test]
+    fn a_part_has_a_name_of_its_own() {
+        let p = part_name("dump.sql");
+        assert!(p.starts_with("dump.sql.") && p.ends_with(".kairo-part"), "{p}");
+        assert_ne!(p, part_name("dump.sql"));
+        assert!(remote_part("/srv/a b").starts_with("/srv/.a b.") && remote_part("/x").starts_with("/.x."));
+        assert!(part_name(&"ü".repeat(127)).len() < 254);
+    }
+
+    #[tokio::test]
+    async fn a_download_gets_its_name_when_it_is_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let names = || {
+            let mut n: Vec<String> = std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            n.sort();
+            n
+        };
+        let to = tmp.path().join("a.txt");
+        let mut l = Landing::open(&to).await.unwrap();
+        l.file.write_all(b"new").await.unwrap();
+        assert!(!to.exists() && names().len() == 1);
+        drop(l);
+        assert!(names().is_empty(), "given up: nothing stays");
+        // The name was taken while it came: both are kept.
+        let mut l = Landing::open(&to).await.unwrap();
+        l.file.write_all(b"new").await.unwrap();
+        std::fs::write(&to, "another").unwrap();
+        assert_eq!(l.land(false).await.unwrap(), tmp.path().join("a 2.txt"));
+        assert_eq!(names(), ["a 2.txt", "a.txt"]);
+        assert_eq!((std::fs::read(&to).unwrap(), std::fs::read(tmp.path().join("a 2.txt")).unwrap()), (b"another".to_vec(), b"new".to_vec()));
+        let mut l = Landing::open(&to).await.unwrap();
+        l.file.write_all(b"over").await.unwrap();
+        assert_eq!(l.land(true).await.unwrap(), to);
+        assert_eq!((names().len(), std::fs::read(&to).unwrap()), (2, b"over".to_vec()));
+    }
+
+    /// While a private file is replaced, the new one is as private from its first byte.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_download_over_a_private_file_is_private_on_its_way() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let to = tmp.path().join("keys.txt");
+        std::fs::write(&to, "old").unwrap();
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let mut l = Landing::open(&to).await.unwrap();
+        l.file.write_all(b"new").await.unwrap();
+        assert_eq!(mode(&l.part), 0o600, "on its way");
+        l.land(true).await.unwrap();
+        assert_eq!((mode(&to), std::fs::read(&to).unwrap()), (0o600, b"new".to_vec()));
+        // One that may only be read keeps that too, and can still be written on its way.
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let mut l = Landing::open(&to).await.unwrap();
+        l.file.write_all(b"newer").await.unwrap();
+        l.land(true).await.unwrap();
+        assert_eq!((mode(&to), std::fs::read(&to).unwrap()), (0o400, b"newer".to_vec()));
     }
 
     #[test]

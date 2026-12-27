@@ -1,13 +1,9 @@
 /**
  * Diagram blocks inside markdown.
  *
- * ```mermaid / ```plantuml (or ```puml) fenced blocks are lifted out of the
- * markdown *before* it reaches `marked` and replaced with a placeholder <div>
- * (markdown passes raw HTML blocks straight through). Once the engines have
- * rendered each block asynchronously, the SVGs are substituted into the HTML.
- *
- * Extracting on the source side rather than overriding marked's renderer keeps
- * this independent of marked's renderer API, which changes between majors.
+ * ```mermaid / ```plantuml (or ```puml) fenced blocks become empty places in the HTML
+ * (markdown/pieces.ts; a deck's: marp.ts). Once the engines have rendered each block
+ * asynchronously, the SVGs are substituted into them.
  */
 
 import { drawDiagram } from './drawing';
@@ -18,28 +14,6 @@ import { DEFAULT_DIAGRAM_LOOKS, cardStyle, lookFor, ownAppearance, type DiagramL
 export interface DiagramBlock {
   lang: 'mermaid' | 'plantuml';
   code: string;
-}
-
-export interface ExtractResult {
-  /** Markdown with each diagram fence replaced by a placeholder div. */
-  source: string;
-  blocks: DiagramBlock[];
-}
-
-// Fenced blocks tagged mermaid / plantuml / puml, at the start of a line.
-const FENCE_RE = /^[ \t]*```[ \t]*(mermaid|plantuml|puml)[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*$/gm;
-
-export function extractDiagramBlocks(markdown: string): ExtractResult {
-  const blocks: DiagramBlock[] = [];
-  const source = markdown.replace(FENCE_RE, (_m, lang: string, code: string) => {
-    const idx = blocks.length;
-    blocks.push({
-      lang: lang.toLowerCase() === 'mermaid' ? 'mermaid' : 'plantuml',
-      code,
-    });
-    return `<div class="md-diagram" data-diagram="${idx}"></div>`;
-  });
-  return { source, blocks };
 }
 
 /** A block's source as its engine takes it: PlantUML needs the @startuml/@enduml envelope. */

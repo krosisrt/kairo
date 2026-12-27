@@ -12,10 +12,12 @@
  *   the line answers a login question (password, passphrase, host key), an `{{ask:Password}}`
  *   step takes its place (choice 3b) and `leftOut` counts it.
  * - A paste that holds Enter: each whole line is a step (the first after what was typed before
- *   it); a part after the last Enter is not kept. At a login question it is left out too.
+ *   it); a part after the last Enter is not kept. At a login question it is left out too, and so
+ *   is a line that the screen has not shown by the end (`finish`): a question Kairo does not know
+ *   ("Token:") reads it with echo off.
  * - Full-screen programs are not recorded (`paused`).
  */
-import type { Step } from './macros';
+import { plain, type Step } from './macros';
 
 export interface KeyContext {
   /** The screen's text left of the cursor (its logical line). */
@@ -42,6 +44,11 @@ export function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** Text without its spaces: a shell wraps a long line with its own. */
+const squash = (text: string) => text.replace(/\s+/g, '');
+/** Output looked through for the echo of what was pasted. */
+const HEARD_MAX = 65536;
+
 export class Recorder {
   steps: Step[] = [];
   /** Lines typed with echo off, kept as an {{ask:…}} instead. */
@@ -55,6 +62,9 @@ export class Recorder {
   private prompt = '';
   private loginAtStart = false;
   private keys = 0;
+  /** Pasted lines whose echo has not been seen yet. */
+  private unseen: { step: { send: string }; text: string }[] = [];
+  private heard = '';
 
   /** A key (or a paste) from the user in this tab, before it is sent. */
   key(data: string, ctx: KeyContext) {
@@ -118,15 +128,46 @@ export class Recorder {
       if (login && i === 0) {
         this.leftOut += 1;
         this.add(ASK_STEP, prompt);
-      } else this.add(`${i === 0 ? before + l : l}\r`, i === 0 ? prompt : null);
+      } else {
+        const step = this.add(`${i === 0 ? before + l : l}\r`, i === 0 ? prompt : null);
+        const text = squash(l);
+        if (!text) return;
+        if (!this.unseen.length) this.heard = '';
+        this.unseen.push({ step, text });
+      }
     });
+  }
+
+  /** The session's output: a pasted line that shows in it, after the ones before it, was echoed. */
+  output(text: string) {
+    if (!this.unseen.length) return;
+    this.heard = (this.heard + text).slice(-HEARD_MAX);
+    const shown = squash(plain(this.heard));
+    let from = 0;
+    this.unseen = this.unseen.filter((u) => {
+      const at = shown.indexOf(u.text, from);
+      if (at >= 0) from = at + u.text.length;
+      return at < 0;
+    });
+  }
+
+  /** The end: the steps, without the pasted lines that were never shown. */
+  finish(): Step[] {
+    for (const u of this.unseen) {
+      u.step.send = ASK_STEP;
+      this.leftOut += 1;
+    }
+    this.unseen = [];
+    return this.steps;
   }
 
   private add(send: string, prompt: string | null) {
     const p = prompt?.trim();
     if (this.lines > 0 && p) this.steps.push({ wait_for: escapeRegex(p), timeout_s: PROMPT_TIMEOUT_S });
-    this.steps.push({ send });
+    const step = { send };
+    this.steps.push(step);
     this.lines += 1;
+    return step;
   }
 }
 

@@ -10,12 +10,12 @@
 
 use serde::Serialize;
 pub use skein::control::has_keys;
-use skein::control::{self, Request, Response, Run, Server};
+use skein::control::{self, Caller, Request, Response, Run, Server};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::hosts::Hosts;
@@ -25,11 +25,22 @@ use crate::sessions::Sessions;
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long `skein run` waits: the sheet waits for the user, then a new tab for its prompt.
 const RUN_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long a text the user said yes to may take to go in: a new tab may still have to log in.
+const TAKEN_TIMEOUT: Duration = Duration::from_secs(300);
+/// How often a wait looks whether the caller is still there.
+const TICK: Duration = Duration::from_millis(500);
+
+/// A question the window has not answered yet.
+struct Pending {
+    reply: Sender<Response>,
+    /// The window is running it (`control_take`): it is not called off any more.
+    taken: bool,
+}
 
 #[derive(Default)]
 pub struct Control {
     next: AtomicU64,
-    pending: Mutex<HashMap<u64, Sender<Response>>>,
+    pending: Mutex<HashMap<u64, Pending>>,
     server: Mutex<Option<Server>>,
 }
 
@@ -67,7 +78,7 @@ struct ListEvent {
 /// Starts the socket; without it Kairo works as before, only other programs cannot reach it.
 pub fn start(app: &AppHandle) {
     let handle = app.clone();
-    let handler: control::Handler = Arc::new(move |req| handle_request(&handle, req));
+    let handler: control::Handler = Arc::new(move |req, caller| handle_request(&handle, req, &caller));
     let Some(path) = control::socket_path() else { return };
     match Server::start(&path, handler) {
         Ok(s) => *app.state::<Control>().server.lock().unwrap() = Some(s),
@@ -75,18 +86,31 @@ pub fn start(app: &AppHandle) {
     }
 }
 
-fn handle_request(app: &AppHandle, req: Request) -> Response {
+fn handle_request(app: &AppHandle, req: Request, caller: &Caller) -> Response {
     let hosts = app.state::<Hosts>();
     match req {
         Request::List => {
-            let window = front(app);
-            let resp = ask_window(app, LIST_TIMEOUT, |id| app.emit_to(window.as_str(), "control-list", ListEvent { id }));
-            if resp.code != control::OK {
+            // Each window knows its own tabs.
+            let mut tabs = Vec::new();
+            let (mut heard, mut silent) = (false, None);
+            for window in crate::windows::all(app) {
+                let label = window.label().to_string();
+                let resp = ask_window(app, &label, LIST_TIMEOUT, &|| caller.gone(), |id| app.emit_to(label.as_str(), "control-list", ListEvent { id }));
+                // One that is still loading, or closed meanwhile, is left out: the others' tabs are true.
+                if resp.code != control::OK {
+                    silent = Some(resp);
+                    continue;
+                }
+                heard = true;
+                if let Some(serde_json::Value::Array(own)) = resp.data {
+                    tabs.extend(own);
+                }
+            }
+            if let (false, Some(resp)) = (heard, silent) {
                 return resp;
             }
-            let tabs = resp.data.unwrap_or_else(|| serde_json::json!([]));
             Response::ok(Some(serde_json::json!({
-                "version": skein::VERSION,
+                "version": app.package_info().version.to_string(),
                 "api": control::API,
                 "hosts": hosts.control_hosts(),
                 "tabs": tabs,
@@ -103,7 +127,7 @@ fn handle_request(app: &AppHandle, req: Request) -> Response {
                 Err(e) => Response::err(control::FAILED, e.to_string()),
             }
         }
-        Request::Run(r) => run(app, From::Program, r),
+        Request::Run(r) => run(app, From::Program, r, &|| caller.gone()),
     }
 }
 
@@ -113,8 +137,8 @@ fn front(app: &AppHandle) -> String {
 }
 
 /// Runs a text in a terminal of the app, once the user has agreed where that is asked. Waits for
-/// it: not on the main thread. The answer's code is as `skein::control` has it.
-pub fn run(app: &AppHandle, from: From, run: Run) -> Response {
+/// it, while `gone` says that the caller waits too: not on the main thread. The answer's code is as `skein::control` has it.
+fn run(app: &AppHandle, from: From, run: Run, gone: &dyn Fn() -> bool) -> Response {
     let hosts = app.state::<Hosts>();
     if let Err(resp) = check_run(&run, &|alias: &str| hosts.has_alias(alias)) {
         return resp;
@@ -138,7 +162,7 @@ pub fn run(app: &AppHandle, from: From, run: Run) -> Response {
     };
     let trusted = |alias: &str| hosts.settings().is_ok_and(|s| s.runs_without_asking(alias));
     let ask = asks(is_new, host.as_deref(), &trusted);
-    ask_window(app, RUN_TIMEOUT, |id| app.emit_to(window.as_str(), "control-run", RunEvent { id, tab, host, cwd, enter, text, ask, note }))
+    ask_window(app, &window, RUN_TIMEOUT, gone, |id| app.emit_to(window.as_str(), "control-run", RunEvent { id, tab, host, cwd, enter, text, ask, note }))
 }
 
 /// What a note's Run asks for: a new tab ("new"), on a host or here, or an open session by its id.
@@ -146,7 +170,7 @@ pub fn run(app: &AppHandle, from: From, run: Run) -> Response {
 pub fn run_note(app: &AppHandle, window: &str, tab: String, host: Option<String>, dir: &std::path::Path, text: String) -> Result<bool, String> {
     // The start folder is this computer's: a host has none of ours, and an open tab has its own.
     let cwd = (tab == "new" && host.is_none()).then(|| dir.to_string_lossy().into_owned());
-    let resp = run(app, From::Note(window), Run { tab, host, cwd, enter: true, text });
+    let resp = run(app, From::Note(window), Run { tab, host, cwd, enter: true, text }, &|| false);
     match resp.code {
         control::OK => Ok(true),
         control::REFUSED => Ok(false),
@@ -174,6 +198,13 @@ fn check_run(run: &Run, known: &dyn Fn(&str) -> bool) -> Result<(), Response> {
     if run.cwd.as_deref().is_some_and(|d| d.contains(char::is_control)) {
         return Err(Response::err(control::FAILED, "the folder's name has control characters in it"));
     }
+    // A new local shell starts in it, and would start in the home folder instead.
+    if let (Some(d), "new", None) = (&run.cwd, run.tab.as_str(), &run.host) {
+        let p = std::path::Path::new(d);
+        if !p.is_absolute() || !p.is_dir() {
+            return Err(Response::err(control::FAILED, format!("no folder '{d}'")));
+        }
+    }
     if run.tab != "new" && run.host.is_some() {
         return Err(Response::err(control::FAILED, "--host goes with --tab new; an open tab is already on its host"));
     }
@@ -185,26 +216,69 @@ fn check_run(run: &Run, known: &dyn Fn(&str) -> bool) -> Result<(), Response> {
     Ok(())
 }
 
-/// Sends an event with a fresh id to the window and waits for its `control_reply`.
-fn ask_window(app: &AppHandle, timeout: Duration, emit: impl FnOnce(u64) -> tauri::Result<()>) -> Response {
+/// Sends an event with a fresh id to the window and waits for its `control_reply`. When the time is
+/// up or the caller is gone, the window is told (`control-gone`), so its question does not stay: a
+/// yes to it later would run a text whose caller was told that it failed.
+fn ask_window(app: &AppHandle, window: &str, timeout: Duration, gone: &dyn Fn() -> bool, emit: impl FnOnce(u64) -> tauri::Result<()>) -> Response {
     let state = app.state::<Control>();
     let id = state.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
-    state.pending.lock().unwrap().insert(id, tx);
+    state.pending.lock().unwrap().insert(id, Pending { reply: tx, taken: false });
     if let Err(e) = emit(id) {
         state.pending.lock().unwrap().remove(&id);
         return Response::err(control::FAILED, format!("Kairo's window could not be asked: {e}"));
     }
-    let reply = rx.recv_timeout(timeout);
+    let reply = wait(&rx, timeout, gone, &|| call_off(&mut state.pending.lock().unwrap(), id));
     state.pending.lock().unwrap().remove(&id);
-    reply.unwrap_or_else(|_| Response::err(control::FAILED, "Kairo's window did not answer in time"))
+    reply.unwrap_or_else(|| {
+        let _ = app.emit_to(window, "control-gone", ListEvent { id });
+        Response::err(control::FAILED, "Kairo's window did not answer in time")
+    })
+}
+
+/// The answer, or none: the time is up or the caller is gone, and the window had not begun
+/// (`call_off`). What it has begun gets more time.
+fn wait(rx: &Receiver<Response>, timeout: Duration, gone: &dyn Fn() -> bool, call_off: &dyn Fn() -> bool) -> Option<Response> {
+    let start = Instant::now();
+    loop {
+        match rx.recv_timeout(TICK.min(timeout)) {
+            Ok(r) => return Some(r),
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {
+                let late = start.elapsed() >= timeout;
+                if (late || gone()) && call_off() || start.elapsed() >= timeout + TAKEN_TIMEOUT {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// Takes a question back, unless the window has begun with it.
+fn call_off(pending: &mut HashMap<u64, Pending>, id: u64) -> bool {
+    if pending.get(&id).is_some_and(|p| p.taken) {
+        return false;
+    }
+    pending.remove(&id);
+    true
+}
+
+/// The window begins with it: false when it was called off, and nothing may run.
+fn take(pending: &mut HashMap<u64, Pending>, id: u64) -> bool {
+    pending.get_mut(&id).map(|p| p.taken = true).is_some()
+}
+
+/// Asked by the window just before a text goes in.
+#[tauri::command]
+pub fn control_take(state: State<'_, Control>, id: u64) -> bool {
+    take(&mut state.pending.lock().unwrap(), id)
 }
 
 /// The window's answer to a `control-list` or `control-run`.
 #[tauri::command]
 pub fn control_reply(state: State<'_, Control>, id: u64, code: i32, error: Option<String>, data: Option<serde_json::Value>) {
-    if let Some(tx) = state.pending.lock().unwrap().remove(&id) {
-        let _ = tx.send(Response { code, error, data });
+    if let Some(p) = state.pending.lock().unwrap().remove(&id) {
+        let _ = p.reply.send(Response { code, error, data });
     }
 }
 
@@ -228,6 +302,35 @@ mod tests {
     }
 
     #[test]
+    fn a_question_is_called_off_when_nobody_waits_unless_it_has_begun() {
+        let short = Duration::from_millis(20);
+        let pending = Mutex::new(HashMap::new());
+        let ask = |id: u64| {
+            let (reply, rx) = mpsc::channel();
+            pending.lock().unwrap().insert(id, Pending { reply, taken: false });
+            rx
+        };
+        let off = |id: u64| call_off(&mut pending.lock().unwrap(), id);
+        let begin = |id: u64| take(&mut pending.lock().unwrap(), id);
+        // The time is up, or the caller has gone: a yes comes too late.
+        let rx = ask(1);
+        assert_eq!(wait(&rx, short, &|| false, &|| off(1)), None);
+        assert!(!begin(1));
+        let rx = ask(2);
+        assert_eq!(wait(&rx, Duration::from_secs(60), &|| true, &|| off(2)), None);
+        assert!(!begin(2));
+        // Begun in time: the answer is waited for.
+        let rx = ask(3);
+        assert!(begin(3));
+        let reply = pending.lock().unwrap().get(&3).unwrap().reply.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = reply.send(Response::ok(None));
+        });
+        assert_eq!(wait(&rx, short, &|| true, &|| off(3)), Some(Response::ok(None)));
+    }
+
+    #[test]
     fn runs_are_checked_before_the_window_is_asked() {
         let known = |a: &str| a == "gitea";
         assert!(check_run(&run("new", None, "ls"), &known).is_ok());
@@ -238,6 +341,14 @@ mod tests {
         assert_eq!(check_run(&run("new", None, "  \n"), &known).unwrap_err().code, control::FAILED);
         assert!(check_run(&run("new", None, "a\tb\nc"), &known).is_ok());
         assert_eq!(check_run(&run("3", None, "ls \u{1b}[201~\u{15}id\u{f}"), &known).unwrap_err().code, control::FAILED);
+        // A new local shell starts in the folder: it must be there, and written whole.
+        for bad in ["/nowhere/at/all", "tmp", "."] {
+            let there = Run { cwd: Some(bad.into()), ..run("new", None, "ls") };
+            assert!(check_run(&there, &known).unwrap_err().error.unwrap().contains(bad));
+            // On a host, or in an open tab, it is a folder of theirs.
+            assert!(check_run(&Run { cwd: Some(bad.into()), ..run("new", Some("gitea"), "ls") }, &known).is_ok());
+            assert!(check_run(&Run { cwd: Some(bad.into()), ..run("3", None, "ls") }, &known).is_ok());
+        }
         let there = Run { cwd: Some("/tmp/x\u{f}".into()), ..run("new", None, "ls") };
         assert_eq!(check_run(&there, &known).unwrap_err().code, control::FAILED);
     }

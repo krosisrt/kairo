@@ -11,6 +11,8 @@ export interface RevealRequest {
   col?: number;
   /** How much to select from `col`. */
   len?: number;
+  /** Go to this heading instead, a link's `#name`: the line is not known yet. */
+  heading?: string;
 }
 
 class Reveal {
@@ -18,6 +20,10 @@ class Reveal {
 
   request(path: string, line: number, col?: number, len?: number): void {
     this.pending = { path, line, col, len };
+  }
+
+  requestHeading(path: string, heading: string): void {
+    this.pending = { path, line: 1, heading };
   }
 }
 

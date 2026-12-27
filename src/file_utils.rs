@@ -67,6 +67,9 @@ pub fn is_env_name(name: &str) -> bool {
 /// Templates of `.env` that hold no real values, so are indexed like any file.
 const ENV_TEMPLATES: &[&str] = &[".env.example", ".env.sample", ".env.template", ".env.dist"];
 
+/// The same with a name before it (`example.env`).
+const ENV_TEMPLATE_STEMS: &[&str] = &["example", "sample", "template", "dist"];
+
 /// Files that typically hold credentials: indexed by name only.
 pub fn is_secret_name(name: &str) -> bool {
     const NAMES: &[&str] = &[
@@ -79,6 +82,10 @@ pub fn is_secret_name(name: &str) -> bool {
     }
     if NAMES.contains(&name) {
         return true;
+    }
+    // `prod.env` is an env file as `.env.prod` is.
+    if let Some((stem, "env")) = name.to_ascii_lowercase().rsplit_once('.') {
+        return !ENV_TEMPLATE_STEMS.contains(&stem);
     }
     Path::new(name)
         .extension()
@@ -144,8 +151,10 @@ pub fn classify(path: &Path) -> FileKind {
     if crate::database_file::has_name(path) {
         return FileKind::Database;
     }
+    if crate::log_filter::is_log(&name) {
+        return FileKind::Log;
+    }
     match ext.as_str() {
-        "log" => FileKind::Log,
         "conf" | "ini" | "json" | "yaml" | "yml" => FileKind::Config,
         _ => FileKind::Note,
     }
@@ -299,13 +308,19 @@ mod tests {
     #[test]
     fn secrets_are_classified_by_name() {
         let p = std::path::Path::new;
-        for name in [".env", ".env.local", ".env.production", "server.pem", "tls.KEY", "id_ed25519", ".netrc"] {
+        for name in [".env", ".env.local", ".env.production", "server.pem", "tls.KEY", "id_ed25519", ".netrc", "prod.env", "secrets.ENV"] {
             assert_eq!(classify(p(name)), FileKind::Secret, "{name}");
         }
-        for name in [".env.example", ".env.sample", "id_ed25519.pub", "keys.md", ".envrc"] {
+        for name in [".env.example", ".env.sample", "id_ed25519.pub", "keys.md", ".envrc", "example.env", "sample.env", "env.md"] {
             assert_ne!(classify(p(name)), FileKind::Secret, "{name}");
         }
         assert_eq!(classify(p("notes.db")), FileKind::Database);
+        for name in ["app.log", "app.log.1", "APP.LOG.12", "nohup.out"] {
+            assert_eq!(classify(p(name)), FileKind::Log, "{name}");
+        }
+        for name in ["catalog.1", "out", "logs.md"] {
+            assert_ne!(classify(p(name)), FileKind::Log, "{name}");
+        }
         assert_eq!(classify(p(".gitignore")), FileKind::Config);
         assert_eq!(classify(p(".env.example")), FileKind::Config);
     }

@@ -30,6 +30,7 @@ const LOADERS: Record<string, (fileName: string) => Promise<Extension>> = {
   php: async () => (await import('@codemirror/lang-php')).php({ plain: true }),
   markdown: async () => (await import('@codemirror/lang-markdown')).markdown(),
   // Languages without a Lezer grammar use CodeMirror 5's modes.
+  diff: async () => legacy((await import('@codemirror/legacy-modes/mode/diff')).diff),
   toml: async () => legacy((await import('@codemirror/legacy-modes/mode/toml')).toml),
   ini: async () => legacy((await import('@codemirror/legacy-modes/mode/properties')).properties),
   bash: async () => legacy((await import('@codemirror/legacy-modes/mode/shell')).shell),

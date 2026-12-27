@@ -119,26 +119,31 @@ const LEAVING = {
   window: { ask: 'Close this window', also: 'Closing the window', ok: 'Close' },
 };
 
+const ROLLED_BACK = 'A change that waits for Commit is rolled back';
+
 /**
  * The one question before a window or the app goes: about unsaved documents, with the terminals that
  * end named under it, or about the terminals alone. One terminal closes as asked; several ask (owner,
- * 2026-11-30, SKEIN-9), and so does a change in a database that waits for Commit.
+ * 2026-11-30, SKEIN-9), and so do a change in a database that waits for Commit and a transfer under way.
  */
-async function askLeaving(how: keyof typeof LEAVING, { files, terminals, changes }: WindowWork): Promise<QuitAnswer | null> {
+async function askLeaving(how: keyof typeof LEAVING, { files, terminals, changes, transfers }: WindowWork & Pick<QuitAsk, 'transfers'>): Promise<QuitAnswer | null> {
   const w = LEAVING[how];
   const n = terminals.length;
   const list = terminals.join(', ');
   const ends = n ? `${w.also} also ends ${n === 1 ? 'a terminal' : `${n} terminals`}: ${list}.` : '';
-  const waits = changes.length ? `A change that waits for Commit is rolled back: ${changes.join(', ')}.` : '';
-  if (files.length) return askSave(files, [waits, ends].map((t) => t && `\n\n${t}`).join(''));
-  if (waits) return (await dialog.confirm(`${w.ask} without Commit?`, { okLabel: w.ok, danger: true, detail: [waits, ends].filter(Boolean).join('\n\n') })) ? 'save' : null;
+  const waits = changes.length ? `${ROLLED_BACK}: ${changes.join(', ')}.` : '';
+  const moving = transfers.length === 1 ? 'a transfer' : `${transfers.length} transfers`;
+  const stops = transfers.length ? `${w.also} stops ${moving}: ${transfers.join(', ')}.` : '';
+  const more = [waits, stops, ends].filter(Boolean);
+  if (files.length) return askSave(files, more.map((t) => `\n\n${t}`).join(''));
+  if (waits || stops) return (await dialog.confirm(waits ? `${w.ask} without Commit?` : `${w.ask} and stop ${moving}?`, { okLabel: w.ok, danger: true, detail: more.join('\n\n') })) ? 'save' : null;
   if (n < 2) return 'save';
   return (await dialog.confirm(`${w.ask} and its ${n} terminals?`, { okLabel: w.ok, danger: true, detail: list })) ? 'save' : null;
 }
 
 /** Before this window closes. False: it stays. */
-export async function confirmClose({ terminals, changes }: Omit<WindowWork, 'files'>, opts: CloseOptions = {}): Promise<boolean> {
-  const answer = await askLeaving('window', { files: unsavedNames(opts), terminals, changes });
+export async function confirmClose(work: Omit<WindowWork, 'files'> & Pick<QuitAsk, 'transfers'>, opts: CloseOptions = {}): Promise<boolean> {
+  const answer = await askLeaving('window', { files: unsavedNames(opts), ...work });
   return !!answer && settle(documents.dirtyPaths, answer, !!opts.autoSave);
 }
 
@@ -163,10 +168,28 @@ function orphanedBy(closing: Tab[]): string[] {
   return closing.filter((t) => isFileTab(t) && t.mode === 'source' && !stillOpen.has(t.path)).map((t) => t.path);
 }
 
+/**
+ * Before session tabs close: a change that waits for Commit asks. One terminal closes as asked;
+ * several connected ones at once ask (owner, 2026-11-30, SKEIN-9).
+ */
+async function confirmSessions(closing: Tab[]): Promise<boolean> {
+  const ids = closing.map((t) => t.id);
+  const waiting = sessions.tabs.filter((t) => ids.includes(t.id) && t.db?.waiting).map((t) => t.title);
+  const live = sessions.live(ids).map((t) => t.title);
+  const ask = (message: string, detail: string) => dialog.confirm(message, { okLabel: 'Close', danger: true, detail });
+  if (waiting.length) {
+    if (closing.length === 1) return ask(`Close “${waiting[0]}” without Commit?`, `${ROLLED_BACK}.`);
+    const ends = live.length ? `\n\nIt also ends ${live.length === 1 ? 'a terminal' : `${live.length} terminals`}: ${live.join(', ')}.` : '';
+    return ask(`Close ${closing.length} tabs without Commit?`, `${ROLLED_BACK}: ${waiting.join(', ')}.${ends}`);
+  }
+  return live.length < 2 || ask(`Close ${live.length} terminals?`, live.join(', '));
+}
+
 /** Close a tab, first offering to save its unsaved edits if it's the last view of them. */
 export async function closeTab(paneId: string, tabId: string, opts: CloseOptions = {}): Promise<void> {
   const tab = layout.paneById(paneId)?.tabs.find((t) => t.id === tabId);
   if (!tab) return;
+  if (!(await confirmSessions([tab]))) return;
   if (!(await confirmDiscard(orphanedBy([tab]), opts))) return;
   layout.closeTab(paneId, tabId);
 }
@@ -178,9 +201,7 @@ export async function closeTabs(paneId: string, tabIds: string[], opts: CloseOpt
   const ids = new Set(tabIds);
   const closing = pane.tabs.filter((t) => ids.has(t.id));
   if (!closing.length) return;
-  // One terminal closes as asked; several connected ones at once ask (owner, 2026-11-30, SKEIN-9).
-  const live = sessions.live(tabIds);
-  if (live.length > 1 && !(await dialog.confirm(`Close ${live.length} terminals?`, { okLabel: 'Close', danger: true, detail: live.map((t) => t.title).join(', ') }))) return;
+  if (!(await confirmSessions(closing))) return;
   if (!(await confirmDiscard(orphanedBy(closing), opts))) return;
   layout.closeTabs(paneId, closing.map((t) => t.id));
 }

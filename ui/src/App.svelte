@@ -36,8 +36,9 @@
     confirmQuit,
     cancelQuit,
     windowWork,
+    transfersEnding,
     onMenuNewDocument,
-    onMenuGo,
+    onMenuGo, onOpenGuide,
     onTabReceived,
     type HandedTab,
     takeHandedFiles,
@@ -70,12 +71,13 @@
   import { hitTest, type Hit, type Rect } from '@krosis/theme-kit';
   import { AppMenu, BarChips, SplitButton, WindowButtons } from '@krosis/theme-kit/svelte';
   import { appMenu, linuxShortcut, paneOf } from '$lib/appMenu';
-  import { dialogUp, placeOf } from '$lib/keyPlace';
+  import { dialogUp, helpAsked, placeOf } from '$lib/keyPlace';
   import { followKeys } from '$lib/customKeys.svelte';
   import { OS, isMac, label as keyLabel, shortcut, withKey } from '$lib/shortcuts';
   import { EDIT_COMMANDS, editCommand, type EditCommand } from '$lib/editCommands';
   import { checkFileDrop, focusFileDrop, isSide, uploadsAt } from '$lib/paneDrop';
   import { documents } from '$lib/documents.svelte';
+  import { isWorkbook } from '$lib/preview';
   import { dialog } from '$lib/dialog.svelte';
   import { updates } from '$lib/updates.svelte';
   import { answerQuit, closeTab, closeTabs, closePathGuarded, confirmClose, saveDocument, unsavedNames } from '$lib/docActions';
@@ -89,6 +91,7 @@
   import { revealLine } from '$lib/reveal.svelte';
   import { codeNav, type EditorAction, type Place } from '$lib/codeNav.svelte';
   import { toolHost } from '$lib/toolbox.svelte';
+  import { openGuide, topicFor } from '$lib/guide/store.svelte';
   import { checkers, isRegexChecker, noteActive, sourceOf, testOn } from '$lib/regexcheck/store.svelte';
   import QuickPick, { type PickItem } from './components/QuickPick.svelte';
   import Omnibox, { type OmniItem, sideOf } from './components/Omnibox.svelte';
@@ -107,7 +110,7 @@
   import { applyTheme } from '$lib/theme';
   import { customSchemes, loadCustomSchemes } from '$lib/customSchemes.svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
-  import { Settings, PanelLeft, GitCompare, Logs, FilePen, TriangleAlert, CircleArrowDown, Unplug, Bell, ArrowLeftRight } from '$lib/icons';
+  import { Settings, PanelLeft, GitCompare, Logs, FilePen, TriangleAlert, CircleArrowDown, Unplug, Bell, ArrowLeftRight, CircleQuestionMark } from '$lib/icons';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
@@ -123,6 +126,8 @@
       open?: HandedTab | null;
       /** Check for Updates… chosen with no window open: run it once loaded (OCU-56). */
       check_updates?: boolean;
+      /** Settings › About asked for this topic of the guide with no window open. */
+      guide?: string | null;
     };
   }).__KAIRO_INIT__ ?? {};
 
@@ -215,6 +220,7 @@
   let results      = $state.raw<SearchResult[]>([]);
   /** More files matched than the search lists. */
   let searchTruncated = $state(false);
+  let searchUnread = $state(0);
   /** Why the query can't run (an invalid regex), if it can't. */
   let searchError  = $state<string | null>(null);
   /** A content search is under way (for the field's "Contents" row). */
@@ -317,7 +323,8 @@
   const comparePaths = $derived.by(() => {
     if (layout.activeTab?.session) return null;
     const [a, b] = layout.panes.map((p) => layout.activePath(p)).filter((p) => !!p);
-    return a && b ? { a, b } : null;
+    // An Excel file has no text to compare.
+    return a && b && !isWorkbook(a) && !isWorkbook(b) ? { a, b } : null;
   });
 
   // ── Sessions (docs/one-app/PLAN.md §2.1) ──────────────────────────────────
@@ -339,6 +346,7 @@
     const heard = [
       here.listen<{ id: number }>('control-list', ({ payload }) => void invoke('control_reply', { id: payload.id, code: 0, error: null, data: sessions.ui?.openTabs() ?? [] })),
       here.listen<ControlRun>('control-run', ({ payload }) => withSessions((ui) => ui.runText(payload))),
+      here.listen<{ id: number }>('control-gone', ({ payload }) => sessions.ui?.dropRun(payload.id)),
     ];
     return () => { for (const h of heard) void h.then((stop) => stop()); };
   });
@@ -494,7 +502,13 @@
   // Persist the pane/tab layout whenever it changes.
   $effect(() => {
     const snap = layout.serialize();
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify(snap));
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(snap));
+    } catch {
+      // The storage is full: the tabs without the SQL typed in them.
+      const bare = JSON.stringify(snap, (k, v) => (k === 'session' && v ? { ...v, sql: undefined, query: undefined, was: undefined } : v));
+      try { localStorage.setItem(LAYOUT_KEY, bare); } catch (e) { console.error('the tabs could not be saved', e); }
+    }
   });
 
   // The window title is hidden in the title bar, but names the window in the
@@ -655,10 +669,10 @@
     else runCommand(id);
   }
 
-  /** The menu's keys, before the editor's own, as a menu bar's are. Not over a dialog. */
-  function handleLinuxKeydown(e: KeyboardEvent) {
-    if (isMac || dialogUp()) return;
-    const id = linuxShortcut(e, placeOf(e.target));
+  /** Before anything in the page: Help Here, and on Linux the menu's keys, as a menu bar's are. Not over a dialog. */
+  function handleKeydownFirst(e: KeyboardEvent) {
+    if (dialogUp()) return;
+    const id = helpAsked(e) ? 'helpHere' : isMac ? null : linuxShortcut(e, placeOf(e.target));
     if (!id) return;
     e.preventDefault();
     e.stopPropagation();
@@ -791,6 +805,7 @@
     if (!q) {
       results = [];
       searchTruncated = false;
+      searchUnread = 0;
       searchError = null;
       searching = false;
       return;
@@ -805,11 +820,13 @@
         if (cancelled) return;
         results = r.results;
         searchTruncated = r.truncated;
+        searchUnread = r.unread;
         searchError = null;
       } catch (e) {
         if (cancelled) return;
         results = [];
         searchTruncated = false;
+        searchUnread = 0;
         // A regex that doesn't compile, mostly: say so instead of "no matches".
         searchError = String(e).replace(/^Error:\s*/, '');
       } finally {
@@ -929,7 +946,7 @@
       description: hostSearch?.hostText(h), detail, icon: sessionIcon(h.kind === 'ftp' ? 'files' : terminal ? 'ssh' : 'database'), color: h.iconColor ?? h.tabColor,
       run: () => withSessions((ui) => ui.connect(h.alias, null)),
       beside: (side) => withSessions((ui) => ui.connect(h.alias, side)),
-      debug: terminal && h.kind !== 'local' && h.kind !== 'command' ? () => withSessions((ui) => ui.debug(h.alias)) : undefined,
+      debug: !h.kind || h.kind === 'ssh' ? () => withSessions((ui) => ui.debug(h.alias)) : undefined,
     };
   }
 
@@ -1010,6 +1027,35 @@
     return scored.slice(0, limit).map((s) => s.item);
   }
 
+  /** The guide's pages, for their topics: fetched with the first search, not at the start. */
+  let guidePages = $state.raw<{ all: typeof import('$lib/guide/pages'); view: typeof import('$lib/guide/view') } | null>(null);
+  let guideAsked = false;
+  $effect(() => {
+    if (guideAsked || !omniOpen || parsed.mode !== 'search' || parsed.text.trim().length < 2) return;
+    guideAsked = true;
+    Promise.all([import('$lib/guide/pages'), import('$lib/guide/view')]).then(([all, view]) => { guidePages = { all, view }; }, (e) => console.error('guide:', e));
+  });
+
+  /** Parts of the guide whose title fits `text`. */
+  function guideItems(text: string, limit: number): OmniItem[] {
+    if (!guidePages || text.length < 2) return [];
+    const { all: { guide }, view } = guidePages;
+    return [...guide.topics.values()]
+      .filter((s) => view.here(s, OS))
+      .map((s) => ({ s, score: commandScore(text, s.title) ?? -Infinity }))
+      .filter((x) => x.score >= TIER_COMMAND)
+      .sort((a, b) => b.score - a.score || a.s.level - b.s.level)
+      .slice(0, limit)
+      .map(({ s }) => {
+        const m = fuzzy(text, s.title);
+        const page = guide.pages.find((p) => p.path === s.page)!;
+        return {
+          key: `guide:${s.topic}`, section: 'Guide', label: s.title, marks: m ? toRanges(m.positions) : undefined,
+          description: s.level > 1 ? page.title : 'Kairo Guide', icon: CircleQuestionMark, run: () => openGuide(s.topic),
+        };
+      });
+  }
+
   const omniItems = $derived.by((): OmniItem[] => {
     if (!omniOpen) return [];
     const { mode, text } = parsed;
@@ -1056,10 +1102,11 @@
       if (namesOnly) return out;
       if (wsSymbols.q === t) wsSymbols.defs.slice(0, 4).forEach((d, i) => out.push(symbolItem(d, i, 'Symbols')));
       out.push(...commandItems(t, 4, TIER_COMMAND, false));
+      out.push(...guideItems(t, 3));
       if (searching || contentFiles > 0) {
         out.push({
           key: 'contents', section: 'Contents', label: `Files that mention “${t}”`, description: 'in the sidebar',
-          detail: searching && !contentFiles ? 'searching…' : `${contentFiles} file${contentFiles === 1 ? '' : 's'} · ⌘⏎`,
+          detail: searching && !contentFiles ? 'searching…' : `${contentFiles} file${contentFiles === 1 ? '' : 's'} · ${isMac ? '⌘' : 'Ctrl+'}⏎`,
           run: showContentResults,
         });
       }
@@ -1294,6 +1341,8 @@
     else if (action === 'refresh') void handleRefresh();
     else if (action === 'newTerminal') sessions.newTerminal();
     else if ((action === 'find' || action === 'findReplace') && !codeNav.active) focusTitleSearch();
+    // In a table F2 is Edit Cell: on Linux the menu has the key first.
+    else if (action === 'rename' && document.activeElement?.closest('.table-view')) document.activeElement.dispatchEvent(new CustomEvent('edit-cell', { bubbles: true }));
     else codeNav.active?.run(action as EditorAction);
   }
 
@@ -1309,6 +1358,10 @@
     else if (id === 'indexUsage') void openSettings({ section: 'files', usage: true });
     else if (id === 'settings') void openSettings();
     else if (id === 'showHidden') void getConfig().then((c) => setShowHidden(!c.show_hidden)).catch((e) => { statusText = `Show Hidden Files: ${e}`; });
+    else if (id === 'guide') openGuide();
+    else if (id === 'helpHere') { const topic = topicFor(layout.activeTab); if (topic) openGuide(topic); }
+    else if (id === 'keyList') openGuide('reference.shortcuts');
+    else if (id === 'whatsNew') openGuide('whats-new.latest');
     else if (isSessionCommand(id)) withSessions((ui) => void ui.run(id));
     else runMenuAction(id);
   }
@@ -1316,20 +1369,32 @@
   // ---------------------------------------------------------------------------
   // Toolbar actions
   // ---------------------------------------------------------------------------
+  /** In the sidebar's status line; where that is not in sight, in a dialog. */
+  function sayNewDoc(message: string) {
+    if (sidebarVisible && findView.view === 'index') statusText = message;
+    else void dialog.alert('No new document', message);
+  }
   async function handleNewDoc() {
     const dir = appSettings.newDocPath.trim() || (folders[0]?.path ?? '');
     if (!dir) {
-      statusText = 'Set a default path in Settings → General → New document.';
+      sayNewDoc('Set a default path in Settings → General → New document.');
       return;
     }
     const name     = resolveNameTemplate(appSettings.newDocNameTemplate);
-    const fullPath = dir.replace(/\/+$/, '') + '/' + name;
+    const dot = name.lastIndexOf('.');
+    const [stem, ending] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    let fullPath = '';
     try {
-      await createNewFile(fullPath);
+      // A name of the day is taken by the day's second document: _2, _3, …
+      for (let n = 1; ; n++) {
+        fullPath = `${dir.replace(/\/+$/, '')}/${n > 1 ? `${stem}_${n}${ending}` : name}`;
+        try { await createNewFile(fullPath); break; }
+        catch (e) { if (n >= 99 || !/exists/i.test(String(e))) throw e; }
+      }
       await reload();
       openFile(fullPath);
     } catch (e) {
-      statusText = `Error creating file: ${e}`;
+      sayNewDoc(`Error creating file: ${e}`);
     }
   }
 
@@ -1511,6 +1576,7 @@
       keep(await onMenuNewDocument(() => { void handleNewDoc(); }));
       keep(await followKeys());
       keep(await onMenuGo(runCommand));
+      keep(await onOpenGuide(openGuide));
       if (!isMac) {
         const { listen } = await import('@tauri-apps/api/event');
         const read = () => getConfig().then((c) => { hiddenShown = c.show_hidden; }).catch(() => {});
@@ -1520,6 +1586,7 @@
       // Updates (OCU-56): Check for Updates…, the daily check's chip, the download's progress.
       keep(await updates.listen());
       if (windowInit.check_updates) void updates.check();
+      if (windowInit.guide) openGuide(windowInit.guide);
       // A tab dragged out of another Kairo window and let go over this one: it goes
       // into the pane under the pointer, at that slot (see `drop_tab` in windows.rs).
       keep(await onTabReceived(({ tab, x, y }) => {
@@ -1547,7 +1614,7 @@
       }));
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       keep(await getCurrentWindow().onCloseRequested(async (e) => {
-        if (!(await confirmClose(sessionWork(), { autoSave: appSettings.autoSaveOnBlur }))) e.preventDefault();
+        if (!(await confirmClose({ ...sessionWork(), transfers: await transfersEnding().catch(() => []) }, { autoSave: appSettings.autoSaveOnBlur }))) e.preventDefault();
         else await backups.dropAll();
       }));
 
@@ -1657,7 +1724,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={handleLinuxKeydown} onkeydown={handleAppKeydown} bind:innerWidth={windowWidth} />
+<svelte:window onkeydowncapture={handleKeydownFirst} onkeydown={handleAppKeydown} bind:innerWidth={windowWidth} />
 
 <div class="app-layout">
   <!-- Custom title bar (macOS overlay traffic lights).
@@ -1762,6 +1829,7 @@
       reveal={revealRequest}
       dropLabel={sidebarDropLabel}
       searchTruncated={namesOnly ? false : searchTruncated}
+      searchUnread={namesOnly ? 0 : searchUnread}
       searchError={namesOnly ? nameSearch.error : searchError}
       {named}
       {namedFolders}

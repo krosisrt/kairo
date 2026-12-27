@@ -16,8 +16,6 @@
   }
   let { a, b, settings = DEFAULT_SETTINGS, onClose }: Props = $props();
 
-  const MAX_ROWS = 3000;
-
   let result = $state<DiffResult | null>(null);
   let error   = $state<string | null>(null);
 
@@ -59,10 +57,6 @@
   const bTitle = $derived(b.kind === 'text' ? b.label : b.path);
 
   const rows        = $derived(result?.rows ?? []);
-  const shownRows   = $derived(rows.slice(0, MAX_ROWS));
-  const rowsCut     = $derived(rows.length > MAX_ROWS || (result?.truncated ?? false));
-  const addCount    = $derived(rows.filter(r => r.tag === 'insert' || r.tag === 'replace').length);
-  const delCount    = $derived(rows.filter(r => r.tag === 'delete' || r.tag === 'replace').length);
 
   const rowH = $derived(Math.round(settings.fontSize * settings.lineHeight));
 
@@ -94,8 +88,8 @@
     </div>
     <div class="right">
       {#if result}
-        <span class="stat add-fg">+{addCount}</span>
-        <span class="stat del-fg">−{delCount}</span>
+        <span class="stat add-fg">+{result.added.toLocaleString()}</span>
+        <span class="stat del-fg">−{result.removed.toLocaleString()}</span>
       {/if}
       <button class="tk-icon-btn tk-small" onclick={() => onClose?.()} title="Close compare">
         <X size={14} />
@@ -107,7 +101,7 @@
     <div class="diff-msg">Could not diff files:<br />{error}</div>
   {:else if !result}
     <div class="diff-msg">Comparing…</div>
-  {:else if rows.length === 0}
+  {:else if !result.added && !result.removed}
     <div class="diff-msg">Files are identical.</div>
   {:else}
     <div class="diff-scroll" style="font-size:{settings.fontSize}px; line-height:{rowH}px; tab-size:{settings.tabSize}">
@@ -117,7 +111,10 @@
           <col class="gutter" /><col class="content" />
         </colgroup>
         <tbody>
-          {#each shownRows as row (row.left_no !== null ? 'l' + row.left_no : 'r' + row.right_no)}
+          {#each rows as row (row.left_no !== null ? 'l' + row.left_no : 'r' + row.right_no)}
+            {#if row.tag === 'skip'}
+              <tr class="row row-skip"><td class="skip" colspan="4">{row.left}</td></tr>
+            {:else}
             {@const p = parts(row)}
             <tr class="row row-{row.tag}">
               <!-- left / old -->
@@ -139,11 +136,12 @@
                 {/if}
               </td>
             </tr>
+            {/if}
           {/each}
         </tbody>
       </table>
-      {#if rowsCut}
-        <div class="trunc">Diff truncated — showing first {MAX_ROWS.toLocaleString()} rows.</div>
+      {#if result.truncated}
+        <div class="trunc">Only the first {rows.length.toLocaleString()} rows are shown; + and − count the whole texts.</div>
       {/if}
     </div>
   {/if}
@@ -253,6 +251,12 @@
 :global(:root[data-theme="light"]) .row-insert  .right, :global(:root[data-theme="light"]) .row-replace .right { background: rgba(46, 160, 67, 0.12); }
 
 
+  .skip {
+    padding: 4px 16px;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    background: var(--bg-code);
+  }
   .trunc {
     padding: 12px 16px;
     font-size: var(--font-size-xs);

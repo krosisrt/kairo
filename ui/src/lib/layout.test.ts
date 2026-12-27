@@ -138,6 +138,15 @@ describe('panes', () => {
     expect(layout.panes[1].tabs).toHaveLength(1);
   });
 
+  it('a preview opens in the same pane when there is no other and no room for one', () => {
+    layout.area = { w: 300, h: 300 };
+    layout.openPreview('/c');
+    expect(layout.panes).toHaveLength(1);
+    expect(layout.activeTab?.path).toBe('/c');
+    expect(layout.activeTab?.mode).toBe('preview');
+    layout.area = { w: 0, h: 0 };
+  });
+
   it('opening beside uses the pane on the right, or makes one', () => {
     layout.openBeside('/x');
     expect(paths(1)).toEqual(['/x']);

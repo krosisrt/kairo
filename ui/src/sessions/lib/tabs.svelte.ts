@@ -219,9 +219,10 @@ class TabStore {
   /** A tab from another window (the hand-over message, windows.rs): a connected session goes on here,
    *  with its name; any other opens again. */
   receive(session: unknown, live: unknown, where: Where = {}): Tab | null {
-    const s = readSession(session);
+    const s = readSession(session, Infinity);
     if (!s) return null;
     const t = this.open(s.kind, s.target, s.title, null, where, undefined, s.file);
+    if (s.sql) layout.setSessionText(t.id, s.sql, s.query && s.was !== undefined ? { file: s.query, was: s.was } : null);
     const l = readLive(live);
     if (l) {
       t.adopted = l;

@@ -3,6 +3,7 @@
  * `..key` (anywhere below), `[0,2]`, `['a','b']` and slices `[1:3]`.
  * No filter expressions — enough to pull values out of an API response.
  */
+import { LongNumber } from './exactJson';
 
 type Step =
   | { t: 'key'; keys: string[] }
@@ -71,7 +72,7 @@ function findClose(s: string, open: number): number {
   throw new JsonPathError('Missing ]');
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof LongNumber);
 
 function children(v: unknown): unknown[] {
   if (Array.isArray(v)) return v;

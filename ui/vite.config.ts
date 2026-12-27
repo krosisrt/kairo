@@ -26,6 +26,8 @@ export default defineConfig(async () => ({
     port: 5173,
     // Fail if port is already in use (Tauri expects a fixed port).
     strictPort: true,
+    // The guide's pages are above ui/.
+    fs: { allow: [resolve(__dirname, '..')] },
     watch: {
       // Don't watch the Rust source — cargo handles that.
       ignored: ['**/src-tauri/**'],
@@ -38,6 +40,9 @@ export default defineConfig(async () => ({
   // Tests read stylesheets as they are: by default Vitest hands over empty ones, even with ?raw.
   // Node 25 and later have a localStorage of their own, empty without a file: it would hide jsdom's.
   test: { css: true, execArgv: ['--no-experimental-webstorage'] },
+
+  // Modules, so that a worker fetches the parts it needs (lib/markdown/extras) as the page does.
+  worker: { format: 'es' },
 
   build: {
     // macOS 13, the oldest supported, has WebKit 16; Linux has a newer WebKitGTK.

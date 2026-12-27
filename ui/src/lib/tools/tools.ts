@@ -5,18 +5,20 @@
 import type { Ctx, Output, Tool } from './types';
 import { card, check, doc, fail, stem, text } from './types';
 import { base64Alphabet, fromBase64, hexDump, randomInt, toBase64, toHex, utf8Bytes, utf8Text } from './bytes';
-import { validateJson } from '../jsonTools';
+import { respaceJson, sortJsonKeys, validateJson } from '../jsonTools';
 import { formatEpoch, isoLocal, isoUtc, parseDate, parseEpoch } from './time';
 import { HASH_ALGOS, digest, type HashAlgo } from './hash';
 import { csvToObjects, looksLikeCsv, objectsToRows, parseCsv, rowsToMarkdown, sniffDelimiter, toCsv } from './csv';
 import { INSPECTORS, decodeBase64Text, decodeJwt, findAll, type Inspector } from './inspectors';
 import { INVISIBLE_RE, cleanInvisibles } from './chars';
+import { HELD_CLICK } from '../shortcuts';
+import { fits, marked, markNumber, parseExact, stringifyExact, twiceNote, unmarked } from './exactJson';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function parseJson(input: string): { ok: true; value: unknown } | { ok: false; message: string } {
+function parseJson(input: string): { ok: true; value: unknown; twice: string[] } | { ok: false; message: string } {
   try {
-    return { ok: true, value: JSON.parse(input) };
+    return { ok: true, ...parseExact(input) };
   } catch {
     const e = validateJson(input);
     return { ok: false, message: e ? `Not valid JSON: line ${e.line}, column ${e.col}: ${e.message}` : 'Not valid JSON' };
@@ -118,14 +120,6 @@ const encodeTools: Tool[] = [
 
 // ── JSON ─────────────────────────────────────────────────────────────────────
 
-function sortKeys(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(sortKeys);
-  if (v && typeof v === 'object') {
-    return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]));
-  }
-  return v;
-}
-
 const jsonTools: Tool[] = [
   {
     // Any text, in any file: the selection, or the whole document. The panel marks the line.
@@ -143,7 +137,7 @@ const jsonTools: Tool[] = [
     applies: looksJson, detects: (s) => looksJson(s) && !s.trim().includes('\n'),
     run(s, ctx) {
       const r = parseJson(s);
-      return r.ok ? text(JSON.stringify(r.value, null, indent(ctx))) : fail(r.message);
+      return r.ok ? text(respaceJson(s, indent(ctx))) : fail(r.message);
     },
   },
   {
@@ -152,7 +146,7 @@ const jsonTools: Tool[] = [
     applies: looksJson, detects: (s) => looksJson(s) && s.trim().includes('\n'),
     run(s) {
       const r = parseJson(s);
-      return r.ok ? text(JSON.stringify(r.value)) : fail(r.message);
+      return r.ok ? text(respaceJson(s, 0)) : fail(r.message);
     },
   },
   {
@@ -163,7 +157,8 @@ const jsonTools: Tool[] = [
       const r = parseJson(s);
       if (!r.ok) return fail(r.message);
       const oneLine = !s.trim().includes('\n');
-      return text(JSON.stringify(sortKeys(r.value), null, oneLine ? undefined : indent(ctx)));
+      const sorted = sortJsonKeys(s);
+      return text(oneLine ? sorted : respaceJson(sorted, indent(ctx)));
     },
   },
   {
@@ -340,8 +335,8 @@ const convertTools: Tool[] = [
       const y = await yaml();
       return doc({
         name: `${stem(ctx.fileName)}.yaml`,
-        text: y.dump(r.value, { indent: indent(ctx), lineWidth: -1, noRefs: true }),
-        note: `From ${ctx.fileName || 'the selection'} · JSON → YAML`,
+        text: unmarked(y.dump(marked(r.value), { indent: indent(ctx), lineWidth: -1, noRefs: true })),
+        note: `From ${ctx.fileName || 'the selection'} · JSON → YAML${twiceNote(r.twice)}`,
       });
     },
   },
@@ -352,14 +347,22 @@ const convertTools: Tool[] = [
       const y = await yaml();
       let docs: unknown[];
       try {
-        docs = y.loadAll(s);
+        // A long number is read as a word, and written without its quotes.
+        const long = (tag: typeof y.intCoreTag) => ({
+          ...tag,
+          resolve: (source: string, explicit: boolean, name: string) => {
+            const v = tag.resolve(source, explicit, name);
+            return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?$/.test(source) && !fits(source) ? markNumber(source) : v;
+          },
+        });
+        docs = y.loadAll(s, { schema: y.CORE_SCHEMA.withTags(long(y.intCoreTag), long(y.floatCoreTag)) });
       } catch (e) {
         return fail(`Not valid YAML: ${(e as Error).message.split('\n')[0]}`);
       }
       const value = docs.length === 1 ? docs[0] : docs;
       return doc({
         name: `${stem(ctx.fileName)}.json`,
-        text: JSON.stringify(value, null, indent(ctx)) + '\n',
+        text: stringifyExact(value, indent(ctx)) + '\n',
         note: `From ${ctx.fileName || 'the selection'} · YAML → JSON${docs.length > 1 ? ` (${docs.length} documents, as an array)` : ''}`,
       });
     },
@@ -371,7 +374,7 @@ const convertTools: Tool[] = [
       const objs = csvToObjects(s);
       return doc({
         name: `${stem(ctx.fileName)}.json`,
-        text: JSON.stringify(objs, null, indent(ctx)) + '\n',
+        text: stringifyExact(objs, indent(ctx)) + '\n',
         note: `From ${ctx.fileName || 'the selection'} · CSV → JSON · ${objs.length} rows`,
       });
     },
@@ -391,7 +394,7 @@ const convertTools: Tool[] = [
       const r = parseJson(s);
       if (!r.ok) return fail(r.message);
       const rows = objectsToRows(r.value);
-      return doc({ name: `${stem(ctx.fileName)}.csv`, text: toCsv(rows), note: `From ${ctx.fileName || 'the selection'} · JSON → CSV · ${rows.length - 1} rows` });
+      return doc({ name: `${stem(ctx.fileName)}.csv`, text: toCsv(rows), note: `From ${ctx.fileName || 'the selection'} · JSON → CSV · ${rows.length - 1} rows${twiceNote(r.twice)}` });
     },
   },
   {
@@ -402,7 +405,7 @@ const convertTools: Tool[] = [
       if (!t) return fail('Not a JWT');
       return doc({
         name: `${stem(ctx.fileName)}-jwt.json`,
-        text: JSON.stringify({ header: t.header, payload: t.payload }, null, indent(ctx)) + '\n',
+        text: stringifyExact({ header: t.header, payload: t.payload }, indent(ctx)) + '\n',
         note: 'JWT header and payload, decoded · signature not checked',
       });
     },
@@ -415,7 +418,7 @@ const convertTools: Tool[] = [
       if (!bytes) return fail('Not valid Base64');
       const t = decodeBase64Text(s.trim());
       if (t) {
-        const pretty = t.json !== undefined ? JSON.stringify(t.json, null, indent(ctx)) : t.text;
+        const pretty = t.json !== undefined ? stringifyExact(t.json, indent(ctx)) : t.text;
         return doc({ name: `${stem(ctx.fileName)}-decoded.${t.json !== undefined ? 'json' : 'txt'}`, text: pretty + '\n', note: `Base64, decoded · ${bytes.length} bytes` });
       }
       return doc({ name: `${stem(ctx.fileName)}-decoded.hex.txt`, text: hexDump(bytes) + '\n', note: `Base64, decoded · ${bytes.length} bytes of binary data` });
@@ -469,7 +472,7 @@ export function extract(ins: Inspector, input: string, ctx: Ctx, source: Extract
   return doc({
     name: `${stem(ctx.fileName)}-${ins.id}.txt`,
     text: lines.join('\n') + '\n',
-    note: `${total} match${total === 1 ? '' : 'es'} · ${rows.length} distinct · ${plural(ins.title)} in ${name} · ⌘-click a reference to go to its first match`,
+    note: `${total} match${total === 1 ? '' : 'es'} · ${rows.length} distinct · ${plural(ins.title)} in ${name} · ${HELD_CLICK} a reference to go to its first match`,
   });
 }
 

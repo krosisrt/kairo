@@ -43,16 +43,18 @@ pub fn logs_recording(state: State<'_, Sessions>, host: String, stem: String) ->
     }
     let size: u64 = parts.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
     if size > REPLAY_MAX {
-        return Err(format!(
-            "the recording is {} MB, too long to replay here: `asciinema play {}` plays it",
-            size / (1024 * 1024),
-            parts[0].display()
-        ));
+        return Err(too_long(size, &parts));
     }
     parts
         .iter()
         .map(|p| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string()))
         .collect()
+}
+
+/// The command that plays it elsewhere names every part, in order.
+fn too_long(size: u64, parts: &[PathBuf]) -> String {
+    let play: Vec<String> = parts.iter().map(|p| format!("asciinema play '{}'", p.display().to_string().replace('\'', r"'\''"))).collect();
+    format!("the recording is {} MB, too long to replay here: `{}` plays it", size / (1024 * 1024), play.join(" && "))
 }
 
 /// The session's text logs (its parts, its debug file) in tabs of the window, for reading only.
@@ -115,6 +117,14 @@ fn delete(state: &Sessions, host: &str, stem: &str) -> Result<usize, String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_part_of_a_long_recording_is_named() {
+        let parts = [PathBuf::from("/logs/a b.cast"), PathBuf::from("/logs/a b.2.cast")];
+        let said = too_long(70 * 1024 * 1024, &parts);
+        assert!(said.contains("70 MB") && said.contains("asciinema play '/logs/a b.cast' && asciinema play '/logs/a b.2.cast'"), "{said}");
+    }
+
     use skein::logging::LogConfig;
 
     #[test]

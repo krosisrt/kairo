@@ -335,18 +335,19 @@ fn excluded_below(root: &Path, path: &Path, cfg: &IndexConfig, excludes: &Exclud
 // Change detection and writing
 // ---------------------------------------------------------------------------
 
-/// Indexed files at or below a path: path → (id, mtime, size).
-type Known = HashMap<String, (i64, u64, u64)>;
+/// Indexed files at or below a path: path → (id, mtime, size, kind).
+type Known = HashMap<String, (i64, u64, u64, String)>;
 
 fn load_known(conn: &Connection, under: &Path) -> Result<Known> {
-    let mut stmt = conn.prepare_cached(&format!("SELECT path, id, mtime, size FROM files WHERE {UNDER_PATH}"))?;
+    let mut stmt = conn.prepare_cached(&format!("SELECT path, id, mtime, size, file_kind FROM files WHERE {UNDER_PATH}"))?;
     let rows = stmt.query_map([under.to_string_lossy().as_ref()], |row| {
-        Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
+        Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))
     })?;
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
-/// A file whose (mtime, size) differs from the index, or that is new.
+/// A file whose (mtime, size) differs from the index, or that is new; or one that an older Kairo
+/// took for another kind: the text of a file with secrets must go.
 struct Pending {
     path: PathBuf,
     mtime: u64,
@@ -369,8 +370,8 @@ fn changed_files(entries: &[PathBuf], known: &Known) -> Vec<Pending> {
         .filter_map(|path| {
             let meta = std::fs::metadata(path).ok()?;
             let (mtime, size) = (mtime_secs(&meta), meta.len());
-            if let Some(&(_, db_mtime, db_size)) = known.get(path.to_string_lossy().as_ref()) {
-                if db_mtime == mtime && db_size == size {
+            if let Some((_, db_mtime, db_size, kind)) = known.get(path.to_string_lossy().as_ref()) {
+                if *db_mtime == mtime && *db_size == size && *kind == file_utils::classify(path).as_str() {
                     return None;
                 }
             }

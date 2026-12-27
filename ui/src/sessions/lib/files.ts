@@ -15,6 +15,9 @@ export interface Entry {
   mode: number | null;
 }
 
+/** The hosts each Files panel and tab of this window has opened: a connection is shared, the last one closes it. */
+export const opened = new Set<Set<string>>();
+
 export interface Transfer {
   id: number;
   host: string;
@@ -25,6 +28,17 @@ export interface Transfer {
   state: 'running' | 'done' | 'failed' | 'stopped';
   error: string | null;
   path: string | null;
+}
+
+/** What a delete takes, for its question. Of a link only the link goes. */
+export function deletes(list: Entry[]): string {
+  if (list.length === 1) {
+    const [e] = list;
+    if (e.link) return `the link “${e.name}” (what it leads to stays)`;
+    return e.dir ? `the folder “${e.name}” and everything in it` : `“${e.name}”`;
+  }
+  const more = [list.some((e) => e.dir && !e.link) && 'folders with everything in them', list.some((e) => e.link) && 'of a link only the link'].filter(Boolean);
+  return `${list.length} items${more.length ? ` (${more.join('; ')})` : ''}`;
 }
 
 export function join(dir: string, name: string): string {

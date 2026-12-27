@@ -147,8 +147,22 @@ pub fn check_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Who asked: whether it still waits for the answer.
+pub struct Caller(UnixStream);
+
+impl Caller {
+    /// It ended, or closed its side (`Ctrl+C`, a script's own time limit).
+    pub fn gone(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut p = libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one pollfd of ours, for the length of the call; it does not wait.
+        let n = unsafe { libc::poll(&mut p, 1, 0) };
+        n > 0 && p.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    }
+}
+
 /// Handles one request; called on the connection's own thread, so it may wait (for the user).
-pub type Handler = Arc<dyn Fn(Request) -> Response + Send + Sync>;
+pub type Handler = Arc<dyn Fn(Request, Caller) -> Response + Send + Sync>;
 
 pub struct Server {
     pub socket: PathBuf,
@@ -195,7 +209,7 @@ fn serve(stream: UnixStream, handler: &Handler) -> std::io::Result<()> {
     BufReader::new(stream.try_clone()?).take(MAX_REQUEST).read_line(&mut line)?;
     let response = match serde_json::from_str::<Envelope>(line.trim_end()) {
         Ok(e) if e.api != API => Response::err(FAILED, format!("this Kairo speaks api {API}, the caller {}", e.api)),
-        Ok(e) => handler(e.request),
+        Ok(e) => handler(e.request, Caller(stream.try_clone()?)),
         Err(e) => Response::err(FAILED, format!("bad request: {e}")),
     };
     let mut out = stream;
@@ -281,7 +295,7 @@ mod tests {
     fn a_round_trip() {
         let d = temp();
         let sock = d.path().join("skein").join("control.sock");
-        let handler: Handler = Arc::new(|req| match req {
+        let handler: Handler = Arc::new(|req, _| match req {
             Request::List => Response::ok(Some(serde_json::json!({ "tabs": [] }))),
             Request::Run(r) if r.tab == "9" => Response::err(UNKNOWN, "no tab 9"),
             Request::Run(r) => Response::ok(Some(serde_json::json!(r.text))),
@@ -298,12 +312,41 @@ mod tests {
 
         assert!(answers(&sock), "an open app is seen");
         // A second app does not take the socket over.
-        let again = Server::start(&sock, Arc::new(|_| Response::ok(None)));
+        let again = Server::start(&sock, Arc::new(|_, _| Response::ok(None)));
         assert_eq!(again.err().unwrap().kind(), std::io::ErrorKind::AddrInUse);
 
         drop(server);
         assert!(!sock.exists() && !answers(&sock));
         assert!(matches!(call(&sock, &Request::List), Err(CallError::NotRunning)));
+    }
+
+    #[test]
+    fn a_caller_that_ended_is_noticed() {
+        let d = temp();
+        let sock = d.path().join("skein").join("control.sock");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let _server = Server::start(
+            &sock,
+            Arc::new(move |_, caller| {
+                let tx = tx.lock().unwrap();
+                let _ = tx.send(caller.gone());
+                for _ in 0..100 {
+                    if caller.gone() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let _ = tx.send(caller.gone());
+                Response::ok(None)
+            }),
+        )
+        .unwrap();
+        let mut s = UnixStream::connect(&sock).unwrap();
+        s.write_all(b"{\"api\":1,\"op\":\"list\"}\n").unwrap();
+        assert!(!rx.recv().unwrap(), "it waits");
+        drop(s);
+        assert!(rx.recv().unwrap(), "it ended");
     }
 
     #[test]
@@ -320,7 +363,7 @@ mod tests {
         std::fs::set_permissions(d.path().join("s"), std::fs::Permissions::from_mode(0o700)).unwrap();
         drop(UnixListener::bind(&sock).unwrap()); // bound, then closed: the file stays
         assert!(sock.exists() && !answers(&sock), "a file left behind is not an open app");
-        let _server = Server::start(&sock, Arc::new(|_| Response::ok(None))).unwrap();
+        let _server = Server::start(&sock, Arc::new(|_, _| Response::ok(None))).unwrap();
         assert_eq!(call(&sock, &Request::List).unwrap().code, OK);
     }
 
@@ -331,7 +374,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let sock = dir.join("control.sock");
-        assert!(Server::start(&sock, Arc::new(|_| Response::ok(None))).is_err());
+        assert!(Server::start(&sock, Arc::new(|_, _| Response::ok(None))).is_err());
         assert!(matches!(call(&sock, &Request::List), Err(CallError::Other(_))));
     }
 
@@ -339,7 +382,7 @@ mod tests {
     fn bad_requests_and_other_api_versions() {
         let d = temp();
         let sock = d.path().join("skein").join("control.sock");
-        let _server = Server::start(&sock, Arc::new(|_| Response::ok(None))).unwrap();
+        let _server = Server::start(&sock, Arc::new(|_, _| Response::ok(None))).unwrap();
         let raw = |text: &str| {
             let mut s = UnixStream::connect(&sock).unwrap();
             s.write_all(text.as_bytes()).unwrap();

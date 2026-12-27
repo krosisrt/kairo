@@ -1,3 +1,4 @@
+import { unclearPassword, withoutPassword } from './address';
 import { invoke } from '@tauri-apps/api/core';
 
 /** Who owns a host's ssh fields (DESIGN D10, SKEIN-40): its block in the ssh config, Skein
@@ -142,6 +143,19 @@ export interface CommandParams {
 
 /** A local shell or a command: it runs on this computer, in a local tab. */
 export const runsHere = (kind: Kind | null | undefined) => kind === 'local' || kind === 'command';
+
+/** The tab a host opens as, however it is opened: a file host its files, a database its tables, a
+ *  local shell or a command here. */
+export function opensAs(h: Pick<Host, 'alias' | 'title' | 'kind'>): { kind: 'files' | 'database' | 'local' | 'ssh'; title: string } {
+  const title = h.title ?? h.alias;
+  if (h.kind === 'ftp') return { kind: 'files', title: `${title} · Files` };
+  if (isDatabase(h.kind)) return { kind: 'database', title };
+  if (runsHere(h.kind)) return { kind: 'local', title };
+  return { kind: 'ssh', title: h.alias };
+}
+
+/** Connect with Debug is ssh's own -v: mosh has none, and the rest is no ssh. */
+export const canDebug = (kind: Kind | null | undefined) => !kind || kind === 'ssh';
 
 /** The list's tag for a kind that is not ssh (PLAN.md: SHELL, CMD, MOSH, FTP or FTPS); none for
  *  ssh. A file host's tag says whether it is encrypted. */
@@ -389,7 +403,7 @@ class HostStore {
 
   async loadRecents() {
     try {
-      this.recents = await invoke<Recent[]>('conn_recents', { limit: 8 });
+      this.recents = (await invoke<Recent[]>('conn_recents', { limit: 8 })).filter((r) => !unclearPassword(r.target)).map((r) => ({ ...r, target: withoutPassword(r.target) }));
     } catch {
       /* outside Tauri, or no store */
     }

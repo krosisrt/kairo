@@ -27,9 +27,9 @@ export interface ExtensionHighlightGroup {
 
 export interface AppSettings {
   // ── Sidebar ──────────────────────────────────────────────
-  sidebarMinWidth:     number;  // px, default 160
+  sidebarMinWidth:     number;  // px, 180 to 360
   sidebarDefaultWidth: number;  // px, default 260
-  sidebarMaxWidth:     number;  // px, default 560
+  sidebarMaxWidth:     number;  // px, 180 to 360
   treeSort:    'name' | 'size' | 'type' | 'modified';  // file tree sort field
   treeSortDir: 'asc' | 'desc';                         // sort direction
   /** The Recent section: the newest files, by creation date (OCU-62; lib/recent.ts). */
@@ -101,6 +101,8 @@ export interface AppSettings {
 
   // ── Custom highlights ─────────────────────────────────────
   globalHighlights:    HighlightRule[];
+  /** Built-in rules the user removed, by id: they do not come back. */
+  removedHighlights:   string[];
   extensionHighlights: ExtensionHighlightGroup[];
 
   /**
@@ -203,10 +205,13 @@ export function presetFor(id: string): HighlightRule | undefined {
   return DEFAULT_HIGHLIGHT_RULES.find((r) => r.id === id);
 }
 
+/** The narrowest and the widest the sidebar gets (Sidebar.svelte's own limits). */
+export const SIDEBAR_WIDTH = { min: 180, max: 360 };
+
 export const DEFAULT_SETTINGS: AppSettings = {
-  sidebarMinWidth:     160,
+  sidebarMinWidth:     SIDEBAR_WIDTH.min,
   sidebarDefaultWidth: 260,
-  sidebarMaxWidth:     560,
+  sidebarMaxWidth:     SIDEBAR_WIDTH.max,
   treeSort:    'name',
   treeSortDir: 'asc',
   showRecent:    false,
@@ -242,6 +247,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onTheFlyHighlight:  true,
 
   globalHighlights:    DEFAULT_HIGHLIGHT_RULES,
+  removedHighlights:   [],
   extensionHighlights: [],
 
   valueHints:  'off',
@@ -260,6 +266,20 @@ const STORAGE_KEY = 'oculus-settings';
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const FALLBACK_RULE_COLOR = '#8E8E93';
+
+/** Widths the sidebar can have. Kairo took any number once, and showed another width. */
+function sanitizeSidebar(s: AppSettings): AppSettings {
+  const px = (n: number, or: number) => Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, Number.isFinite(n) ? n : or));
+  const [min, max] = [px(s.sidebarMinWidth, SIDEBAR_WIDTH.min), px(s.sidebarMaxWidth, SIDEBAR_WIDTH.max)];
+  return { ...s, sidebarMinWidth: min, sidebarMaxWidth: Math.max(min, max), sidebarDefaultWidth: Math.min(Math.max(min, max), Math.max(min, px(s.sidebarDefaultWidth, DEFAULT_SETTINGS.sidebarDefaultWidth))) };
+}
+
+/** The rules that colour a file, its ending's own first: they win. */
+export function rulesFor(s: Pick<AppSettings, 'globalHighlights' | 'extensionHighlights'>, fileName: string): HighlightRule[] {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  const own = s.extensionHighlights.filter((g) => g.extension.trim().toLowerCase().replace(/^\./, '') === ext).flatMap((g) => g.rules);
+  return [...own, ...s.globalHighlights].filter((r) => r.enabled && r.regex);
+}
 
 /**
  * Colours are interpolated into inline `style` attributes, so anything other
@@ -284,7 +304,7 @@ export function loadSettings(): AppSettings {
       // by preset id so user-added rules are preserved alongside them.
       const existing = stored.globalHighlights ?? [];
       const existingIds = new Set(existing.map((r) => r.id));
-      const missingPresets = DEFAULT_HIGHLIGHT_RULES.filter((r) => !existingIds.has(r.id));
+      const missingPresets = DEFAULT_HIGHLIGHT_RULES.filter((r) => !existingIds.has(r.id) && !(Array.isArray(stored.removedHighlights) && stored.removedHighlights.includes(r.id)));
       if (missingPresets.length) {
         stored.globalHighlights = [...missingPresets, ...existing];
       }
@@ -315,7 +335,8 @@ export function loadSettings(): AppSettings {
       delete (stored as Record<string, unknown>).backgroundOpacity;
       delete (stored as Record<string, unknown>).backgroundBlur;
       delete (stored as Record<string, unknown>).editorEngine; // the classic editor is gone
-      const merged = sanitizeColors({ ...DEFAULT_SETTINGS, ...stored });
+      const merged = sanitizeSidebar(sanitizeColors({ ...DEFAULT_SETTINGS, ...stored }));
+      if (!Array.isArray(merged.removedHighlights)) merged.removedHighlights = [];
       if (!['off', 'logs', 'everywhere'].includes(merged.valueHints)) merged.valueHints = 'off';
       if (!Array.isArray(merged.pinnedTools)) merged.pinnedTools = [];
       merged.pinnedPaths = cleanPins(merged.pinnedPaths);

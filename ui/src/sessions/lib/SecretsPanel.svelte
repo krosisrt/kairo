@@ -14,6 +14,9 @@
   let message = $state('');
   let error = $state('');
 
+  /** What is stored: the names only. */
+  let stored = $state<string[]>([]);
+
   const validName = $derived(/^[A-Za-z0-9._@-]{1,128}$/.test(name));
 
   onMount(async () => {
@@ -23,7 +26,16 @@
       status = String(e);
     }
     loaded = true;
+    if (!status) await list();
   });
+
+  async function list() {
+    try {
+      stored = await invoke<string[]>('secrets_names');
+    } catch (e) {
+      error = `The names can't be listed: ${e}`;
+    }
+  }
 
   async function run(what: () => Promise<string>) {
     message = '';
@@ -39,14 +51,16 @@
     run(async () => {
       await invoke('secret_set', { name, value });
       value = '';
+      await list();
       return `Stored “${name}”.`;
     });
   const check = () => run(async () => ((await invoke<boolean>('secret_exists', { name })) ? `“${name}” is stored.` : `No secret named “${name}”.`));
-  const remove = () =>
+  const remove = (which: string) =>
     run(async () => {
-      if (!(await confirmAction('Delete secret', `Delete the secret “${name}” from the keychain?`, 'Delete'))) return '';
-      await invoke('secret_delete', { name });
-      return `Deleted “${name}”.`;
+      if (!(await confirmAction('Delete secret', `Delete the secret “${which}” from the keychain?`, 'Delete'))) return '';
+      await invoke('secret_delete', { name: which });
+      await list();
+      return `Deleted “${which}”.`;
     });
 </script>
 
@@ -68,12 +82,20 @@
       <div class="buttons">
         <button type="submit" class="primary" disabled={!validName || !value}>Store</button>
         <button type="button" disabled={!validName} onclick={check}>Is it stored?</button>
-        <button type="button" disabled={!validName} onclick={remove}>Delete</button>
+        <button type="button" disabled={!validName} onclick={() => remove(name)}>Delete</button>
       </div>
     </form>
     {#if name && !validName}<p class="error">A name is letters, digits, . _ - and @.</p>{/if}
     {#if message}<p class="ok">{message}</p>{/if}
     {#if error}<p class="error">{error}</p>{/if}
+    {#if stored.length}
+      <h3>Stored</h3>
+      <ul class="stored">
+        {#each stored as s (s)}
+          <li><code>{s}</code> <button type="button" aria-label="Delete {s}" onclick={() => remove(s)}>Delete</button></li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
 
   <h3>Where secrets are used</h3>
@@ -86,7 +108,7 @@
       <b>Prompts in a dialog:</b> <code>prompts = "dialog"</code> shows ssh's prompts in Kairo's dialog, with “Remember in the
       keychain” (stored as <code>login-&lt;host&gt;</code>, a passphrase as <code>key-&lt;host&gt;</code>).
     </li>
-    <li><b>Macros:</b> <code>{'{{secret:name}}'}</code> sends a secret; the first time on each host it asks. Kairo neither shows nor logs it; if the program prints it, the screen and the log have it.</li>
+    <li><b>Macros:</b> <code>{'{{secret:name}}'}</code> sends a secret; the first time in each terminal it asks. Kairo neither shows nor logs it; if the program prints it, the screen and the log have it.</li>
   </ul>
 </div>
 
@@ -147,6 +169,19 @@
     color: var(--text-tertiary);
     text-transform: uppercase;
     letter-spacing: 0.04em;
+  }
+  .stored {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+  }
+  .stored li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 0;
   }
   .hint {
     font-size: 12px;

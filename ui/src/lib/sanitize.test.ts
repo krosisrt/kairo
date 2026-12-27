@@ -76,7 +76,7 @@ describe('resolveLink', () => {
     ['https://a.example/x', { kind: 'external', url: 'https://a.example/x' }],
     ['mailto:me@example.com', { kind: 'external', url: 'mailto:me@example.com' }],
     ['#Some%20Heading', { kind: 'anchor', id: 'Some Heading' }],
-    ['../other/note.md#part', { kind: 'file', path: '/notes/other/note.md' }],
+    ['../other/note.md#part', { kind: 'file', path: '/notes/other/note.md', heading: 'part' }],
     ['my%20notes.md?x=1', { kind: 'file', path: '/notes/sub/my notes.md' }],
     ['/abs/file.txt', { kind: 'file', path: '/abs/file.txt' }],
   ])('%s', (href, expected) => {

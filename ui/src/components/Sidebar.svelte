@@ -46,6 +46,8 @@
     onSelect: (path: string, line?: number | null) => void;
     /** More files matched than are listed. */
     searchTruncated?: boolean;
+    /** Large files the search did not read whole. */
+    searchUnread?: number;
     /** Files whose name matches the search, pinned above the results. */
     named?: { path: string; marks: [number, number][] }[];
     /** Folders whose name matches the search, above everything else. */
@@ -92,6 +94,7 @@
     reveal = null,
     dropLabel = null,
     searchTruncated = false,
+    searchUnread = 0,
     searchError = null,
     named = [],
     namedFolders = [],
@@ -250,6 +253,10 @@
         {resultCount} matching file{resultCount !== 1 ? 's' : ''}
       {/if}
     </div>
+  {/if}
+
+  {#if isSearchMode && searchUnread && !searchError}
+    <div class="result-summary">{searchUnread} large file{searchUnread === 1 ? ' was' : 's were'} not searched, or only in part: Find in Files looks in each of them</div>
   {/if}
 
   <!-- The views stay mounted under the references, so each keeps its place. -->

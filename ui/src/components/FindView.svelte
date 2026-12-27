@@ -15,9 +15,10 @@
   import { ChevronDown, ChevronRight, FileText, MoreHorizontal, Square, ListCollapse, ReplaceAll, Pencil, X } from '$lib/icons';
   import SearchToggles from './SearchToggles.svelte';
   import { isWorkbook } from '$lib/preview';
+  import { isMac } from '$lib/shortcuts';
   import { findView, hitKey, isFixed } from '$lib/findView.svelte';
   import { searchState } from '$lib/searchState.svelte';
-  import { buildMatcher } from '$lib/searchQuery';
+  import { buildMatcher, parseTerms } from '$lib/searchQuery';
   import { parseTemplate, matchAt, replacementFor } from '$lib/replaceTemplate';
   import { dialog } from '$lib/dialog.svelte';
   import type { CompareSource } from '$lib/compare';
@@ -244,6 +245,12 @@
       if (!plan.replaced) {
         await dialog.alert('Nothing to replace', lines.join('\n\n') || undefined);
         return;
+      }
+      // Several words are several searches: without a word here, “old name” → “new”
+      // turns every “old” and every “name” into “new”.
+      const words = searchState.options.regex ? 1 : parseTerms(findView.query).length;
+      if (words > 1) {
+        lines.unshift(`Each of the ${words} words is replaced by itself, wherever it stands. To replace them only where they stand together, put quotes around them: "${findView.query.trim().replaceAll('"', '')}"`);
       }
       const go = await dialog.choose(
         `Replace ${count(plan.replaced, 'match', 'matches')} in ${count(changedFiles(plan), 'file', 'files')}?`,
@@ -581,7 +588,7 @@
           class="tk-icon-btn"
           onclick={replaceAll}
           disabled={!findView.canReplace || !findView.replaceCount || busy}
-          title="Replace All ({findView.replaceCount.toLocaleString()}) — ⌘⏎"
+          title="Replace All ({findView.replaceCount.toLocaleString()}) — {isMac ? '⌘' : 'Ctrl+'}⏎"
         >
           <ReplaceAll size={14} />
         </button>
@@ -650,9 +657,9 @@
         </select>
       </label>
       {#if findView.scope === 'indexed'}
-        <label class="opt" title="Read large logs whole, not only their last part (slower)">
+        <label class="opt" title="Read large files whole, not only their last part (slower)">
           <input type="checkbox" bind:checked={findView.fullLogScan} />
-          Whole logs
+          Whole files
         </label>
       {:else if findView.scope === 'folder'}
         <label class="opt" title="Leave out what .gitignore and .ignore files list">
@@ -792,7 +799,7 @@
                   tabindex="-1"
                   aria-checked={st === 'on' ? 'true' : st === 'part' ? 'mixed' : 'false'}
                   aria-label="Include in Replace All"
-                  title={isFixed(r.file) ? `${isWorkbook(r.file.path) ? 'An Excel file' : 'A large log'}: searched, not changed` : 'Include in Replace All'}
+                  title={isFixed(r.file) ? `${isWorkbook(r.file.path) ? 'An Excel file' : 'A large file'}: searched, not changed` : 'Include in Replace All'}
                   onclick={(e) => { e.stopPropagation(); if (!isFixed(r.file)) findView.toggleFile(r.file.path); }}
                   onkeydown={() => {}}
                 ></span>

@@ -14,6 +14,9 @@ pub trait Store: Send + Sync {
     fn delete(&self, name: &str) -> Result<(), String>;
 }
 
+/// The name that only tries whether the keychain answers.
+const PROBE: &str = "skein-probe";
+
 /// The OS keychain.
 #[derive(Default)]
 pub struct Keychain;
@@ -30,11 +33,59 @@ impl Keychain {
     /// Whether the keychain can be used: reading an entry that does not exist must say so,
     /// not fail.
     pub fn available(&self) -> Result<(), String> {
-        match Self::entry("skein-probe")?.get_password() {
+        match Self::entry(PROBE)?.get_password() {
             Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(format!("the keychain is not available: {e}")),
         }
     }
+
+    /// The names of what is stored, in order; never a value, so the keychain asks nothing.
+    pub fn names(&self) -> Result<Vec<String>, String> {
+        let place = crate::paths::get().ok_or("no keychain service is set")?;
+        Ok(sorted(accounts(&place.service)?))
+    }
+}
+
+/// What the app stored, in order, each once: not the entry that only tries the keychain, nor one
+/// another program put there under a name that can't be used here.
+fn sorted(mut names: Vec<String>) -> Vec<String> {
+    names.retain(|n| n != PROBE && is_secret_name(n));
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The accounts of a service in the keychain.
+#[cfg(target_os = "macos")]
+fn accounts(service: &str) -> Result<Vec<String>, String> {
+    use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+    /// `errSecItemNotFound`: nothing is stored.
+    const NOT_FOUND: i32 = -25300;
+    let mut search = ItemSearchOptions::new();
+    search.class(ItemClass::generic_password()).service(service).load_attributes(true).limit(Limit::All);
+    match search.search() {
+        Ok(found) => Ok(found.iter().filter_map(|i| i.simplify_dict()?.remove("acct")).collect()),
+        Err(e) if e.code() == NOT_FOUND => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn accounts(service: &str) -> Result<Vec<String>, String> {
+    use secret_service::{blocking::SecretService, EncryptionType};
+    let keychain = SecretService::connect(EncryptionType::Plain).map_err(|e| e.to_string())?;
+    let found = keychain.search_items([("service", service)].into()).map_err(|e| e.to_string())?;
+    let mut names = Vec::new();
+    for item in found.unlocked.iter().chain(&found.locked) {
+        // One deleted meanwhile is left out.
+        names.extend(item.get_attributes().ok().and_then(|mut a| a.remove("username")));
+    }
+    Ok(names)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn accounts(_service: &str) -> Result<Vec<String>, String> {
+    Err("the names can't be listed on this system".into())
 }
 
 impl Store for Keychain {
@@ -100,6 +151,12 @@ mod tests {
     fn names_are_checked_before_the_keychain_is_touched() {
         assert!(Keychain.get("two words").unwrap_err().contains("not a secret name"));
         assert!(Keychain.set("", "x").is_err());
+    }
+
+    #[test]
+    fn the_names_are_in_order_each_once() {
+        let names = ["web", "skein-probe", "db", "two words", "web"].map(String::from).to_vec();
+        assert_eq!(sorted(names), ["db", "web"]);
     }
 
     #[test]

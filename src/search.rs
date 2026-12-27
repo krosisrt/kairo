@@ -85,6 +85,8 @@ pub struct SearchOutcome {
     pub results: Vec<SearchResult>,
     /// More files matched than are listed.
     pub truncated: bool,
+    /// Large files that were not read, or less of them than usual: there were too many of them.
+    pub unread: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +183,8 @@ pub fn search_with(
     let terms = if opts.regex { Vec::new() } else { parse_terms(query) };
 
     let (mut results, truncated) = search_contents(conn, &terms, &matchers, opts, cancelled)?;
-    results.extend(search_streaming(conn, &matchers, cfg, cancelled)?);
+    let (streamed, unread) = search_streaming(conn, &matchers, cfg, cancelled)?;
+    results.extend(streamed);
 
     // Path matches only for files not already surfaced by their contents.
     let content_paths: std::collections::HashSet<String> = results.iter().map(|r| r.path.clone()).collect();
@@ -192,7 +195,7 @@ pub fn search_with(
     }
 
     results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(SearchOutcome { results, truncated })
+    Ok(SearchOutcome { results, truncated, unread })
 }
 
 // ---------------------------------------------------------------------------
@@ -406,10 +409,10 @@ fn search_path(conn: &Connection, matchers: &[Regex]) -> Result<Vec<SearchResult
 }
 
 // ---------------------------------------------------------------------------
-// Streaming path (large log files)
+// Streaming path (large files)
 // ---------------------------------------------------------------------------
 
-/// Total bytes one query may read across all large logs. Bounds a query's
+/// Total bytes one query may read across all large files. Bounds a query's
 /// cost however many logs there are; the most recently modified are read first,
 /// since that is usually what a log search is after.
 const STREAM_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
@@ -417,37 +420,31 @@ const STREAM_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// Most hits reported per log file.
 const STREAM_HITS_PER_FILE: usize = 20;
 
+/// The files the index keeps no text for because of their size, logs or not, newest first. An
+/// Excel file is not one of them: the index has its cells whatever its size.
+pub(crate) fn large_files(conn: &Connection, cfg: &IndexConfig) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT path FROM files WHERE file_kind IN ('log', 'note', 'config') AND size > ?1 ORDER BY mtime DESC",
+    )?;
+    let rows = stmt.query_map([cfg.log_threshold_bytes], |row| row.get::<_, String>(0))?;
+    Ok(rows.filter_map(|r| r.ok()).filter(|p| !crate::workbook::is_workbook(std::path::Path::new(p))).collect())
+}
+
 fn search_streaming(
     conn: &Connection,
     matchers: &[Regex],
     cfg: &IndexConfig,
     cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<Vec<SearchResult>> {
-    // Large log files that were not fully indexed, newest first.
-    let large_logs: Vec<String> = {
-        let mut stmt = conn.prepare_cached(
-            "SELECT path FROM files WHERE file_kind = 'log' AND size > ?1 ORDER BY mtime DESC",
-        )?;
-        let rows = stmt.query_map([cfg.log_threshold_bytes], |row| row.get::<_, String>(0))?;
-        rows.filter_map(|r| r.ok()).collect()
-    };
-    if large_logs.is_empty() {
-        return Ok(Vec::new());
+) -> Result<(Vec<SearchResult>, usize)> {
+    let large = large_files(conn, cfg)?;
+    if large.is_empty() {
+        return Ok((Vec::new(), 0));
     }
 
     // Spend the byte budget newest-first. Sizes come from the files themselves,
     // not the index, so a log rotated since it was indexed is read correctly.
-    let mut budget = STREAM_BUDGET_BYTES;
-    let mut chosen = Vec::new();
-    for path in large_logs {
-        if budget == 0 {
-            break;
-        }
-        let Ok(size) = std::fs::metadata(&path).map(|m| m.len()) else { continue };
-        let take = size.min(cfg.stream_tail_bytes).min(budget);
-        budget -= take;
-        chosen.push((path, take));
-    }
+    let sizes = large.into_iter().filter_map(|p| std::fs::metadata(&p).ok().map(|m| (p, m.len()))).collect();
+    let (chosen, unread) = spend(sizes, cfg.stream_tail_bytes, STREAM_BUDGET_BYTES);
 
     let results: Vec<SearchResult> = chosen
         .par_iter()
@@ -459,7 +456,24 @@ fn search_streaming(
         })
         .collect();
 
-    Ok(results)
+    Ok((results, unread))
+}
+
+/// How much of each file is read, in order: its last `tail` bytes, until `budget` is spent. And how
+/// many got less than that, or nothing.
+fn spend(sizes: Vec<(String, u64)>, tail: u64, mut budget: u64) -> (Vec<(String, u64)>, usize) {
+    let mut chosen = Vec::new();
+    let mut short = 0;
+    for (path, size) in sizes {
+        let want = size.min(tail);
+        let take = want.min(budget);
+        budget -= take;
+        short += usize::from(take < want);
+        if take > 0 {
+            chosen.push((path, take));
+        }
+    }
+    (chosen, short)
 }
 
 /// Read the last `take` bytes of a log file and return the lines matching
@@ -545,6 +559,16 @@ impl Default for SearchGeneration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_large_files_that_are_not_read_are_counted() {
+        let sizes = |s: &[u64]| s.iter().enumerate().map(|(i, n)| (i.to_string(), *n)).collect::<Vec<_>>();
+        // Whole, then by its end only (as set), then what is left of the budget, then none.
+        let (chosen, left) = spend(sizes(&[10, 500, 60, 5]), 100, 150);
+        assert_eq!(chosen, [("0".into(), 10), ("1".into(), 100), ("2".into(), 40)]);
+        assert_eq!(left, 2);
+        assert_eq!(spend(sizes(&[10, 20]), 100, 150).1, 0);
+    }
 
     #[test]
     fn parses_terms_and_phrases() {

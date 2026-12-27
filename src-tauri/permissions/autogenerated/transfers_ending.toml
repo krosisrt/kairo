@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transfers-ending"
+description = "Enables the transfers_ending command without any pre-configured scope."
+commands.allow = ["transfers_ending"]
+
+[[permission]]
+identifier = "deny-transfers-ending"
+description = "Denies the transfers_ending command without any pre-configured scope."
+commands.deny = ["transfers_ending"]

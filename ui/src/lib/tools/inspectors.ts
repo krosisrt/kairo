@@ -8,6 +8,7 @@
  */
 import type { Badge, Card, CardAction, Ctx, Fact, Section } from './types';
 import { stem } from './types';
+import { parseExact, stringifyExact } from './exactJson';
 import { base64Alphabet, fromBase64, hexDump, humanBytes, printableShare, toHex, utf8Text } from './bytes';
 import {
   DATE_PATTERN, EPOCH_PATTERN, UNIT_NAMES, formatEpoch, isoLocal, isoUtc, offsetLabel, offsetMinutes,
@@ -71,8 +72,8 @@ function decodeJsonPart(part: string): Record<string, unknown> | null {
   const t = utf8Text(bytes);
   if (t === null) return null;
   try {
-    const v = JSON.parse(t);
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+    const v = parseExact(t).value;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;
   }
@@ -89,7 +90,7 @@ export function decodeJwt(token: string): { header: Record<string, unknown>; pay
 
 function claimFacts(obj: Record<string, unknown>, ctx: Ctx): Fact[] {
   return Object.entries(obj).map(([k, v]) => {
-    const value = typeof v === 'string' ? v : JSON.stringify(v);
+    const value = typeof v === 'string' ? v : stringifyExact(v);
     const f: Fact = { label: k, value };
     if (TIME_CLAIMS.has(k) && typeof v === 'number' && plausible(v * 1000)) {
       f.note = `${wallClock(v * 1000, 'UTC')} UTC · ${relative(v * 1000, ctx.now)}`;
@@ -118,7 +119,7 @@ const jwt: Inspector = {
       badges.push({ text: 'no expiry' });
     }
     if (typeof nbf === 'number' && nbf * 1000 > ctx.now) badges.push({ text: `not valid until ${relative(nbf * 1000, ctx.now)}`, tone: 'warn' });
-    const json = JSON.stringify({ header: t.header, payload: t.payload }, null, ctx.tabSize || 2);
+    const json = stringifyExact({ header: t.header, payload: t.payload }, ctx.tabSize || 2);
     return {
       id: 'jwt',
       title: 'JSON Web Token',
@@ -442,7 +443,7 @@ export function decodeBase64Text(value: string): { text: string; json: unknown }
   if (t === null || printableShare(t) < 0.9) return null;
   let json: unknown = undefined;
   try {
-    const v = JSON.parse(t);
+    const v = parseExact(t).value;
     if (v && typeof v === 'object') json = v;
   } catch {
     // not JSON
@@ -464,10 +465,10 @@ const base64: Inspector = {
     const badges: Badge[] = [{ text: alpha === 'url' ? 'URL alphabet' : 'standard' }];
     const name = stem(ctx.fileName);
     if (dec) {
-      const pretty = dec.json !== undefined ? JSON.stringify(dec.json, null, ctx.tabSize || 2) : dec.text;
+      const pretty = dec.json !== undefined ? stringifyExact(dec.json, ctx.tabSize || 2) : dec.text;
       badges.push({ text: dec.json !== undefined ? 'JSON inside' : 'UTF-8 text', tone: 'ok' });
       const facts: Fact[] = [
-        { label: dec.json !== undefined ? 'JSON' : 'Text', value: dec.json !== undefined ? JSON.stringify(dec.json) : dec.text },
+        { label: dec.json !== undefined ? 'JSON' : 'Text', value: dec.json !== undefined ? stringifyExact(dec.json) : dec.text },
         { label: 'Bytes', value: String(bytes.length), copy: false },
       ];
       if (dec.json === undefined && /^[^:\s]{1,64}:[^\s]{1,128}$/.test(dec.text)) {

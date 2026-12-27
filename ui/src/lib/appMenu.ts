@@ -36,7 +36,7 @@ const LAYOUT: [string, (string | MenuLine)[]][] = [
   ['Session', ['quickConnect', 'newHost', 'syncHosts', 'line', 'debugConnect', 'newTunnel', 'splitWith', 'line', 'hostFiles', 'macroList', 'macroBar', 'broadcast', 'line', 'sessionLogs']],
   ['Tools', ['inspect', 'tools', 'line', 'generate', 'insertUuid', 'insertNow', 'line', 'toggleInvisibles', 'regexChecker', 'line', 'runInTerminal', 'runWhere']],
   ['Window', ['minimise', 'maximise']],
-  ['Help', ['about']],
+  ['Help', ['guide', 'helpHere', 'line', 'keyList', 'whatsNew', 'line', 'about']],
 ];
 
 /** The key press runs this item of the menu on Linux, or null: not a shortcut, or one the page runs. */

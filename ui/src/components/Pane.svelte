@@ -13,6 +13,7 @@
   import { TabRow } from '@krosis/theme-kit/svelte';
   import RegexChecker from './regex/RegexChecker.svelte';
   import { isRegexChecker } from '$lib/regexcheck/store.svelte';
+  import { isGuide } from '$lib/guide/store.svelte';
   import MainPanel from './MainPanel.svelte';
   import { layout, type Tab } from '$lib/layout.svelte';
   import { fileKinds, kindIcon, kindClass } from '$lib/fileKind.svelte';
@@ -62,6 +63,7 @@
     if (t.session) return sessions.ui?.tooltip(t.id) ?? t.session.title;
     if (t.path.startsWith('untitled:')) return `${fileName(t.path)} · untitled, not saved yet`;
     if (isRegexChecker(t.path)) return 'Regex Checker';
+    if (isGuide(t.path)) return 'Kairo Guide';
     return t.path;
   }
 
@@ -141,6 +143,9 @@
     <div class="session-hole"></div>
   {:else if isRegexChecker(activePath)}
     <RegexChecker path={activePath!} {settings} />
+  {:else if isGuide(activePath)}
+    <!-- A chunk of its own, with the pages in it. -->
+    {#await import('./guide/Guide.svelte') then { default: Guide }}<Guide {settings} />{/await}
   {:else}
     <MainPanel
       filePath={activePath}

@@ -394,6 +394,13 @@
     held = { text: next, rows, total: table.rows.length + added };
     onEdit(next);
   }
+  // Edit Cell of the menu's key (App.svelte).
+  $effect(() => {
+    const node = grid;
+    const go = () => { if (box && !editing) startEdit(box.at.r, box.at.c); };
+    node?.addEventListener('edit-cell', go);
+    return () => node?.removeEventListener('edit-cell', go);
+  });
   function startEdit(r: number, c: number) {
     if (grouped) return;
     if (!onEdit || !table.starts) { onFlash(sheet ? 'Excel files are read-only in Kairo' : json ? 'A JSON list is changed in its text' : 'This file is read-only'); return; }

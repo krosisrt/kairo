@@ -65,9 +65,9 @@
 
   {#if view.status === 'done' && view.unindexed}
     <p class="refs-empty">
-      {view.unindexed === 'files without an extension' ? 'Files without an extension' : `${view.unindexed} files`}
+      {view.unindexed[0].toUpperCase() + view.unindexed.slice(1)}
       aren't indexed, so only this file was searched. Add
-      {view.unindexed.startsWith('.') ? view.unindexed.slice(1) : 'them'} under Settings › Paths & files to search them all.
+      {view.unindexed.startsWith('.') ? view.unindexed.slice(1, view.unindexed.lastIndexOf(' ')) : 'them'} under Settings › Paths & files to search them all.
       <button class="refs-link" onclick={() => void openSettingsWindow()}>Open Settings</button>
     </p>
   {:else if view.status === 'done' && files.length === 0}

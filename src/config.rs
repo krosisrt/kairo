@@ -191,6 +191,21 @@ impl AppConfig {
         }
     }
 
+    /// Changes the settings in the file: read again first, so that what another program (the
+    /// command line, while the app is open) wrote there stays. A file that can't be read is an
+    /// error, and stays as it is. Returns the settings as they are now.
+    pub fn change(f: impl FnOnce(&mut Self) -> Result<()>) -> Result<Self> {
+        let path = config_path()?;
+        // Held until the end: the app and the command line one after the other.
+        let lock = std::fs::File::create(path.with_extension("toml.lock"))?;
+        // A disk that knows no locks (some network homes) is written as before.
+        let _ = lock.lock();
+        let mut cfg = Self::load().map_err(|e| anyhow::anyhow!("config.toml could not be read: {e}"))?;
+        f(&mut cfg)?;
+        cfg.save()?;
+        Ok(cfg)
+    }
+
     /// Save the current config to disk, creating the file if needed.
     ///
     /// Written to a temporary file and renamed into place, so a crash mid-write

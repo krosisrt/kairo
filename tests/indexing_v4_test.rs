@@ -355,6 +355,26 @@ fn streaming_search_is_case_insensitive_and_needs_every_term_on_one_line() {
 }
 
 #[test]
+fn a_large_file_that_is_no_log_is_searched_too() {
+    let (_d, dir) = root();
+    for name in ["dump.txt", "export.csv", "notes.md", "data.json"] {
+        big_log(&dir, name, &["the needle is here"]);
+    }
+    let cfg = IndexConfig { log_threshold_bytes: 1024, ..IndexConfig::default() };
+    let (_db, mut conn) = test_db();
+    indexer::index_folder(&mut conn, &dir, &cfg).unwrap();
+
+    let mut found: Vec<String> = search::search(&conn, "needle", &cfg)
+        .unwrap()
+        .into_iter()
+        .filter(|r| matches!(r.source, search::ResultSource::Stream))
+        .map(|r| r.path.rsplit('/').next().unwrap().to_owned())
+        .collect();
+    found.sort();
+    assert_eq!(found, ["data.json", "dump.txt", "export.csv", "notes.md"]);
+}
+
+#[test]
 fn streaming_search_reads_the_current_size_of_a_rotated_log() {
     let (_d, dir) = root();
     let log = big_log(&dir, "rotating.log", &["2026-10-20 ERROR before rotation"]);

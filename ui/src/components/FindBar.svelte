@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { withKey } from '$lib/shortcuts';
+  import { isMac, withKey } from '$lib/shortcuts';
   /**
    * Find and replace in one document: the find row (query, options, hit
    * counter, previous / next, find in selection, select all hits, close) and,
@@ -211,7 +211,7 @@
       <button class="text-btn" onmousedown={keepFocus} onclick={replaceOne} disabled={!canReplace} title="Replace (⏎)">
         <Replace size={13} /> Replace
       </button>
-      <button class="text-btn" onmousedown={keepFocus} onclick={replaceAll} disabled={!canReplace} title="Replace all (⌘⏎)">
+      <button class="text-btn" onmousedown={keepFocus} onclick={replaceAll} disabled={!canReplace} title="Replace all ({isMac ? '⌘' : 'Ctrl+'}⏎)">
         <ReplaceAll size={13} /> Replace All
       </button>
     </div>

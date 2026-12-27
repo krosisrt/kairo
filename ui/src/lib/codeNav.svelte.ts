@@ -60,16 +60,16 @@ export interface ReferencesView {
   status: 'loading' | 'done' | 'error';
   result: References | null;
   error?: string;
-  /** `from`'s extension when files like it aren't indexed: only `from` itself was searched. */
+  /** The files like `from`, in words, when they aren't indexed: only `from` itself was searched. */
   unindexed?: string;
 }
 
-/** The extension (or "files without one") of a path whose type isn't indexed, else undefined. */
+/** The files whose type isn't indexed, in words (".py files"), when `path` is one; else undefined. */
 export async function unindexedType(path: string): Promise<string | undefined> {
   if (await isIndexedType(path).catch(() => true)) return undefined;
   const name = path.split('/').pop() ?? '';
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? `.${name.slice(dot + 1)}` : 'files without an extension';
+  return dot > 0 ? `.${name.slice(dot + 1)} files` : 'files without an extension';
 }
 
 /** Most places Back remembers. */

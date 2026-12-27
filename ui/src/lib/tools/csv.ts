@@ -1,4 +1,5 @@
 /** CSV / TSV (RFC 4180: quoted fields, doubled quotes, newlines inside quotes). */
+import { fits, LongNumber, stringifyExact } from './exactJson';
 
 export type Delimiter = ',' | '\t' | ';' | '|';
 
@@ -89,7 +90,7 @@ export function toCsv(rows: string[][], delim: Delimiter = ','): string {
 
 /** A number or boolean when the cell is plainly one; text otherwise ("007" stays text). */
 function typed(v: string): unknown {
-  if (/^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/.test(v)) return Number(v);
+  if (/^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/.test(v)) return fits(v) || v.replace(/\D/g, '').length <= 15 ? Number(v) : new LongNumber(v);
   if (v === 'true' || v === 'false') return v === 'true';
   if (v === '') return null;
   return v;
@@ -112,10 +113,10 @@ export function csvToObjects(text: string): Record<string, unknown>[] {
 
 /** Nested objects become dotted keys ("db.host"); arrays and the rest become JSON text. */
 function flatten(v: unknown, prefix: string, out: Record<string, string>): void {
-  if (v && typeof v === 'object' && !Array.isArray(v)) {
+  if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof LongNumber)) {
     for (const [k, x] of Object.entries(v)) flatten(x, prefix ? `${prefix}.${k}` : k, out);
   } else {
-    out[prefix] = v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v);
+    out[prefix] = v === null || v === undefined ? '' : typeof v === 'string' ? v : stringifyExact(v);
   }
 }
 
@@ -124,8 +125,8 @@ export function objectsToRows(data: unknown, maxCells = Infinity): string[][] {
   const list = Array.isArray(data) ? data : [data];
   const flat = list.map((item) => {
     const out: Record<string, string> = {};
-    if (item && typeof item === 'object' && !Array.isArray(item)) flatten(item, '', out);
-    else out.value = typeof item === 'string' ? item : JSON.stringify(item);
+    if (item && typeof item === 'object' && !Array.isArray(item) && !(item instanceof LongNumber)) flatten(item, '', out);
+    else out.value = typeof item === 'string' ? item : stringifyExact(item);
     return out;
   });
   const seen = new Set<string>();

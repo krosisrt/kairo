@@ -51,7 +51,8 @@ export type Part = { text: string } | { secret: string };
 export interface Vars {
   host: string;
   user: string;
-  clipboard: () => Promise<string>;
+  /** Null: the user said no to several lines. */
+  clipboard: () => Promise<string | null>;
   /** Asks for a value; null: the user cancelled. */
   ask: (label: string) => Promise<string | null>;
 }
@@ -71,8 +72,11 @@ export async function resolveSend(raw: string, vars: Vars, now = new Date()): Pr
     if (p === 'host') text += vars.host;
     else if (p === 'user') text += vars.user;
     else if (p === 'date') text += isoDate(now);
-    else if (p === 'clipboard') text += await vars.clipboard();
-    else if (p.startsWith('ask:')) {
+    else if (p === 'clipboard') {
+      const v = await vars.clipboard();
+      if (v === null) return null;
+      text += v;
+    } else if (p.startsWith('ask:')) {
       const v = await vars.ask(p.slice(4));
       if (v === null) return null;
       text += v;
@@ -228,8 +232,24 @@ export function parseKeys(spec: string): Keys | null {
   return k;
 }
 
+/** Keys that type, or that a program in a terminal waits for: a macro on one would run while one types. */
+function clash(k: Keys): 'typing' | 'terminal' | null {
+  if (k.alt || k.meta) return null;
+  if (!k.ctrl && /^(Key.|Digit.|Space|Backspace)$/.test(k.code)) return 'typing';
+  return k.ctrl && !k.shift && /^Key[CDZ]$/.test(k.code) ? 'terminal' : null;
+}
+
+/** Why a macro or a saved query cannot have these keys, or ''. */
+export function whyNotKeys(spec: string): string {
+  const k = parseKeys(spec);
+  if (!k) return 'Not a shortcut Kairo can use.';
+  const why = clash(k);
+  if (why === 'typing') return 'With Shift alone this key types. Add Ctrl, Alt or Cmd.';
+  return why ? 'Ctrl+C, Ctrl+D and Ctrl+Z are for the programs in a terminal. Add another key to it.' : '';
+}
+
 export function matchKeys(e: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>, k: Keys): boolean {
-  return e.code === k.code && e.ctrlKey === k.ctrl && e.altKey === k.alt && e.shiftKey === k.shift && e.metaKey === k.meta;
+  return !clash(k) && e.code === k.code && e.ctrlKey === k.ctrl && e.altKey === k.alt && e.shiftKey === k.shift && e.metaKey === k.meta;
 }
 
 /** How a shortcut is shown: ⌘⌥P on macOS, Ctrl+Alt+P on Linux. */

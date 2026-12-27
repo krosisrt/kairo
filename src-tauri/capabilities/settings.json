@@ -42,6 +42,7 @@
     "allow-theme-export",
     "allow-scheme-export",
     "allow-get-app-version",
+    "allow-open-guide",
     "allow-regex-engines",
     "allow-macros-list",
     "allow-macros-starter",
@@ -73,6 +74,10 @@
     "allow-secrets-status",
     "allow-secret-set",
     "allow-secret-exists",
+    "allow-secrets-names",
+    "allow-shell-command-status",
+    "allow-shell-command-install",
+    "allow-shell-command-remove",
     "allow-secret-delete"
   ]
 }

@@ -28,7 +28,7 @@ fn gnu_version() -> &'static str {
     if cfg!(target_os = "linux") {
         "glibc (GNU), C locale: byte by byte"
     } else if cfg!(target_os = "macos") {
-        "≈ macOS libc in enhanced mode (\\w \\s \\b \\< \\>), C locale"
+        "≈ macOS libc, the pattern written for it, C locale"
     } else {
         "≈ system libc"
     }
@@ -36,9 +36,9 @@ fn gnu_version() -> &'static str {
 
 fn posix_version() -> &'static str {
     if cfg!(target_os = "macos") {
-        "macOS libc (BSD), C locale: byte by byte"
+        "macOS libc (BSD) in enhanced mode, as its grep: byte by byte"
     } else if cfg!(target_os = "linux") {
-        "glibc, C locale: byte by byte"
+        "≈ glibc (GNU), C locale: byte by byte"
     } else {
         "system libc"
     }
@@ -106,9 +106,92 @@ impl<'t> Collector<'t> {
 
 // ── Rust regex (and Go) ──────────────────────────────────────────────────────
 
+/// Go's pattern for Rust's engine: `\\w \\d \\s \\b` are ASCII in Go, and a `[` in a set is itself.
+/// (`\\B` stays Unicode: Rust has no ASCII one for text.)
+fn as_go(pattern: &str) -> String {
+    const SETS: [(char, &str); 3] = [('w', "0-9A-Za-z_"), ('d', "0-9"), ('s', r"\t\n\f\r ")];
+    let mut out = String::with_capacity(pattern.len());
+    let mut c = pattern.chars().peekable();
+    let mut in_set = false;
+    // Where a set's first character goes, and where the one after its last plain `-`.
+    let (mut first, mut dash) = (None, None);
+    while let Some(ch) = c.next() {
+        match ch {
+            '\\' => {
+                let Some(n) = c.next() else {
+                    out.push('\\');
+                    break;
+                };
+                let set = SETS.iter().find(|(l, _)| *l == n.to_ascii_lowercase()).map(|(_, s)| s);
+                match set {
+                    // Not folded: with i, Rust would add the few letters whose other case is ASCII.
+                    Some(s) if !in_set => out.push_str(&format!("(?-i:[{}{s}])", if n.is_uppercase() { "^" } else { "" })),
+                    Some(s) if n.is_uppercase() => out.push_str(&format!("[^{s}]")),
+                    Some(s) => out.push_str(s),
+                    None if n == 'b' && !in_set => out.push_str(r"(?-u:\b)"),
+                    None if n == 'Q' => {
+                        // \Q…\E: as it stands.
+                        let mut lit = String::new();
+                        while let Some(l) = c.next() {
+                            if l == '\\' && c.peek() == Some(&'E') {
+                                c.next();
+                                break;
+                            }
+                            lit.push(l);
+                        }
+                        out.push_str(&regex::escape(&lit));
+                    }
+                    None => out.extend(['\\', n]),
+                }
+            }
+            '[' if in_set => {
+                if c.peek() == Some(&':') {
+                    out.push('[');
+                    while let Some(l) = c.next() {
+                        out.push(l);
+                        if l == ']' {
+                            break;
+                        }
+                    }
+                } else {
+                    out.push_str(r"\[");
+                }
+            }
+            '[' => {
+                in_set = true;
+                out.push('[');
+                if c.next_if_eq(&'^').is_some() {
+                    out.push('^');
+                }
+                first = Some(out.len());
+                if c.next_if_eq(&']').is_some() {
+                    out.push_str(r"\]");
+                }
+            }
+            ']' if in_set => {
+                in_set = false;
+                out.push(']');
+            }
+            // Two of them are a set operation in Rust. Of two `-` one may still make a range (`[+--]`, `[--a]`).
+            '&' | '~' if in_set => out.extend(['\\', ch]),
+            '-' if in_set && (dash == Some(out.len()) || first == Some(out.len()) && c.peek() == Some(&'-')) => out.push_str(r"\-"),
+            '-' if in_set => {
+                out.push('-');
+                dash = Some(out.len());
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn run_rust(engine: Engine, pattern: &str, flags: Flags, text: &str, replace: Option<&str>) -> RawOutcome {
     let version = version(engine);
-    let re = match regex::RegexBuilder::new(pattern)
+    if engine == Engine::Go && flags.x {
+        return RawOutcome::Rejected { version, message: "Go has no x (extended) flag".into(), at: None };
+    }
+    let written = if engine == Engine::Go { as_go(pattern) } else { pattern.to_string() };
+    let re = match regex::RegexBuilder::new(&written)
         .case_insensitive(flags.i)
         .multi_line(flags.m)
         .dot_matches_new_line(flags.s)
@@ -206,15 +289,132 @@ fn re_nsub(re: &libc::regex_t) -> usize {
     }
 }
 
-/// macOS's REG_ENHANCED: GNU-style \\w \\s \\b \\< \\> and friends (regex.h, 0400).
+/// A GNU pattern for macOS's enhanced mode, which knows more than GNU: `\\d` is a digit there and a
+/// plain d for GNU, `*?` is lazy there and an optional `*` for GNU, `(?…)` is an error for GNU.
+/// Err: what GNU's regcomp says.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn as_gnu(pattern: &str, extended: bool) -> Result<String, &'static str> {
+    const BAD_REPEAT: &str = "Invalid preceding regular expression";
+    let c: Vec<char> = pattern.chars().collect();
+    let mut out = String::with_capacity(pattern.len());
+    // Where the last thing a quantifier can be for begins in `out`, and whether it has one.
+    let mut atom: Option<usize> = None;
+    let mut quantified = false;
+    // At the start of an alternative: nothing to repeat there.
+    let mut start = true;
+    let mut open: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        let at = out.len();
+        let quantifier = match c[i] {
+            '*' | '+' | '?' => Some((c[i].to_string(), i + 1)),
+            '{' => interval(&c, i),
+            _ => None,
+        };
+        if let (true, Some((q, next))) = (extended, quantifier) {
+            if start {
+                return Err(BAD_REPEAT);
+            }
+            if let (Some(a), true) = (atom, quantified) {
+                out.insert_str(a, "(?:");
+                out.push(')');
+            }
+            out.push_str(&q);
+            quantified = true;
+            i = next;
+            continue;
+        }
+        start = false;
+        quantified = false;
+        atom = Some(at);
+        match c[i] {
+            '\\' if i + 1 < c.len() => {
+                let n = c[i + 1];
+                // The letters GNU knows; before any other a backslash means nothing.
+                if (n.is_ascii_alphabetic() || n == '0') && !"wWsSbB".contains(n) {
+                    out.push(n);
+                } else {
+                    out.extend(['\\', n]);
+                }
+                i += 2;
+                continue;
+            }
+            '[' => {
+                let end = set_end(&c, i);
+                out.extend(&c[i..end]);
+                i = end;
+                continue;
+            }
+            '(' if extended => {
+                open.push(at);
+                atom = None;
+                start = true;
+            }
+            ')' if extended => atom = open.pop().or(Some(at)),
+            '|' if extended => {
+                atom = None;
+                start = true;
+            }
+            _ => {}
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// `{2}`, `{2,}`, `{,3}` or `{2,3}` at `i`: as macOS writes it, and where it ends.
+#[cfg(any(target_os = "macos", test))]
+fn interval(c: &[char], i: usize) -> Option<(String, usize)> {
+    let len = c[i..].iter().position(|&x| x == '}')?;
+    let inner: String = c[i + 1..i + len].iter().collect();
+    let (min, max) = inner.split_once(',').unwrap_or((inner.as_str(), "0"));
+    let digits = |s: &str| s.chars().all(|x| x.is_ascii_digit());
+    if inner.is_empty() || inner == "," || !digits(min) || !digits(max) {
+        return None;
+    }
+    let zero = if min.is_empty() { "0" } else { "" };
+    Some((format!("{{{zero}{inner}}}"), i + len + 1))
+}
+
+/// Where the set that begins at `i` ends (after its `]`), or the end of the pattern.
+#[cfg(any(target_os = "macos", test))]
+fn set_end(c: &[char], i: usize) -> usize {
+    let mut j = i + 1;
+    if c.get(j) == Some(&'^') {
+        j += 1;
+    }
+    if c.get(j) == Some(&']') {
+        j += 1;
+    }
+    while j < c.len() && c[j] != ']' {
+        // [:alpha:], [=a=], [.x.]
+        if let ('[', Some(&k @ (':' | '=' | '.'))) = (c[j], c.get(j + 1)) {
+            if let Some(n) = (j + 2..c.len() - 1).find(|&n| c[n] == k && c[n + 1] == ']') {
+                j = n + 1;
+            }
+        }
+        j += 1;
+    }
+    (j + 1).min(c.len())
+}
+
+/// macOS's REG_ENHANCED, which its grep uses (its sed does not): GNU-style \\w \\s \\b \\< \\> and friends (regex.h, 0400).
 #[cfg(target_os = "macos")]
 const REG_ENHANCED: libc::c_int = 0o400;
 
 fn run_posix(engine: Engine, pattern: &str, flags: Flags, text: &str, replace: Option<&str>, extended: bool, gnu: bool) -> RawOutcome {
     use std::ffi::CString;
     let version = version(engine);
-    // glibc's regcomp is GNU's: its extensions are always on. macOS gets
-    // close with its enhanced mode.
+    // glibc's regcomp is GNU's: its extensions are always on. macOS gets close with its enhanced
+    // mode, for a pattern written for it.
+    #[cfg(target_os = "macos")]
+    let written = match if gnu { as_gnu(pattern, extended) } else { Ok(pattern.to_string()) } {
+        Ok(p) => p,
+        Err(e) => return RawOutcome::Rejected { version, message: e.into(), at: None },
+    };
+    #[cfg(target_os = "macos")]
+    let pattern = written.as_str();
     let _ = gnu;
     if flags.s || flags.x {
         return RawOutcome::Rejected {
@@ -237,7 +437,7 @@ fn run_posix(engine: Engine, pattern: &str, flags: Flags, text: &str, replace: O
         cflags |= libc::REG_NEWLINE;
     }
     #[cfg(target_os = "macos")]
-    if gnu {
+    {
         cflags |= REG_ENHANCED;
     }
     // SAFETY: regex_t is plain data that regcomp fills in; it is freed below.

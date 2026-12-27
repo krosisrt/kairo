@@ -657,8 +657,17 @@ pub struct Live<'a> {
     pub text: &'a str,
 }
 
-fn same_family(path: &str, family: Lang) -> bool {
-    Lang::from_path(path).is_some_and(|l| l.family() == family)
+/// An indexed file's language, if it is of this family: by its name, or for a name without an ending
+/// by its first line.
+fn indexed_lang(conn: &Connection, id: i64, path: &str, family: Lang) -> Option<Lang> {
+    let bare = || !path.rsplit('/').next().unwrap_or(path).contains('.');
+    Lang::from_path(path)
+        .or_else(|| bare().then(|| crate::text::stored(conn, id).ok()??.unpack()).flatten().and_then(|t| Lang::from_shebang(&t)))
+        .filter(|l| l.family() == family)
+}
+
+fn id_of(conn: &Connection, path: &str) -> Option<i64> {
+    conn.prepare_cached("SELECT id FROM files WHERE path = ?1").ok()?.query_row([path], |r| r.get(0)).ok()
 }
 
 fn definitions_from_live(live: Live, lang: Lang, keep: impl Fn(&Symbol) -> bool) -> Vec<Definition> {
@@ -710,7 +719,7 @@ pub fn find_definitions(conn: &Connection, name: &str, from: &str, live: Option<
         &format!("SELECT {DEFINITION_COLUMNS} WHERE s.name = ?1 AND s.name = ?1 COLLATE BINARY LIMIT ?2"),
         params![name, (MAX_DEFINITIONS * 4) as i64],
     )?;
-    found.retain(|d| same_family(&d.path, family) && live.is_none_or(|l| d.path != l.path));
+    found.retain(|d| live.is_none_or(|l| d.path != l.path) && id_of(conn, &d.path).and_then(|id| indexed_lang(conn, id, &d.path, family)).is_some());
     if let Some(l) = live {
         found.extend(definitions_from_live(l, lang, |s| s.name == name));
     }
@@ -822,7 +831,7 @@ pub fn find_references(
             .into_iter()
             .filter(|(_, path)| live.is_none_or(|l| l.path != path))
             .filter_map(|(id, path)| {
-                let lang = Lang::from_path(&path).filter(|l| l.family() == family)?;
+                let lang = indexed_lang(conn, id, &path, family)?;
                 Some((id, path, lang))
             })
             .collect();

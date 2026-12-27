@@ -21,7 +21,7 @@ const tauri = await import('./tauri');
 const { documents } = await import('./documents.svelte');
 const { dialog } = await import('./dialog.svelte');
 const { layout } = await import('./layout.svelte');
-const { answerQuit, closeTab, confirmClose, confirmDiscard, moveTabToNewWindow, copyTabToNewWindow, dropTabOutsideWindow } = await import('./docActions');
+const { answerQuit, closeTab, closeTabs, confirmClose, confirmDiscard, moveTabToNewWindow, copyTabToNewWindow, dropTabOutsideWindow } = await import('./docActions');
 
 let n = 0;
 /** A fresh file and a layout of two panes: [source, preview] and [source]. */
@@ -114,7 +114,7 @@ describe('closing tabs with unsaved edits', () => {
 });
 
 describe('the one question before quitting or closing the window', () => {
-  const ask = (over = {}) => ({ files: [], terminals: [], changes: [], restart: false, answer: null, ...over });
+  const ask = (over = {}) => ({ files: [], terminals: [], changes: [], transfers: [], restart: false, answer: null, ...over });
   const asked = async () => {
     await vi.waitFor(() => expect(dialog.current).not.toBeNull());
     return [dialog.current!.message, dialog.current!.detail];
@@ -123,7 +123,7 @@ describe('the one question before quitting or closing the window', () => {
 
   it('nothing to lose, or one terminal: goes without asking', async () => {
     expect(await answerQuit(ask({ terminals: ['zsh'] }))).toBe('save');
-    expect(await confirmClose({ terminals: ['zsh'], changes: [] })).toBe(true);
+    expect(await confirmClose({ terminals: ['zsh'], changes: [], transfers: [] })).toBe(true);
     expect(dialog.current).toBeNull();
   });
 
@@ -131,7 +131,7 @@ describe('the one question before quitting or closing the window', () => {
     for (const [going, message] of [
       [() => answerQuit(ask({ terminals: ['web1', 'zsh'] })), 'Quit Kairo and its 2 terminals?'],
       [() => answerQuit(ask({ terminals: ['web1', 'zsh'], restart: true })), 'Restart Kairo and its 2 terminals?'],
-      [() => confirmClose({ terminals: ['web1', 'zsh'], changes: [] }), 'Close this window and its 2 terminals?'],
+      [() => confirmClose({ terminals: ['web1', 'zsh'], changes: [], transfers: [] }), 'Close this window and its 2 terminals?'],
     ] as const) {
       const p = going();
       expect(await asked()).toEqual([message, 'web1, zsh']);
@@ -145,8 +145,19 @@ describe('the one question before quitting or closing the window', () => {
     expect(await asked()).toEqual(['Quit Kairo without Commit?', 'A change that waits for Commit is rolled back: shop.\n\nQuitting also ends a terminal: zsh.']);
     dialog.dismiss();
     expect(await p).toBeNull();
-    const q = confirmClose({ terminals: [], changes: ['shop'] });
+    const q = confirmClose({ terminals: [], changes: ['shop'], transfers: [] });
     expect(await asked()).toEqual(['Close this window without Commit?', 'A change that waits for Commit is rolled back: shop.']);
+    dialog.answer('ok');
+    expect(await q).toBe(true);
+  });
+
+  it('a transfer under way asks, with what else ends (fault 37)', async () => {
+    const p = answerQuit(ask({ terminals: ['zsh'], transfers: ['big.bin to web1'] }));
+    expect(await asked()).toEqual(['Quit Kairo and stop a transfer?', 'Quitting stops a transfer: big.bin to web1.\n\nQuitting also ends a terminal: zsh.']);
+    dialog.dismiss();
+    expect(await p).toBeNull();
+    const q = confirmClose({ terminals: [], changes: [], transfers: ['a to web1', 'b from nas'] });
+    expect(await asked()).toEqual(['Close this window and stop 2 transfers?', 'Closing the window stops 2 transfers: a to web1, b from nas.']);
     dialog.answer('ok');
     expect(await q).toBe(true);
   });
@@ -273,5 +284,44 @@ describe('tabs to another window', () => {
     await dropTabOutsideWindow(at, b, -1, -1);
     expect(tauri.dropTabOutside).not.toHaveBeenCalled();
     expect(layout.sessionTabs.map((t) => t.id)).toEqual([b]);
+  });
+});
+
+describe('closing a database tab with a change that waits for Commit (fault 3)', () => {
+  const open = async () => {
+    const { tabs } = await import('$sessions/tabs.svelte');
+    const { createPanes } = await import('@krosis/theme-kit');
+    layout.m = createPanes();
+    tabs.sync();
+    for (const name of ['shop', 'stock']) tabs.open('database', name, name).db = { state: 'open', result: null, about: null, waiting: name === 'shop' };
+    return layout.panes[0];
+  };
+  const asked = async () => {
+    await vi.waitFor(() => expect(dialog.current).not.toBeNull());
+    return [dialog.current!.message, dialog.current!.detail];
+  };
+
+  it('asks, and Cancel keeps it', async () => {
+    const p = await open();
+    const closing = closeTab(p.id, p.tabs[0].id);
+    expect(await asked()).toEqual(['Close “shop” without Commit?', 'A change that waits for Commit is rolled back.']);
+    dialog.dismiss();
+    await closing;
+    expect(p.tabs).toHaveLength(2);
+    const again = closeTab(p.id, p.tabs[0].id);
+    await answer('ok');
+    await again;
+    expect(p.tabs.map((t) => t.session?.title)).toEqual(['stock']);
+    await closeTab(p.id, p.tabs[0].id); // nothing waits in this one
+    expect(dialog.current).toBeNull();
+  });
+
+  it('several tabs: the question names those that wait', async () => {
+    const p = await open();
+    const closing = closeTabs(p.id, p.tabs.map((t) => t.id));
+    expect(await asked()).toEqual(['Close 2 tabs without Commit?', 'A change that waits for Commit is rolled back: shop.']);
+    dialog.dismiss();
+    await closing;
+    expect(p.tabs).toHaveLength(2);
   });
 });

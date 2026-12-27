@@ -489,6 +489,12 @@
           "markdownDescription": "Enables the control_reply command without any pre-configured scope."
         },
         {
+          "description": "Enables the control_take command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-control-take",
+          "markdownDescription": "Enables the control_take command without any pre-configured scope."
+        },
+        {
           "description": "Enables the copy_file command without any pre-configured scope.",
           "type": "string",
           "const": "allow-copy-file",
@@ -1107,6 +1113,12 @@
           "markdownDescription": "Enables the open_external command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_guide command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-guide",
+          "markdownDescription": "Enables the open_guide command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_main_window command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-main-window",
@@ -1389,6 +1401,12 @@
           "markdownDescription": "Enables the secret_set command without any pre-configured scope."
         },
         {
+          "description": "Enables the secrets_names command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-secrets-names",
+          "markdownDescription": "Enables the secrets_names command without any pre-configured scope."
+        },
+        {
           "description": "Enables the secrets_status command without any pre-configured scope.",
           "type": "string",
           "const": "allow-secrets-status",
@@ -1507,6 +1525,24 @@
           "type": "string",
           "const": "allow-set-window-material",
           "markdownDescription": "Enables the set_window_material command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shell_command_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shell-command-install",
+          "markdownDescription": "Enables the shell_command_install command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shell_command_remove command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shell-command-remove",
+          "markdownDescription": "Enables the shell_command_remove command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shell_command_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shell-command-status",
+          "markdownDescription": "Enables the shell_command_status command without any pre-configured scope."
         },
         {
           "description": "Enables the skein_look command without any pre-configured scope.",
@@ -1651,6 +1687,12 @@
           "type": "string",
           "const": "allow-themes-list",
           "markdownDescription": "Enables the themes_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the transfers_ending command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-transfers-ending",
+          "markdownDescription": "Enables the transfers_ending command without any pre-configured scope."
         },
         {
           "description": "Enables the tunnel_delete command without any pre-configured scope.",
@@ -1879,6 +1921,12 @@
           "type": "string",
           "const": "deny-control-reply",
           "markdownDescription": "Denies the control_reply command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the control_take command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-control-take",
+          "markdownDescription": "Denies the control_take command without any pre-configured scope."
         },
         {
           "description": "Denies the copy_file command without any pre-configured scope.",
@@ -2499,6 +2547,12 @@
           "markdownDescription": "Denies the open_external command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_guide command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-guide",
+          "markdownDescription": "Denies the open_guide command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_main_window command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-main-window",
@@ -2781,6 +2835,12 @@
           "markdownDescription": "Denies the secret_set command without any pre-configured scope."
         },
         {
+          "description": "Denies the secrets_names command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-secrets-names",
+          "markdownDescription": "Denies the secrets_names command without any pre-configured scope."
+        },
+        {
           "description": "Denies the secrets_status command without any pre-configured scope.",
           "type": "string",
           "const": "deny-secrets-status",
@@ -2899,6 +2959,24 @@
           "type": "string",
           "const": "deny-set-window-material",
           "markdownDescription": "Denies the set_window_material command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shell_command_install command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shell-command-install",
+          "markdownDescription": "Denies the shell_command_install command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shell_command_remove command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shell-command-remove",
+          "markdownDescription": "Denies the shell_command_remove command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shell_command_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shell-command-status",
+          "markdownDescription": "Denies the shell_command_status command without any pre-configured scope."
         },
         {
           "description": "Denies the skein_look command without any pre-configured scope.",
@@ -3043,6 +3121,12 @@
           "type": "string",
           "const": "deny-themes-list",
           "markdownDescription": "Denies the themes_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the transfers_ending command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-transfers-ending",
+          "markdownDescription": "Denies the transfers_ending command without any pre-configured scope."
         },
         {
           "description": "Denies the tunnel_delete command without any pre-configured scope.",

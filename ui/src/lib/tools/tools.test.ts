@@ -10,11 +10,13 @@ import { describeCron, nextRuns, parseCron } from './cron';
 import { parseNumber, unixMode } from './number';
 import { INSPECTORS, inspectAt, inspectSelection, decodeJwt } from './inspectors';
 import { TOOLS, extract, listTools, runTool, toolById } from './tools';
+import { jsonTable } from '../table/json';
 import { csvToObjects, objectsToRows, parseCsv, rowsToMarkdown, sniffDelimiter, toCsv } from './csv';
 import { DEFAULT_PASSWORD, password, passwordBits, passphrase, token, wordlist, now } from './generate';
 import { editsForAll, jsonAware, positionInDoc } from './apply';
 import { queryJson } from './jsonpath';
 import { testRegex } from './regex';
+import { parseExact, stringifyExact } from './exactJson';
 
 /** 2026-11-13 11:00:00 UTC (15:00 at UTC+4). */
 const NOW = Date.UTC(2026, 10, 13, 11, 0, 0);
@@ -290,6 +292,17 @@ describe('transform tools', () => {
     expect(textOf(await run('json.unescape', '"say \\"hi\\"\\n"'))).toBe('say "hi"\n');
     expect(textOf(await run('json.unescape', 'a\\tb'))).toBe('a\tb');
   });
+  it('changes the spaces of JSON and nothing else (fault 34)', async () => {
+    const exact = '{"id":12345678901234567890,"size":1.0,"small":1e-7,"twice":1,"twice":2,"10":0,"2":0,"s":"\\u00e9\\/","none":{},"list":[]}';
+    const pretty = textOf(await run('json.format', exact));
+    expect(pretty).toBe('{\n  "id": 12345678901234567890,\n  "size": 1.0,\n  "small": 1e-7,\n  "twice": 1,\n  "twice": 2,\n  "10": 0,\n  "2": 0,\n  "s": "\\u00e9\\/",\n  "none": {},\n  "list": []\n}');
+    expect(textOf(await run('json.minify', pretty))).toBe(exact);
+    expect(textOf(await run('json.sortKeys', '{"b":1.0,"a":12345678901234567890,"b":[{"d":1,"c":2}]}'))).toBe('{"a":12345678901234567890,"b":1.0,"b":[{"c":2,"d":1}]}');
+    // Deeper than a stack goes.
+    const deep = '['.repeat(5000) + ']'.repeat(5000);
+    expect(textOf(await run('json.minify', deep))).toBe(deep);
+  });
+
   it('sorts JSON keys deeply', async () => {
     expect(textOf(await run('json.sortKeys', '{"b":1,"a":{"d":1,"c":2}}'))).toBe('{"a":{"c":2,"d":1},"b":1}');
   });
@@ -463,5 +476,39 @@ describe('invisible characters', () => {
   it('finds a zero-width space at the cursor', () => {
     const line = 'key=val\u200bue';
     expect(inspectAt(line, 7, ctx()).map((f) => f.card.id)).toContain('invisible');
+  });
+});
+
+describe('numbers longer than JavaScript has', () => {
+  const s = '[{"id":12345678901234567890,"p":0.12345678901234567890,"num":1.5,"big":9007199254740993,"a":{"id":-98765432109876543210}}]';
+  it('keep their digits in YAML and CSV', async () => {
+    const y = await run('convert.jsonToYaml', s, ctx({ fileName: 'a.json' }));
+    const yaml = y.type === 'doc' ? y.doc.text : '';
+    for (const line of ['id: 12345678901234567890\n', 'p: 0.12345678901234567890\n', 'num: 1.5\n', 'big: 9007199254740993\n', 'id: -98765432109876543210\n']) expect(yaml).toContain(line);
+    const c = await run('convert.jsonToCsv', s, ctx({ fileName: 'a.json' }));
+    expect(c.type === 'doc' ? c.doc.text : '').toBe('id,p,num,big,a.id\n12345678901234567890,0.12345678901234567890,1.5,9007199254740993,-98765432109876543210\n');
+  });
+  it('and from YAML and CSV, also as a key', async () => {
+    const j = await run('convert.yamlToJson', 'id: 12345678901234567890\np: 0.12345678901234567890\n12345678901234567891: x\nh: 0x10\ns: "12345678901234567890"\n', ctx({ fileName: 'a.yaml' }));
+    expect(j.type === 'doc' ? j.doc.text.replace(/\s+/g, '') : '').toBe('{"id":12345678901234567890,"p":0.12345678901234567890,"12345678901234567891":"x","h":16,"s":"12345678901234567890"}');
+    const c = await run('convert.csvToJson', 'a,b\n0.12345678901234567890,1.50\n', ctx({ fileName: 'a.csv' }));
+    expect(c.type === 'doc' ? c.doc.text.replace(/\s+/g, '') : '').toBe('[{"a":0.12345678901234567890,"b":1.5}]');
+  });
+  it('and in a table', () => {
+    for (const lines of [false, true]) expect(JSON.stringify(jsonTable(lines ? '{"id":12345678901234567890}' : '[{"id":12345678901234567890}]', lines))).toContain('12345678901234567890');
+  });
+  it('and in a JSON path', () => {
+    const { value } = parseExact(s);
+    expect(stringifyExact(queryJson(value, '$..id'))).toBe('[12345678901234567890,-98765432109876543210]');
+    expect(queryJson(value, '$[0].id.*')).toEqual([]);
+  });
+  it('a key that is there twice is said', async () => {
+    const twice = '{"a":1,"b":{"a":2,"a":3}}';
+    expect(parseExact(twice)).toEqual({ value: { a: 1, b: { a: 3 } }, twice: ['a'] });
+    const y = await run('convert.jsonToYaml', twice, ctx({ fileName: 'a.json' }));
+    expect(y.type === 'doc' ? y.doc.note : '').toMatch(/“a” is there twice.*last/);
+  });
+  it('the rest is read as JSON.parse reads it', () => {
+    for (const j of ['{"__proto__":{"x":1},"s":"a\\n\\u00e9","e":[],"o":{},"t":true,"f":false,"z":null,"n":-0.5e3}', ' "x" ', '3']) expect(JSON.stringify(parseExact(j).value)).toBe(JSON.stringify(JSON.parse(j)));
   });
 });

@@ -1,6 +1,6 @@
 //! Log retention (DESIGN §10): files are removed after `max_age`, or oldest first while the
 //! folder is over `max_total` bytes, whichever comes first. Files of a session still open are
-//! never removed.
+//! never removed, its earlier parts (`_p2`…) included.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -32,18 +32,27 @@ struct LogFile {
     len: u64,
 }
 
+/// A session's folder and the start of its files' names.
+fn session_of(file: &Path) -> Option<(&Path, &str)> {
+    Some((file.parent()?, super::session_base(file.file_name()?.to_str()?)))
+}
+
 /// Removes old `.log` and `.cast` files under `root`, then empty host folders. `open` lists the
 /// files of sessions still running; `now` is passed in so tests need not change file times.
 pub fn prune(root: &Path, policy: &Retention, open: &HashSet<PathBuf>, now: SystemTime) -> std::io::Result<PruneReport> {
     let mut files = Vec::new();
     collect(root, &mut files, 0)?;
     files.sort_by_key(|f| f.modified); // oldest first
-    let mut total: u64 = files.iter().map(|f| f.len).sum();
     let mut report = PruneReport::default();
+    // Only the part being written is said to be open: the others are the same session.
+    let sessions: HashSet<_> = open.iter().filter_map(|p| session_of(p)).collect();
+    // Asked with the name as it stands too: a tab may be called `x_p2`.
+    let stem = |p: &Path| p.file_stem().and_then(|s| s.to_str()).map(|s| sessions.contains(&(p.parent().unwrap_or(root), s)));
+    let (kept, files): (Vec<_>, Vec<_>) =
+        files.into_iter().partition(|f| open.contains(&f.path) || session_of(&f.path).is_some_and(|s| sessions.contains(&s)) || stem(&f.path) == Some(true));
+    // The limit is for what may go: a large open session does not cost the others their place.
+    let mut total: u64 = files.iter().map(|f| f.len).sum();
     for f in &files {
-        if open.contains(&f.path) {
-            continue;
-        }
         let age = now.duration_since(f.modified).unwrap_or_default();
         if (age > policy.max_age || total > policy.max_total) && std::fs::remove_file(&f.path).is_ok() {
             total -= f.len;
@@ -51,7 +60,7 @@ pub fn prune(root: &Path, policy: &Retention, open: &HashSet<PathBuf>, now: Syst
             report.freed += f.len;
         }
     }
-    report.kept_bytes = total;
+    report.kept_bytes = total + kept.iter().map(|f| f.len).sum::<u64>();
     remove_empty_dirs(root)?;
     Ok(report)
 }
@@ -105,7 +114,7 @@ mod tests {
     #[test]
     fn removes_files_past_max_age_except_open_ones() {
         let tmp = tempfile::tempdir().unwrap();
-        let a = file(tmp.path(), "h1", "a.log", 10);
+        let a = file(tmp.path(), "h1", "old.log", 10);
         let b = file(tmp.path(), "h1", "a.cast", 10);
         let other = file(tmp.path(), "h1", "notes.txt", 10);
         let open: HashSet<PathBuf> = [b.clone()].into();
@@ -128,6 +137,33 @@ mod tests {
         assert_eq!(r, PruneReport { removed: 1, freed: 600, kept_bytes: 600 });
         assert!(!old.exists() && new.exists());
         assert!(!tmp.path().join("h1").exists(), "the emptied host folder is removed");
+    }
+
+    /// Fault 35: a long session's earlier parts are the same session.
+    #[test]
+    fn the_earlier_parts_of_an_open_session_are_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parts = ["s.log", "s.cast", "s_p2.log", "s_p2.cast", "s_p3.log", "s_p3.cast"].map(|n| file(tmp.path(), "h1", n, 600));
+        let debug = file(tmp.path(), "h1", "s.ssh-debug.log", 600);
+        let others = ["s-2.log", "s-2_p2.log", "t.log"].map(|n| file(tmp.path(), "h1", n, 600));
+        let same_name = file(tmp.path(), "h2", "s.log", 600);
+        let open: HashSet<PathBuf> = parts[4..].iter().cloned().collect();
+        let policy = Retention { max_age: Duration::from_secs(86_400), max_total: 100 };
+        prune(tmp.path(), &policy, &open, SystemTime::now()).unwrap();
+        assert!(parts.iter().chain([&debug]).all(|p| p.exists()), "{parts:?}");
+        assert!(!others.iter().chain([&same_name]).any(|p| p.exists()));
+    }
+
+    #[test]
+    fn a_large_open_session_does_not_cost_the_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = file(tmp.path(), "h1", "web_p2.log", 5000);
+        let open: HashSet<PathBuf> = [file(tmp.path(), "h1", "web_p2_p2.log", 5000)].into();
+        let closed = file(tmp.path(), "h1", "t.log", 600);
+        let policy = Retention { max_age: Duration::from_secs(86_400), max_total: 1000 };
+        let r = prune(tmp.path(), &policy, &open, SystemTime::now()).unwrap();
+        assert_eq!(r, PruneReport { removed: 0, freed: 0, kept_bytes: 10_600 });
+        assert!(first.exists() && closed.exists());
     }
 
     #[test]

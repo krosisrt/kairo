@@ -2,6 +2,13 @@
   import { onMount } from 'svelte';
   import { OS, keyCaps, keysOf } from '$lib/shortcuts';
   import { wordsOf } from '$lib/shortcutWords';
+  import { errorMessage, showGuide } from '$lib/tauri';
+
+  let failed = $state('');
+  async function guide(topic: string) {
+    failed = '';
+    try { await showGuide(topic); } catch (e) { failed = `The guide did not open: ${errorMessage(e)}`; }
+  }
 
   let version = $state('…');
   let build   = $state('…');
@@ -36,6 +43,7 @@
         item('toggleSidebar'),
         item('newDocument'),
         item('newWindow'),
+        item('helpHere'),
       ],
     },
     {
@@ -64,7 +72,7 @@
       title: 'Tools',
       items: [
         item('inspect'),
-        mouse(['⌥', '⌘', 'click'], ['Alt', 'Super', 'click'], 'Inspect the value clicked'),
+        mouse(['⌥', '⌘', 'click'], ['Ctrl', 'Alt', 'click'], 'Inspect the value clicked'),
         item('tools'),
         item('runInTerminal'),
       ],
@@ -72,7 +80,7 @@
     {
       title: 'Code',
       items: [
-        mouse(['⌘', 'click'], ['Super', 'click'], 'Go to definition / open a path in a trace'),
+        mouse(['⌘', 'click'], ['Ctrl', 'click'], 'Go to definition / open a path in a trace'),
         item('definition'),
         item('references'),
         item('back'),
@@ -107,7 +115,7 @@
         item('zoomIn'),
         item('zoomOut'),
         item('zoomReset'),
-        mouse(['⌘', 'scroll'], ['Super', 'scroll'], 'Zoom in / out'),
+        mouse(['⌘', 'scroll'], ['Ctrl', 'scroll'], 'Zoom in / out'),
       ],
     },
   ]);
@@ -131,6 +139,13 @@
       <dd>{build}</dd>
     </div>
   </dl>
+
+  <!-- In the document window: this one has no tabs. -->
+  <p class="links">
+    <button type="button" class="link" onclick={() => void guide('guide.index')}>Kairo Guide</button>
+    <button type="button" class="link" onclick={() => void guide('whats-new.latest')}>What’s New</button>
+    {#if failed}<span class="credits" role="alert">{failed}</span>{/if}
+  </p>
 
   <section class="shortcuts">
     <h3 class="section-title">Keyboard shortcuts</h3>
@@ -165,6 +180,9 @@
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
   }
+  .links { display: flex; align-items: baseline; gap: 18px; margin: 0; }
+  .link { padding: 0; background: none; border: 0; color: var(--accent-line, var(--accent)); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+  .link:hover { text-decoration: underline; }
   .about-wrap {
     padding: 32px 28px 24px;
     display: flex;

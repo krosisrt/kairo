@@ -81,6 +81,13 @@ export function keysAt(s: Shortcut, os: Os, at: Place, map: KeyMap = own.map): s
   return ((os === 'linux' && (changed(s, os, map)?.terminal ?? s.terminal)) || usual(s, os, map)).filter((k) => leavesTerminal(k, os));
 }
 
+/**
+ * Help Here's keys that hold in a terminal too, while no program has its whole screen (keyPlace.ts, helpAsked):
+ * function keys only, the rest of the keyboard is the shell's.
+ */
+export const helpKeys = (os: Os, map: KeyMap = own.map): string[] =>
+  usual(SHORTCUTS.find((s) => s.id === 'helpHere')!, os, map).filter((k) => /^F\d+$/.test(k));
+
 /** What a press means to the one who asks, or null. */
 export function shortcut(e: Press, os: Os, by: Answers, at: Place = 'app'): string | null {
   return SHORTCUTS.find((s) => answers(s, os) === by && keysAt(s, os, at).some((k) => pressed(e, k)))?.id ?? null;
@@ -109,6 +116,11 @@ export function keyCaps(keys: string, os: Os): string[] {
 
 export const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
 export const OS: Os = isMac ? 'mac' : 'linux';
+/** The key held for a click or the wheel to do more: Command, or Ctrl on Linux. */
+export const held = (e: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>): boolean => (isMac ? e.metaKey : e.ctrlKey);
+/** That click, in words. */
+export const HELD_CLICK = isMac ? '⌘-click' : 'Ctrl-click';
+
 /** Showing a file in its folder: one name for it in every menu. */
 export const REVEAL = isMac ? 'Reveal in Finder' : 'Reveal in the File Manager';
 

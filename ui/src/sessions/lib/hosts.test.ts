@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agoText, blockLines, commandLine, envText, ftpUrl, groupHosts, joinWords, kindTag, needsReview, ownerText, parseEnv, pgTls, pgUrl, routeLine, runsHere, runsText, splitWords, stateText, viaText, type Host } from './hosts.svelte';
+import { agoText, blockLines, canDebug, commandLine, envText, ftpUrl, groupHosts, joinWords, kindTag, needsReview, opensAs, ownerText, parseEnv, pgTls, pgUrl, routeLine, runsHere, runsText, splitWords, stateText, viaText, type Host } from './hosts.svelte';
 
 const h = (alias: string, group: string | null): Host => ({
   alias,
@@ -125,6 +125,22 @@ describe('connection kinds (SKEIN-46)', () => {
     expect(runsText('command', { program: 'docker', args: ['exec', '-it', 'web', 'sh'] })).toBe('docker exec -it web sh');
     expect(runsText('local', { cwd: '~/work' })).toBe('$SHELL -l in ~/work');
     expect(runsText('local', { shell: '/bin/zsh', args: ['-i'] })).toBe('/bin/zsh -i');
+  });
+});
+
+describe('what a host opens as', () => {
+  it('is the same from the list, a menu and a drag', () => {
+    const h = (kind: Host['kind']) => ({ alias: 'a', title: 'The one', kind }) as Host;
+    expect(opensAs(h('ftp'))).toEqual({ kind: 'files', title: 'The one · Files' });
+    expect(opensAs(h('postgres'))).toEqual({ kind: 'database', title: 'The one' });
+    expect(opensAs(h('command'))).toEqual({ kind: 'local', title: 'The one' });
+    expect(opensAs(h('local'))).toEqual({ kind: 'local', title: 'The one' });
+    expect(opensAs(h('ssh'))).toEqual({ kind: 'ssh', title: 'a' });
+    expect(opensAs(h('mosh'))).toEqual({ kind: 'ssh', title: 'a' });
+  });
+  it('only ssh has a debug mode', () => {
+    expect((['ssh', 'mosh', 'local', 'command', 'ftp', 'postgres'] as const).filter((k) => canDebug(k))).toEqual(['ssh']);
+    expect(canDebug(undefined)).toBe(true);
   });
 });
 

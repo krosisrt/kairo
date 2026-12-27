@@ -50,7 +50,7 @@ export function formatWhen(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** Searched but never changed: a large log, an Excel file. */
+/** Searched but never changed: a large file, an Excel file. */
 export const isFixed = (f: { path: string; source: string }): boolean => f.source === 'log' || isWorkbook(f.path);
 
 /** A hit's identity in the exclusion set. */

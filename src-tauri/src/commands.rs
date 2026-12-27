@@ -20,15 +20,33 @@ pub struct AppState {
     pub policy: PathPolicy,
 }
 
+impl AppState {
+    /// Changes a setting, in config.toml as it is now and so here (see `AppConfig::change`).
+    fn change_config(&self, f: impl FnOnce(&mut AppConfig)) -> Result<ConfigDto, String> {
+        let mut cfg = self.app_cfg.lock().unwrap();
+        *cfg = AppConfig::change(|c| {
+            f(c);
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(ConfigDto::from_cfg(&cfg))
+    }
+}
+
 /// Write the policy's grant lists back to `config.toml` if they changed.
 fn persist_grants(state: &AppState) {
     let granted = state.policy.granted_paths();
     let read_granted = state.policy.read_granted_paths();
-    let mut cfg = state.app_cfg.lock().unwrap();
-    if cfg.granted_paths != granted || cfg.read_granted_paths != read_granted {
-        cfg.granted_paths = granted;
-        cfg.read_granted_paths = read_granted;
-        if let Err(e) = cfg.save() {
+    let same = {
+        let cfg = state.app_cfg.lock().unwrap();
+        cfg.granted_paths == granted && cfg.read_granted_paths == read_granted
+    };
+    if !same {
+        let saved = state.change_config(|cfg| {
+            cfg.granted_paths = granted;
+            cfg.read_granted_paths = read_granted;
+        });
+        if let Err(e) = saved {
             oculus::say_err!("could not save granted paths: {e}");
         }
     }
@@ -245,6 +263,9 @@ pub struct FileSavedEvent {
 pub struct DiffResult {
     pub rows: Vec<DiffRow>,
     pub truncated: bool,
+    /// Lines only on the right, and only on the left, in the whole texts.
+    pub added: usize,
+    pub removed: usize,
     pub a_lines: usize,
     pub b_lines: usize,
 }
@@ -916,12 +937,12 @@ pub async fn allow_replace_in(folder: String, window: WebviewWindow, state: Stat
         .await
         .map_err(|e| e.to_string())?;
     if allowed {
-        let mut cfg = state.app_cfg.lock().unwrap();
         let d = dir.to_string_lossy().into_owned();
-        if !cfg.replace_folders.contains(&d) {
-            cfg.replace_folders.push(d);
-            cfg.save().map_err(|e| e.to_string())?;
-        }
+        state.change_config(|cfg| {
+            if !cfg.replace_folders.contains(&d) {
+                cfg.replace_folders.push(d);
+            }
+        })?;
     }
     Ok(allowed)
 }
@@ -993,7 +1014,7 @@ fn work_out(args: &ReplaceArgs, only: Option<&str>, state: &AppState) -> Result<
             continue;
         }
         if f.source == find::FileSource::Log {
-            w.outcome.reason = Some("A large log: Kairo searches it but doesn't change it".into());
+            w.outcome.reason = Some("A large file: Kairo searches it but doesn't change it".into());
             out.push(w);
             continue;
         }
@@ -2319,10 +2340,13 @@ pub fn import_legacy_grants(paths: Vec<String>, state: State<AppState>) -> Resul
         }
         state.policy.grant(&canon);
     }
-    let mut cfg = state.app_cfg.lock().unwrap();
-    cfg.granted_paths = state.policy.granted_paths();
-    cfg.legacy_grants_imported = true;
-    cfg.save().map_err(|e| e.to_string())
+    let granted = state.policy.granted_paths();
+    state
+        .change_config(|cfg| {
+            cfg.granted_paths = granted;
+            cfg.legacy_grants_imported = true;
+        })
+        .map(|_| ())
 }
 
 fn dirs_home() -> Option<std::path::PathBuf> {
@@ -2535,6 +2559,8 @@ fn diff_strings(a: &str, b: &str) -> DiffResult {
 
     // What the compare view shows; it says so when the diff goes on.
     const MAX_ROWS: usize = 3_000;
+    // Longer texts leave out what is equal, but for these many lines around a change.
+    const AROUND: usize = 20;
 
     let a_lines = a.lines().count();
     let b_lines = b.lines().count();
@@ -2545,13 +2571,33 @@ fn diff_strings(a: &str, b: &str) -> DiffResult {
         .timeout(std::time::Duration::from_secs(2))
         .diff_lines(a, b);
     let mut rows: Vec<DiffRow> = Vec::new();
-    let mut truncated = false;
+    let (mut added, mut removed) = (0, 0);
+    let long = a_lines.max(b_lines) > MAX_ROWS;
+    let last = diff.ops().len().saturating_sub(1);
 
     let clean = |s: &str| s.trim_end_matches('\n').trim_end_matches('\r').to_string();
 
-    'outer: for op in diff.ops() {
+    for (at, op) in diff.ops().iter().enumerate() {
         if op.tag() == DiffTag::Equal {
-            for change in diff.iter_changes(op) {
+            let len = op.old_range().len();
+            // What is kept of it: after the change before it, and before the next.
+            let head = if at == 0 { 0 } else { AROUND };
+            let tail = if at == last { 0 } else { AROUND };
+            let skip = if long && len > head + tail + 1 { head..len - tail } else { 0..0 };
+            for (i, change) in diff.iter_changes(op).enumerate() {
+                if rows.len() > MAX_ROWS { break; }
+                if skip.contains(&i) {
+                    if i == skip.start {
+                        rows.push(DiffRow {
+                            tag: "skip",
+                            left_no: change.old_index().map(|i| (i + 1) as u32),
+                            right_no: None,
+                            left: Some(format!("{} equal lines", skip.len())),
+                            right: None,
+                        });
+                    }
+                    continue;
+                }
                 let text = clean(change.value());
                 rows.push(DiffRow {
                     tag: "equal",
@@ -2560,9 +2606,11 @@ fn diff_strings(a: &str, b: &str) -> DiffResult {
                     left: Some(text.clone()),
                     right: Some(text),
                 });
-                if rows.len() >= MAX_ROWS { truncated = true; break 'outer; }
             }
         } else {
+            added += op.new_range().len();
+            removed += op.old_range().len();
+            if rows.len() > MAX_ROWS { continue; }
             // Collect deletions and insertions in this block, then pair them so
             // changed lines sit on the same row (extras become pure add/remove).
             let mut dels: Vec<(u32, String)> = Vec::new();
@@ -2603,12 +2651,14 @@ fn diff_strings(a: &str, b: &str) -> DiffResult {
                     (None, None) => continue,
                 };
                 rows.push(row);
-                if rows.len() >= MAX_ROWS { truncated = true; break 'outer; }
+                if rows.len() > MAX_ROWS { break; }
             }
         }
     }
+    let truncated = rows.len() > MAX_ROWS;
+    rows.truncate(MAX_ROWS);
 
-    DiffResult { rows, truncated, a_lines, b_lines }
+    DiffResult { rows, truncated, added, removed, a_lines, b_lines }
 }
 
 // File operations from the tree. Done off the main thread (deleting a big
@@ -2732,12 +2782,7 @@ pub fn set_allowed_extensions(
         }
     }
 
-    let dto = {
-        let mut app_cfg = state.app_cfg.lock().unwrap();
-        app_cfg.allowed_extensions = cleaned;
-        app_cfg.save().map_err(|e| e.to_string())?;
-        ConfigDto::from_cfg(&app_cfg)
-    };
+    let dto = state.change_config(|cfg| cfg.allowed_extensions = cleaned)?;
 
     // Which files qualify changed, and previously excluded files now need
     // adding and vice versa: wipe and rebuild on the indexing worker. The
@@ -2752,12 +2797,7 @@ pub fn set_index_extensionless(
     state: State<AppState>,
     app_handle: AppHandle,
 ) -> Result<ConfigDto, String> {
-    let dto = {
-        let mut app_cfg = state.app_cfg.lock().unwrap();
-        app_cfg.index_extensionless = value;
-        app_cfg.save().map_err(|e| e.to_string())?;
-        ConfigDto::from_cfg(&app_cfg)
-    };
+    let dto = state.change_config(|cfg| cfg.index_extensionless = value)?;
 
     worker(&app_handle).submit(Job::Rebuild);
     Ok(dto)
@@ -2767,10 +2807,7 @@ pub fn set_index_extensionless(
 /// day (updates.rs reads it before each check, so it takes effect at once).
 #[tauri::command]
 pub fn set_check_updates(value: bool, state: State<AppState>) -> Result<ConfigDto, String> {
-    let mut app_cfg = state.app_cfg.lock().unwrap();
-    app_cfg.check_updates = value;
-    app_cfg.save().map_err(|e| e.to_string())?;
-    Ok(ConfigDto::from_cfg(&app_cfg))
+    state.change_config(|cfg| cfg.check_updates = value)
 }
 
 /// Settings › Shortcuts: every changed key, in place of those kept. The windows hear of it, and the
@@ -2778,15 +2815,7 @@ pub fn set_check_updates(value: bool, state: State<AppState>) -> Result<ConfigDt
 #[tauri::command]
 pub fn set_shortcuts(shortcuts: std::collections::BTreeMap<String, oculus::config::OwnKeys>, app_handle: AppHandle) -> Result<ConfigDto, String> {
     crate::menu::check_keys(&shortcuts)?;
-    let dto = {
-        let state = app_handle.state::<AppState>();
-        let mut app_cfg = state.app_cfg.lock().unwrap();
-        let mut next = app_cfg.clone();
-        next.shortcuts = shortcuts;
-        next.save().map_err(|e| e.to_string())?;
-        *app_cfg = next;
-        ConfigDto::from_cfg(&app_cfg)
-    };
+    let dto = app_handle.state::<AppState>().change_config(|cfg| cfg.shortcuts = shortcuts)?;
     crate::menu::refresh(&app_handle);
     let _ = app_handle.emit("shortcuts-changed", &dto.shortcuts);
     Ok(dto)
@@ -2801,12 +2830,7 @@ pub fn set_show_hidden(value: bool, app_handle: AppHandle) -> Result<ConfigDto, 
 
 pub fn apply_show_hidden(app: &AppHandle, value: bool) -> Result<ConfigDto, String> {
     let state = app.state::<AppState>();
-    let dto = {
-        let mut app_cfg = state.app_cfg.lock().unwrap();
-        app_cfg.show_hidden = value;
-        app_cfg.save().map_err(|e| e.to_string())?;
-        ConfigDto::from_cfg(&app_cfg)
-    };
+    let dto = state.change_config(|cfg| cfg.show_hidden = value)?;
     crate::menu::set_show_hidden_checked(app, value);
     let _ = app.emit("show-hidden-changed", value);
     // A scan adds the hidden files, or drops them; no wipe needed.
@@ -2821,15 +2845,23 @@ pub fn set_ignore_patterns(
     app_handle: AppHandle,
     state: State<AppState>,
 ) -> Result<ConfigDto, String> {
-    let mut app_cfg = state.app_cfg.lock().unwrap();
     // One already there that can't be used doesn't stand in the way of the rest.
-    for p in patterns.iter().filter(|p| !app_cfg.ignore_patterns.contains(p)) {
+    let there = state.app_cfg.lock().unwrap().ignore_patterns.clone();
+    for p in patterns.iter().filter(|p| !there.contains(p)) {
         oculus::exclude::check(p).map_err(|e| format!("{p}: {e}"))?;
     }
-    app_cfg.ignore_patterns = patterns;
-    app_cfg.save().map_err(|e| e.to_string())?;
+    // The list came from what the app knew: what the command line added or took away since stays so.
+    let dto = state.change_config(|cfg| {
+        let since = std::mem::replace(&mut cfg.ignore_patterns, patterns);
+        cfg.ignore_patterns.retain(|p| since.contains(p) || !there.contains(p));
+        for p in since {
+            if !there.contains(&p) && !cfg.ignore_patterns.contains(&p) {
+                cfg.ignore_patterns.push(p);
+            }
+        }
+    })?;
     worker(&app_handle).submit(Job::Refresh);
-    Ok(ConfigDto::from_cfg(&app_cfg))
+    Ok(dto)
 }
 
 /// What takes the space in the index (see `oculus::usage`).
@@ -2940,11 +2972,37 @@ pub async fn open_settings_window(show: Option<serde_json::Value>, app: AppHandl
     Ok(())
 }
 
+/// The guide at `topic` (a name in guide/), asked for in Settings › About: in the document window in
+/// use, or, with none open, in the last one, back again. A name is all that is passed on.
+#[tauri::command]
+pub async fn open_guide(topic: String, app: AppHandle) -> Result<(), String> {
+    if topic.len() > 80 || !topic.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) {
+        return Err("not a topic of the guide".into());
+    }
+    match crate::windows::current(&app) {
+        Some(w) => {
+            app.emit_to(w.label(), "open-guide", topic).map_err(|e| e.to_string())?;
+            let _ = w.unminimize();
+            w.set_focus().map_err(|e| e.to_string())
+        }
+        None => {
+            let init = crate::windows::WindowInit { guide: Some(topic), ..Default::default() };
+            crate::windows::reopen(&app, init).map(|_| ()).map_err(|e| e.to_string())
+        }
+    }
+}
+
 /// This window has saved or given up its documents after a Quit and agrees; `answer` goes for the
 /// other windows too, and the app exits once all have agreed.
 #[tauri::command]
 pub fn confirm_quit(window: WebviewWindow, app: AppHandle, answer: crate::windows::QuitAnswer) {
     crate::windows::quit_approved(&app, window.label(), answer);
+}
+
+/// The transfers that end if this window closes now.
+#[tauri::command]
+pub fn transfers_ending(window: WebviewWindow, app: AppHandle) -> Vec<String> {
+    crate::windows::transfers_ending_with(&app, window.label())
 }
 
 /// What this window would lose if it closed now, for the one question of a Quit.
@@ -3040,12 +3098,8 @@ pub fn apply_window_vibrancy(app: AppHandle, label: String, matte: Option<bool>,
 /// so windows open with it.
 #[tauri::command]
 pub fn set_window_material(matte: bool, app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    {
-        let mut cfg = state.app_cfg.lock().unwrap();
-        if cfg.matte_window != matte {
-            cfg.matte_window = matte;
-            cfg.save().map_err(|e| e.to_string())?;
-        }
+    if state.app_cfg.lock().unwrap().matte_window != matte {
+        state.change_config(|cfg| cfg.matte_window = matte)?;
     }
     for window in app.webview_windows().values().filter(|w| w.label() != crate::drawing::LABEL) {
         apply_material(window, matte);

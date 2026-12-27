@@ -35,9 +35,22 @@
 :root .md-view, :root .puml-view { contain: paint; }
 :root .md-view > .marp-host { max-width: 1100px; }
 :root .md-view.full-width > .marp-host { max-width: none; }
-:root .md-view h1, :root .md-view h2, :root .md-view h3 { margin: 1.4em 0 0.5em; font-weight: 600; }
+:root .md-view h1, :root .md-view h2, :root .md-view h3,
+:root .md-view h4, :root .md-view h5, :root .md-view h6 { margin: 1.4em 0 0.5em; font-weight: 600; }
 :root .md-view h1 { font-size: 1.6em; }
 :root .md-view h2 { font-size: 1.25em; }
+/* The browser's own sizes for these go below the text's. */
+:root .md-view h4, :root .md-view h5, :root .md-view h6 { font-size: 1em; }
+:root .md-view h6 { color: var(--text-secondary); }
+/* A long address or name breaks rather than leaving the measure. */
+:root .md-view { overflow-wrap: break-word; }
+:root .md-view img { max-width: 100%; }
+:root .md-view img:not([height]) { height: auto; }
+:root .md-view kbd {
+  font-family: var(--content-code-font, var(--font-mono)); font-size: 0.8em;
+  padding: 1px 5px; border: 1px solid var(--border-subtle); border-bottom-width: 2px; border-radius: 4px;
+  background: var(--bg-code); white-space: nowrap;
+}
 :root .md-view p  { margin: 0.7em 0; }
 :root .md-view code {
   font-family: var(--content-code-font, var(--font-mono)); font-size: 0.875em;
@@ -47,7 +60,28 @@
   background: var(--bg-code); padding: 12px 16px;
   border-radius: var(--radius-sm); overflow-x: auto; font-size: 0.875em;
 }
-:root .md-view pre code { background: none; padding: 0; }
+:root .md-view pre code { background: none; padding: 0; font-size: inherit; }
+/* A code block's colours, the editor's ($lib/markdown/code). */
+:root .md-view .hl-keyword { color: var(--hl-keyword); }
+:root .md-view .hl-string { color: var(--hl-string); }
+:root .md-view .hl-number { color: var(--hl-number); }
+:root .md-view .hl-comment { color: var(--hl-comment); }
+:root .md-view .hl-title { color: var(--hl-title); }
+:root .md-view .hl-type { color: var(--hl-type); }
+:root .md-view .hl-attr { color: var(--hl-attr); }
+:root .md-view .hl-property { color: var(--hl-property); }
+:root .md-view .hl-variable { color: var(--hl-variable); }
+:root .md-view .hl-name { color: var(--hl-name); }
+:root .md-view .hl-tag { color: var(--hl-tag); }
+:root .md-view .hl-meta { color: var(--hl-meta); }
+:root .md-view .hl-section { color: var(--hl-section); }
+:root .md-view .hl-bullet { color: var(--hl-bullet); }
+:root .md-view .hl-code { color: var(--hl-code); }
+:root .md-view .hl-link { color: var(--hl-link); }
+:root .md-view .hl-deletion { color: var(--hl-deletion); }
+:root .md-view .hl-addition { color: var(--hl-addition); }
+:root .md-view .hl-comment { font-style: italic; }
+:root .md-view .hl-section { font-weight: 600; }
 /* ▶ Run on a shell block ($lib/runBlocks). */
 :root .md-view pre.kairo-runnable { position: relative; padding-right: 40px; }
 :root .md-view .kairo-run-block {
@@ -66,6 +100,30 @@
   margin: 0; padding: 0 0 0 16px; color: var(--text-secondary);
 }
 :root .md-view ul, :root .md-view ol { padding-left: 1.5em; }
+/* The app's own reset takes the browser's space around blocks away: a paragraph's, here too. */
+:root .md-view :is(ul, ol, dl, pre, table, details, blockquote) { margin-block: 0.7em; }
+:root .md-view :is(ul, ol) :is(ul, ol) { margin-block: 0; }
+:root .md-view :is(li, blockquote, dd, details) > :last-child { margin-bottom: 0; }
+:root .md-view :is(blockquote, dd) > :first-child { margin-top: 0; }
+:root .md-view dt { font-weight: 600; }
+:root .md-view dd { margin-left: 1.5em; }
+/* A page of the guide: its tables are sentences, which wrap; and it starts at the top. */
+:root .md-view.guide-view > table { width: auto; max-width: 780px; }
+:root .md-view.guide-view > h1:first-child { margin-top: 0; }
+/* An icon in a page of the guide (lib/guide/view): as tall as the words beside it. */
+:root .md-view .guide-icon { display: inline-block; width: 1.2em; height: 1.2em; vertical-align: -0.22em; }
+/* Formulas: WebKit draws them, in a font for them where there is one. */
+:root .md-view math { font-family: "STIX Two Math", "Latin Modern Math", "Noto Sans Math", "DejaVu Math TeX Gyre", math; font-size: 1.1em; }
+/* The app's own reset takes the space between the cells of a matrix away. */
+:root .md-view math mtd { padding: 0.35ex 0.45em; }
+:root .md-view .md-math { margin: 1em 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+:root .md-view .md-footnote { line-height: 0; font-size: 0.8em; }
+:root .md-view .md-footnote a { padding: 0 1px; text-decoration: none; }
+:root .md-view .md-footnotes { margin-top: 2em; padding-top: 0.7em; border-top: 1px solid var(--border-divider); font-size: 0.92em; }
+:root .md-view .md-footnotes a[href^="#footnote-ref"] { text-decoration: none; }
+:root .md-view summary { cursor: pointer; }
+/* The document's own, not a hit of Find or a pinned word. */
+:root .md-view mark:not([class], [style]) { background: color-mix(in srgb, var(--ansi-3, #d4a72c) 35%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
 /* Task items: the checkbox takes the bullet's place rather than sitting beside it. */
 :root .md-view li:has(> input[type="checkbox"]:first-child),
 :root .md-view li:has(> p:first-child > input[type="checkbox"]:first-child) { list-style: none; }

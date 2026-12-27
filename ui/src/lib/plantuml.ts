@@ -129,6 +129,12 @@ export function renderPlantUml(
   return run;
 }
 
+/**
+ * The engine's error picture begins with "PlantUML version $version$ / $git.commit.id$ [Unknown
+ * compile time]": its build never filled them in. Only the name is left.
+ */
+export const withoutPlaceholders = (svg: string): string => svg.replace(/PlantUML(?:\s|&#160;|&nbsp;)+version(?:\s|&#160;|&nbsp;)+\$version\$[^<]*/g, 'PlantUML');
+
 async function renderNow(source: string, theme: DiagramTheme, look: string): Promise<string> {
   const mod = await loadEngine();
   const req = plantUmlRequest(source, theme, look);
@@ -136,7 +142,7 @@ async function renderNow(source: string, theme: DiagramTheme, look: string): Pro
     try {
       mod.renderToString(
         req.source.split('\n'),
-        (svg) => resolve(svg),
+        (svg) => resolve(withoutPlaceholders(svg)),
         (msg) => reject(new Error(msg || 'PlantUML render error')),
         req.options,
       );

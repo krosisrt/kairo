@@ -24,22 +24,32 @@ export interface Flavour {
   approx?: string;
 }
 
-export const FLAVOURS: Flavour[] = [
+/** The flavours as this system has them: the other system's grep is only nearly the same. */
+export const flavoursFor = (mac: boolean): Flavour[] => [
   { id: 'js', label: 'JavaScript', stands: 'browsers, Node · Kairo’s Find', engine: 'js' },
   { id: 'python', label: 'Python', stands: 're module', engine: 'python' },
   { id: 'pcre2', label: 'PCRE2', stands: 'PHP, R, grep -P, nginx', engine: 'pcre2' },
   { id: 'java', label: 'Java', stands: 'java.util.regex, Kotlin', engine: 'java' },
   { id: 'dotnet', label: 'Windows / .NET', stands: 'C#, PowerShell', engine: 'dotnet' },
   { id: 'icu', label: 'macOS / Swift', stands: 'ICU, NSRegularExpression', engine: 'icu' },
-  { id: 'gnuEre', label: 'Linux grep -E', stands: 'GNU, also sed -E, awk', engine: 'gnuEre', approx: 'close: GNU’s own library is Linux-only' },
-  { id: 'gnuBre', label: 'Linux grep', stands: 'GNU, also sed', engine: 'gnuBre', approx: 'close: GNU’s own library is Linux-only' },
-  { id: 'bsdEre', label: 'macOS grep -E', stands: 'BSD, also sed -E', engine: 'posixEre' },
-  { id: 'bsdBre', label: 'macOS grep', stands: 'BSD, also sed', engine: 'posixBre' },
+  { id: 'gnuEre', label: 'Linux grep -E', stands: 'GNU, also sed -E, awk', engine: 'gnuEre', approx: mac ? 'close: GNU’s own library is Linux-only' : undefined },
+  { id: 'gnuBre', label: 'Linux grep', stands: 'GNU, also sed', engine: 'gnuBre', approx: mac ? 'close: GNU’s own library is Linux-only' : undefined },
+  { id: 'bsdEre', label: 'macOS grep -E', stands: 'BSD; its sed -E takes less', engine: 'posixEre', approx: mac ? undefined : 'close: run by this system’s own library' },
+  { id: 'bsdBre', label: 'macOS grep', stands: 'BSD; its sed takes less', engine: 'posixBre', approx: mac ? undefined : 'close: run by this system’s own library' },
   { id: 'postgres', label: 'PostgreSQL', stands: '~, regexp_matches, regexp_replace', engine: 'postgres' },
   { id: 'perl', label: 'Perl', stands: 'perl, also sed -E on many scripts', engine: 'perl' },
   { id: 'go', label: 'Go', stands: 'RE2', engine: 'go', approx: 'close: checked with Rust’s engine (same design)' },
   { id: 'rust', label: 'Rust', stands: 'regex crate · Kairo’s Find in Files', engine: 'rust' },
 ];
+
+// (Not $lib/shortcuts' isMac: a worker loads this file.)
+export const FLAVOURS = flavoursFor(typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent));
+
+/** `text` up to `max` bytes of UTF-8, which is how the engines cut it too: one text for all. */
+export function clipText(text: string, max: number): string {
+  if (text.length * 3 <= max) return text;
+  return text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(max)).read);
+}
 
 export const DEFAULT_FLAVOURS: FlavourId[] = ['js', 'python', 'pcre2', 'java', 'dotnet', 'icu', 'gnuEre', 'postgres'];
 
@@ -106,8 +116,8 @@ export const FEATURES: Feature[] = [
   },
   {
     id: 'inline', name: 'Inline flags `(?i)`', re: /\(\?[imsxnU-]+[:)]/,
-    support: { ...all(POSIX, 'n'), js: 'p', postgres: 'p' },
-    notes: { js: 'only the scoped (?i:…) form, in the newest engines', postgres: 'only at the very start: (?i)…' },
+    support: { ...all(POSIX, 'n'), bsdEre: 'p', js: 'p', postgres: 'p' },
+    notes: { bsdEre: 'in grep -E; its sed -E refuses it', js: 'only the scoped (?i:…) form, in the newest engines', postgres: 'only at the very start: (?i)…' },
   },
   {
     id: 'uprop', name: 'Unicode property `\\p{L}`', re: /\\[pP]\{/,
@@ -121,16 +131,17 @@ export const FEATURES: Feature[] = [
   },
   {
     id: 'shorthand', name: 'Shorthands `\\d` `\\w` `\\s`', re: /\\[dwsDWS]/,
-    support: { bsdEre: 'n', bsdBre: 'n', gnuEre: 'p', gnuBre: 'p', js: 'p', pcre2: 'p', java: 'p', go: 'p', perl: 'p' },
+    support: { bsdEre: 'p', bsdBre: 'p', gnuEre: 'p', gnuBre: 'p', js: 'p', pcre2: 'p', java: 'p', go: 'p', perl: 'p' },
     notes: {
+      bsdEre: 'ASCII only, in grep; its sed has none', bsdBre: 'ASCII only, in grep; its sed has none',
       gnuEre: '\\w \\s only; \\d is a plain d', gnuBre: '\\w \\s only; \\d is a plain d',
       js: 'ASCII only', pcre2: 'ASCII unless the u flag (UCP)', java: 'ASCII unless the u flag', go: 'ASCII only', perl: 'Unicode on Unicode text',
     },
   },
   {
     id: 'wordb', name: 'Word boundary `\\b`', re: /\\b/,
-    support: { bsdEre: 'n', bsdBre: 'n', postgres: 'n' },
-    notes: { postgres: '\\b is a backspace in PostgreSQL; a word boundary is \\y' },
+    support: { bsdEre: 'p', bsdBre: 'p', postgres: 'n' },
+    notes: { bsdEre: 'in grep; its sed has none', bsdBre: 'in grep; its sed has none', postgres: '\\b is a backspace in PostgreSQL; a word boundary is \\y' },
   },
   {
     id: 'pgword', name: 'PostgreSQL word anchors `\\m` `\\M` `\\y` `\\Y`', re: /\\[mMyY]/,
@@ -139,7 +150,8 @@ export const FEATURES: Feature[] = [
   },
   {
     id: 'lazy', name: 'Lazy quantifier `*?` `+?`', re: /[*+}]\?/,
-    support: { ...all(POSIX, 'n') },
+    support: { ...all(POSIX, 'n'), bsdEre: 'p' },
+    notes: { bsdEre: 'in grep -E; its sed -E refuses it', gnuEre: 'read as an optional *, not a lazy one' },
   },
   {
     id: 'recursion', name: 'Recursion `(?R)` `(?1)`', re: /\(\?(?:R|[+-]?\d+|&\w+)\)/,
@@ -478,7 +490,8 @@ export function translateReplacement(tpl: string, style: ReplaceStyle): { text: 
     }
     const n = p.group;
     switch (style) {
-      case 'rust': case 'pcre2': case 'dotnet': case 'perl': return `\${${n}}`;
+      case 'perl': return n === 0 ? '$&' : `\${${n}}`;
+      case 'rust': case 'pcre2': case 'dotnet': return `\${${n}}`;
       case 'python': return `\\g<${n}>`;
       case 'java': case 'icu': return `$${n}`;
       case 'sed': case 'postgres':

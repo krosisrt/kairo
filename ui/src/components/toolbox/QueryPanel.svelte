@@ -5,7 +5,9 @@
    * line; either can open its results in a new tab.
    */
   import { queryJson, JsonPathError } from '$lib/tools/jsonpath';
-  import { testRegex, type RegexResult } from '$lib/tools/regex';
+  import { parseExact, stringifyExact, twiceNote } from '$lib/tools/exactJson';
+  import type { RegexResult } from '$lib/tools/regex';
+  import { runRegex } from '$lib/tools/regexRun';
 
   interface Props {
     mode: 'jsonpath' | 'regex';
@@ -25,10 +27,10 @@
   let query = $state('');
   let flags = $state({ i: false, m: true, s: false });
 
-  const parsed = $derived.by((): { value: unknown } | { error: string } => {
-    if (mode !== 'jsonpath') return { value: null };
+  const parsed = $derived.by((): { value: unknown; twice: string[] } | { error: string } => {
+    if (mode !== 'jsonpath') return { value: null, twice: [] };
     try {
-      return { value: JSON.parse(source) };
+      return parseExact(source);
     } catch {
       return { error: `${sourceLabel} is not valid JSON` };
     }
@@ -45,25 +47,38 @@
   });
 
   const flagStr = $derived((flags.i ? 'i' : '') + (flags.m ? 'm' : '') + (flags.s ? 's' : ''));
-  const regexResult = $derived.by((): RegexResult | null =>
-    mode === 'regex' && query ? testRegex(query, source, flagStr, 300) : null);
+  /** Null until the first answer; while the next is looked for, the last one stays. */
+  let regexResult = $state.raw<RegexResult | null>(null);
+  $effect(() => {
+    if (mode !== 'regex' || !query) { regexResult = null; return; }
+    const ask = { pattern: query, input: source, flags: flagStr, limit: 300 };
+    let stop = () => {};
+    const timer = setTimeout(() => {
+      const run = runRegex(ask);
+      stop = run.stop;
+      void run.result.then((r) => { regexResult = r; });
+    }, 80);
+    return () => { clearTimeout(timer); stop(); };
+  });
 
-  const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
+  const show = (v: unknown) => (typeof v === 'string' ? v : stringifyExact(v));
 
   function openJson() {
     if (!jsonResult || 'error' in jsonResult) return;
     const v = jsonResult.values.length === 1 ? jsonResult.values[0] : jsonResult.values;
-    onOpenDoc('query.json', JSON.stringify(v, null, tabSize || 2) + '\n', `JSONPath ${query} on ${sourceLabel} · ${jsonResult.values.length} result${jsonResult.values.length === 1 ? '' : 's'}`);
+    onOpenDoc('query.json', stringifyExact(v, tabSize || 2) + '\n', `JSONPath ${query} on ${sourceLabel} · ${jsonResult.values.length} result${jsonResult.values.length === 1 ? '' : 's'}${'error' in parsed ? '' : twiceNote(parsed.twice)}`);
   }
 
-  function openRegex() {
+  async function openRegex() {
     if (!regexResult || regexResult.error) return;
-    const all = testRegex(query, source, flagStr, 100_000);
+    const [pattern, fl] = [query, flagStr];
+    const all = await runRegex({ pattern, input: source, flags: fl, limit: 100_000 }).result;
+    if (all.error && !all.matches.length) { regexResult = all; return; }
     const lines = all.matches.map((m) => {
       const groups = m.groups.filter((g) => g.value !== undefined).map((g) => `${g.name}=${g.value}`).join('  ');
       return `${m.line}:${m.col + 1}\t${m.text}${groups ? `\t${groups}` : ''}`;
     });
-    onOpenDoc('matches.tsv', lines.join('\n') + '\n', `/${query}/${flagStr} on ${sourceLabel} · ${all.total} match${all.total === 1 ? '' : 'es'}`);
+    onOpenDoc('matches.tsv', lines.join('\n') + '\n', `/${pattern}/${fl} on ${sourceLabel} · ${all.total} match${all.total === 1 ? '' : 'es'}`);
   }
 </script>
 

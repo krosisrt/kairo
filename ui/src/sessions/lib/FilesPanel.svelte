@@ -13,7 +13,7 @@
   import Icon from './Icon.svelte';
   import PaneMenu from './PaneMenu.svelte';
   import { askText, confirmAction } from './dialog';
-  import { conflicts, crumbs, expandHome, humanSize, join, nextSelection, parent, shortDate, visible, type Entry, type Transfer } from './files';
+  import { conflicts, crumbs, deletes, expandHome, humanSize, join, nextSelection, opened, parent, shortDate, visible, type Entry, type Transfer } from './files';
 
   let {
     host,
@@ -125,6 +125,8 @@
 
   /** The host shown, the folder shown in it, and where each host was left. */
   let shown = $state<string | null>(null);
+  /** Every host shown here, as the focus went from tab to tab. */
+  const mine = new Set<string>();
   let path = $state('');
   const lastPath = new Map<string, string>();
   /** Each host's home, where the panel opened: a `~` from the title goes under it (SKEIN-37). */
@@ -159,7 +161,7 @@
   }
   let menu = $state<{ e: Entry | null; x: number; y: number } | null>(null);
   /** A drop or Upload… whose names exist already: what to do with them. */
-  let pendingUpload = $state<{ paths: string[]; names: string[] } | null>(null);
+  let pendingUpload = $state<{ paths: string[]; names: string[]; at: Place } | null>(null);
   let dropOver = $state(false);
   let panel: HTMLElement | undefined = $state();
   let editing = $state(false);
@@ -189,6 +191,7 @@
 
   async function openHost(h: string) {
     shown = h;
+    mine.add(h);
     entries = [];
     path = '';
     error = '';
@@ -227,6 +230,7 @@
   });
 
   onMount(() => {
+    opened.add(mine);
     const un = listen<Transfer>('files-transfer', (ev) => {
       const t = ev.payload;
       // A Files tab shows its own host's transfers; the panel beside the terminals shows all.
@@ -266,23 +270,28 @@
       void unSettings.then((f) => f());
       unDrop?.();
       fadeTimers.forEach((t) => clearTimeout(t));
-      // The panel closed: the host's connection with it (a transfer under way keeps its own).
-      const h = untrack(() => shown);
-      if (h && !untrack(() => transfers).some((t) => t.state === 'running')) void invoke('files_close', { host: h });
+      // The panel closed: its hosts' connections with it, but not one a transfer or another tab uses.
+      opened.delete(mine);
+      const running = untrack(() => transfers).filter((t) => t.state === 'running').map((t) => t.host);
+      for (const h of mine) if (!running.includes(h) && ![...opened].some((o) => o.has(h))) void invoke('files_close', { host: h });
     };
   });
 
+  /** A folder of a host: where an upload goes, also when the panel shows another by the time it is answered. */
+  interface Place { host: string; dir: string }
+
   function upload(paths: string[]) {
-    if (!shown || !path) return;
+    if (!shown || !path || !paths.length) return;
+    const at = { host: shown, dir: path };
     const names = conflicts(paths, entries);
-    if (names.length) pendingUpload = { paths, names };
-    else void send(paths, 'keep');
+    if (names.length) pendingUpload = { paths, names, at };
+    else void send(paths, 'keep', at);
   }
 
-  async function send(paths: string[], exists: 'replace' | 'keep' | 'skip') {
+  async function send(paths: string[], exists: 'replace' | 'keep' | 'skip', { host, dir }: Place) {
     pendingUpload = null;
     try {
-      await invoke('files_upload', { host: shown, dir: path, paths, exists });
+      await invoke('files_upload', { host, dir, paths, exists });
     } catch (e) {
       error = String(e);
     }
@@ -290,7 +299,11 @@
 
   async function uploadPick() {
     try {
-      await invoke('files_upload_pick', { host: shown, dir: path });
+      const [host, dir] = [shown, path];
+      const paths = await invoke<string[]>('files_upload_pick');
+      // Following the terminal, the panel can have gone on while the files were chosen.
+      if (paths.length && (host !== shown || dir !== path)) error = 'The panel shows another folder now: nothing was uploaded.';
+      else upload(paths);
     } catch (e) {
       error = String(e);
     }
@@ -364,45 +377,53 @@
     }
   }
 
+  /** Reads the folder again after a change to it, unless the panel shows another by now. */
+  async function reread(at: Place, name?: string) {
+    if (shown !== at.host || path !== at.dir) return;
+    await go(at.dir);
+    if (name) picked = [name];
+  }
+
+  // Each of these acts where it was asked: while its question is open, the panel can follow the
+  // terminal to another folder, which may have a file of the same name.
   async function newFolder() {
-    const name = await askText('New folder', `In ${path}`, '', 'Create');
-    if (!name?.trim()) return;
+    if (!shown) return;
+    const at = { host: shown, dir: path };
+    const name = (await askText('New folder', `In ${at.dir}`, '', 'Create'))?.trim();
+    if (!name) return;
     try {
-      await invoke('files_mkdir', { host: shown, path: join(path, name.trim()) });
-      await go(path);
-      picked = [name.trim()];
+      await invoke('files_mkdir', { host: at.host, path: join(at.dir, name) });
+      await reread(at, name);
     } catch (e) {
       error = String(e);
     }
   }
 
   async function rename(e: Entry) {
-    const name = await askText(`Rename “${e.name}”`, `In ${path}`, e.name, 'Rename');
-    if (!name?.trim() || name.trim() === e.name) return;
+    if (!shown) return;
+    const at = { host: shown, dir: path };
+    const name = (await askText(`Rename “${e.name}”`, `In ${at.dir}`, e.name, 'Rename'))?.trim();
+    if (!name || name === e.name) return;
     try {
-      await invoke('files_rename', { host: shown, from: join(path, e.name), to: join(path, name.trim()) });
-      await go(path);
-      picked = [name.trim()];
+      await invoke('files_rename', { host: at.host, from: join(at.dir, e.name), to: join(at.dir, name) });
+      await reread(at, name);
     } catch (err) {
       error = String(err);
     }
   }
 
   async function remove(list: Entry[]) {
-    const one = list.length === 1 ? list[0] : undefined;
-    if (!list.length) return;
-    const what = one
-      ? one.dir
-        ? `the folder “${one.name}” and everything in it`
-        : `“${one.name}”`
-      : `${list.length} items${list.some((e) => e.dir) ? ' (folders with everything in them)' : ''}`;
-    if (!(await confirmAction(`Delete ${what}?`, `On ${shown}, in ${path}. This cannot be undone.`, 'Delete'))) return;
+    if (!list.length || !shown) return;
+    const at = { host: shown, dir: path };
+    if (!(await confirmAction(`Delete ${deletes(list)}?`, `On ${at.host}, in ${at.dir}. This cannot be undone.`, 'Delete'))) return;
+    let failed = '';
     try {
-      for (const e of list) await invoke('files_remove', { host: shown, path: join(path, e.name) });
+      for (const e of list) await invoke('files_remove', { host: at.host, path: join(at.dir, e.name) });
     } catch (err) {
-      error = String(err);
+      failed = String(err);
     }
-    await go(path);
+    await reread(at);
+    if (failed) error = failed;
   }
 
   async function typedPath() {
@@ -503,9 +524,9 @@
     {#if pendingUpload}
       <div class="tk-banner tk-warn conflict" role="alert">
         <span class="tk-banner-text">{pendingUpload.names.length === 1 ? `“${pendingUpload.names[0]}” is` : `${pendingUpload.names.length} names are`} here already.</span>
-        <button class="tk-btn" onclick={() => pendingUpload && void send(pendingUpload.paths, 'replace')}>Replace</button>
-        <button class="tk-btn" onclick={() => pendingUpload && void send(pendingUpload.paths, 'keep')}>Keep Both</button>
-        <button class="tk-btn" onclick={() => pendingUpload && void send(pendingUpload.paths, 'skip')}>Skip</button>
+        <button class="tk-btn" onclick={() => pendingUpload && void send(pendingUpload.paths, 'replace', pendingUpload.at)}>Replace</button>
+        <button class="tk-btn" onclick={() => pendingUpload && void send(pendingUpload.paths, 'keep', pendingUpload.at)}>Keep Both</button>
+        <button class="tk-btn" onclick={() => pendingUpload && void send(pendingUpload.paths, 'skip', pendingUpload.at)}>Skip</button>
         <button class="tk-icon-btn tk-small" onclick={() => (pendingUpload = null)} aria-label="Cancel the upload"><Icon name="close" size={12} /></button>
       </div>
     {/if}

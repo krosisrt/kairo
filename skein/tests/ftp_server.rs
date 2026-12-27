@@ -126,7 +126,7 @@ async fn panel_steps(f: Arc<Ftp>, root: &Path) {
     let base = join(&home, "work");
     f.mkdir(&base).await.unwrap();
     assert!(root.join("work").is_dir());
-    assert!(f.exists(&base).await);
+    assert!(f.exists(&base).await.unwrap());
 
     // Upload a file and a folder.
     let local = tmp.path().join("up");
@@ -149,8 +149,8 @@ async fn panel_steps(f: Arc<Ftp>, root: &Path) {
     assert!(list[1].modified.is_some(), "{:?}", list[1]);
     assert_eq!(f.size_of(&join(&base, "up")).await.unwrap(), 200_005);
     assert_eq!(f.size_of(&join(&base, "a.txt")).await.unwrap(), 5);
-    assert!(f.exists(&join(&base, "a.txt")).await);
-    assert!(!f.exists(&join(&base, "nothing.txt")).await);
+    assert!(f.exists(&join(&base, "a.txt")).await.unwrap());
+    assert!(!f.exists(&join(&base, "nothing.txt")).await.unwrap());
     assert_eq!(f.canonical("work/up").await.unwrap(), "/work/up");
 
     // A target that exists: asked, kept both, skipped or replaced.
@@ -207,11 +207,21 @@ async fn panel_steps(f: Arc<Ftp>, root: &Path) {
     assert_eq!(std::fs::metadata(root.join("work/big.bin")).unwrap().len(), 3_000_000);
     f.remove(&join(&base, "big.bin")).await.unwrap();
 
+    // Fault 2: a Replace stopped mid-way leaves the file as it was, and nothing beside it.
+    std::fs::write(root.join("work/big.bin"), b"the old one").unwrap();
+    let before = std::fs::read_dir(root.join("work")).unwrap().count();
+    let stop = AtomicBool::new(false);
+    let cut = f.upload(&big, &base, Exists::Replace, &|n| stop.store(n > 0, Ordering::Relaxed), &stop).await;
+    assert_eq!(cut, Err(Failure::Stopped));
+    assert_eq!(std::fs::read(root.join("work/big.bin")).expect("the old file is there"), b"the old one");
+    assert_eq!(std::fs::read_dir(root.join("work")).unwrap().count(), before);
+    std::fs::remove_file(root.join("work/big.bin")).unwrap();
+
     // Stopped mid-way: the partial file is gone, on the server and here.
     let stop = AtomicBool::new(false);
     let cut = f.upload(&big, &base, Exists::Ask, &|n| stop.store(n > 0, Ordering::Relaxed), &stop).await;
     assert_eq!(cut, Err(Failure::Stopped));
-    assert!(!f.exists(&join(&base, "big.bin")).await);
+    assert!(!f.exists(&join(&base, "big.bin")).await.unwrap());
     assert!(!root.join("work/big.bin").exists());
     std::fs::write(root.join("work/big.bin"), vec![2u8; 3_000_000]).unwrap();
     let stop = AtomicBool::new(false);
@@ -227,7 +237,7 @@ async fn panel_steps(f: Arc<Ftp>, root: &Path) {
     assert!(!root.join("work/c.txt").exists());
     f.remove(&base).await.unwrap();
     assert!(!root.join("work").exists());
-    assert!(!f.exists(&base).await);
+    assert!(!f.exists(&base).await.unwrap());
     assert!(f.ended().is_none());
     f.close().await;
     assert!(f.ended().is_some());
@@ -404,6 +414,125 @@ async fn implicit_front(server: SocketAddr, c: &Cert) -> SocketAddr {
         }
     });
     addr
+}
+
+/// A server with modes, which libunftp does not have: `LIST` tells them, `SITE CHMOD` sets them, a new file has 644.
+/// Only what an upload asks for. Its files: name, mode and size; `open`: what was sent to a file that others can read.
+#[derive(Default)]
+struct Modes {
+    files: std::sync::Mutex<std::collections::BTreeMap<String, (u32, usize)>>,
+    open: std::sync::Mutex<Vec<String>>,
+}
+
+async fn with_modes(files: &[(&str, u32)]) -> (SocketAddr, Arc<Modes>) {
+    let disk = Arc::new(Modes::default());
+    disk.files.lock().unwrap().extend(files.iter().map(|(n, m)| (n.to_string(), (*m, 3))));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let all = disk.clone();
+    tokio::spawn(async move {
+        while let Ok((s, _)) = listener.accept().await {
+            tokio::spawn(modes_session(s, all.clone()));
+        }
+    });
+    (addr, disk)
+}
+
+async fn modes_session(s: TcpStream, disk: Arc<Modes>) {
+    use tokio::io::AsyncReadExt;
+    let mut s = BufReader::new(s);
+    let (mut data, mut from) = (None::<TcpListener>, String::new());
+    let mut say = "220 ready".to_string();
+    loop {
+        if s.get_mut().write_all(format!("{say}\r\n").as_bytes()).await.is_err() {
+            return;
+        }
+        let mut line = String::new();
+        if s.read_line(&mut line).await.unwrap_or(0) == 0 {
+            return;
+        }
+        let (verb, arg) = line.trim_end().split_once(' ').unwrap_or((line.trim_end(), ""));
+        // Every file is in the one folder, `/up`.
+        let name = arg.rsplit('/').next().unwrap_or_default().to_string();
+        let is_there = disk.files.lock().unwrap().contains_key(&name);
+        say = match verb.to_ascii_uppercase().as_str() {
+            "USER" => "331 the password?".into(),
+            "PASS" => "230 in".into(),
+            "FEAT" => "211-Features\r\n EPSV\r\n SIZE\r\n211 End".into(),
+            "TYPE" | "NOOP" => "200 ok".into(),
+            "PWD" => "257 \"/\"".into(),
+            "CWD" if ["", "/", "/up"].contains(&arg) => "250 ok".into(),
+            "EPSV" => {
+                let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let port = l.local_addr().unwrap().port();
+                data = Some(l);
+                format!("229 Extended Passive Mode (|||{port}|)")
+            }
+            "SIZE" if is_there => format!("213 {}", disk.files.lock().unwrap()[&name].1),
+            "LIST" | "STOR" | "APPE" => {
+                let l = data.take().expect("EPSV first");
+                s.get_mut().write_all(b"150 go on\r\n").await.unwrap();
+                let (mut d, _) = l.accept().await.unwrap();
+                if verb == "LIST" {
+                    let bit = |m: u32, b: u32, c: char| if m & b != 0 { c } else { '-' };
+                    let rows: String = disk.files.lock().unwrap().iter().map(|(n, (m, size))| {
+                        let mode: String = (0..9).map(|i| bit(*m, 0o400 >> i, ['r', 'w', 'x'][i % 3])).collect();
+                        format!("-{mode} 1 anna web {size} Jan 31 09:15 {n}\r\n")
+                    }).collect();
+                    d.write_all(rows.as_bytes()).await.unwrap();
+                    d.shutdown().await.unwrap();
+                } else {
+                    let mode = disk.files.lock().unwrap().entry(name.clone()).or_insert((0o644, 0)).0;
+                    let mut got = Vec::new();
+                    d.read_to_end(&mut got).await.unwrap();
+                    if !got.is_empty() && mode & 0o077 != 0 {
+                        disk.open.lock().unwrap().push(name.clone());
+                    }
+                    if verb == "STOR" {
+                        disk.files.lock().unwrap().get_mut(&name).unwrap().1 = got.len();
+                    }
+                }
+                "226 done".into()
+            }
+            "SITE" => {
+                let mode = arg.split(' ').nth(1).and_then(|m| u32::from_str_radix(m, 8).ok()).unwrap();
+                match disk.files.lock().unwrap().get_mut(&name) {
+                    Some(f) => { f.0 = mode; "200 ok".into() }
+                    None => "550 No such file".into(),
+                }
+            }
+            "RNFR" if is_there => { from = name; "350 to?".into() }
+            "RNTO" => {
+                let mut files = disk.files.lock().unwrap();
+                let f = files.remove(&from).unwrap();
+                files.insert(name, f);
+                "250 ok".into()
+            }
+            "DELE" if is_there => { disk.files.lock().unwrap().remove(&name); "250 ok".into() }
+            "QUIT" => "221 bye".into(),
+            "SIZE" | "RNFR" | "DELE" | "CWD" => "550 No such file".into(),
+            _ => "502 not here".into(),
+        };
+    }
+}
+
+/// A private file that is replaced is private while the new one comes too, whichever of a folder's it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_file_is_replaced_in_private() {
+    let (addr, disk) = with_modes(&[("a.env", 0o600), ("b.env", 0o600), ("c.txt", 0o644), ("d.env", 0o600)]).await;
+    let f = Ftp::connect(&params(addr, Tls::None, true), PASSWORD, None).await.unwrap_or_else(|e| panic!("connects: {e}"));
+    let tmp = tempfile::tempdir().unwrap();
+    let up = tmp.path().join("up");
+    std::fs::create_dir(&up).unwrap();
+    for n in ["a.env", "b.env", "c.txt", "d.env"] {
+        std::fs::write(up.join(n), b"new text").unwrap();
+    }
+    f.upload(&up, "/", Exists::Replace, &|_| {}, &AtomicBool::new(false)).await.unwrap();
+    let files: Vec<(String, (u32, usize))> = disk.files.lock().unwrap().clone().into_iter().collect();
+    let want = [("a.env", 0o600), ("b.env", 0o600), ("c.txt", 0o644), ("d.env", 0o600)].map(|(n, m)| (n.to_string(), (m, 8)));
+    assert_eq!(files, want, "replaced, with their modes, and nothing beside them");
+    let open: Vec<String> = disk.open.lock().unwrap().iter().filter(|n| n.contains(".env")).cloned().collect();
+    assert!(open.is_empty(), "sent where others could read it: {open:?}");
 }
 
 /// One FTP reply, all its lines.

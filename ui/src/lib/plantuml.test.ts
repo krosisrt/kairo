@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { stdlibLoader, unsupportedFile } from './plantuml';
+import { stdlibLoader, unsupportedFile, withoutPlaceholders } from './plantuml';
 import { splitPlantUmlPages } from './plantumlPages';
 
 describe('stdlibLoader (the engine asks it for on-demand files)', () => {
@@ -21,4 +21,13 @@ describe('splitPlantUmlPages', () => {
     const src = '@startuml\nA -> B\n@enduml';
     expect(splitPlantUmlPages(src)).toEqual([src]);
   });
+});
+
+it('an error picture has no version that was never filled in', () => {
+  const line = (t: string) => `<svg><text x="1">${t}</text><text>[From textarea (line 2) ]</text></svg>`;
+  for (const sp of [' ', '\u00a0', '&#160;']) {
+    const said = ['PlantUML', 'version', '$version$', '/', '$git.commit.id$', '[Unknown', 'compile', 'time]'].join(sp);
+    expect(withoutPlaceholders(line(said))).toBe(line('PlantUML'));
+  }
+  expect(withoutPlaceholders(line('PlantUML version 1.2'))).toBe(line('PlantUML version 1.2'));
 });

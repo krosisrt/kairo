@@ -35,9 +35,9 @@ pub enum Engine {
     /// Go's RE2 syntax, checked with the Rust engine (the same design).
     Go,
     Pcre2,
-    /// This system's grep -E / sed -E (BSD on macOS, GNU on Linux).
+    /// macOS's grep -E: exact on macOS, close on Linux.
     PosixEre,
-    /// This system's grep / sed.
+    /// macOS's grep.
     PosixBre,
     /// Linux's GNU grep -E / sed -E: exact on Linux, close on macOS.
     GnuEre,
@@ -286,7 +286,7 @@ pub fn check(req: &CheckRequest) -> Vec<EngineResult> {
             };
             let _ = tx.send(raw);
         });
-        let wait = if engine.is_external() { process_timeout + Duration::from_millis(500) } else { timeout };
+        let wait = if engine.is_external() { external::wait_for(engine, process_timeout) } else { timeout };
         pending.push((engine, rx, started, wait));
     }
 

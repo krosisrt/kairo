@@ -14,7 +14,7 @@
 use serde::Serialize;
 use skein::askpass::{self, Kind, Request, Server, Source};
 use skein::secrets::{Keychain, Store};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -30,8 +30,8 @@ struct Ctx {
     to: To,
     /// The window whose tab opened the session: its prompts are asked there (SKEIN-19).
     window: String,
-    /// The stored secret was sent once on this connection.
-    used: bool,
+    /// The stored secrets sent on this connection, by name: each once.
+    used: HashSet<String>,
     /// Nobody is there to ask (a keep-up tunnel's new try, SKEIN-29): the keychain still answers
     /// once, a prompt that would open the dialog gets no answer.
     quiet: bool,
@@ -147,7 +147,7 @@ impl Prompts {
             None => std::env::current_exe().map_err(|e| format!("Kairo's own path: {e}"))?,
         };
         let token = askpass::token().map_err(|e| e.to_string())?;
-        self.sessions.lock().unwrap().insert(token.clone(), Ctx { alias: alias.to_string(), secret, to, window: window.to_string(), used: false, quiet: false, debug: None });
+        self.sessions.lock().unwrap().insert(token.clone(), Ctx { alias: alias.to_string(), secret, to, window: window.to_string(), used: HashSet::new(), quiet: false, debug: None });
         Ok(vec![
             ("SSH_ASKPASS".into(), exe.display().to_string()),
             ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
@@ -186,17 +186,23 @@ fn answer(app: &AppHandle, req: Request) -> Option<String> {
     let state = app.state::<Prompts>();
     let is_login = matches!(req.kind, Kind::Password | Kind::Passphrase);
     // `ssh -G`, before the lock: it may take a moment.
-    let to = state.sessions.lock().unwrap().get(&req.token)?.to.clone();
+    let (to, named, alias) = {
+        let sessions = state.sessions.lock().unwrap();
+        let ctx = sessions.get(&req.token)?;
+        (ctx.to.clone(), ctx.secret.clone(), ctx.alias.clone())
+    };
     let account = is_login.then(|| skein::sshconfig::effective::resolve_with(&to.target, &to.options).ok()).flatten().and_then(|e| e.login_account());
     let own = is_login && askpass::is_the_hosts(&req.prompt, req.kind, account.as_deref());
-    let (alias, secret, from_store, window, debug) = {
+    // Before the lock too: a locked keychain waits for the user.
+    let secret = own.then(|| askpass::kept_as(&alias, named.as_deref(), req.kind, |n| matches!(Keychain.get(n), Ok(Some(_))))).flatten();
+    let (from_store, window, debug) = {
         let mut sessions = state.sessions.lock().unwrap();
         let ctx = sessions.get_mut(&req.token)?;
         let debug = ctx.debug.clone();
         if let Some(d) = &debug {
             let _ = d.note(&format!("askpass ({:?}): {}", req.kind, req.prompt));
         }
-        let src = askpass::source(req.kind, own && ctx.secret.as_deref().is_some_and(|n| askpass::suits(n, req.kind)), ctx.used);
+        let src = askpass::source(req.kind, secret.is_some(), secret.as_ref().is_some_and(|n| ctx.used.contains(n)));
         if src == Source::Nothing {
             if let Some(d) = &debug {
                 let _ = d.note("askpass: not asked (an empty answer)");
@@ -204,7 +210,7 @@ fn answer(app: &AppHandle, req: Request) -> Option<String> {
             return Some(String::new());
         }
         if src == Source::Keychain {
-            ctx.used = true;
+            ctx.used.extend(secret.clone());
         }
         if src == Source::Dialog && ctx.quiet {
             if let Some(d) = &debug {
@@ -212,7 +218,7 @@ fn answer(app: &AppHandle, req: Request) -> Option<String> {
             }
             return None;
         }
-        (ctx.alias.clone(), ctx.secret.clone(), src == Source::Keychain, ctx.window.clone(), debug)
+        (src == Source::Keychain, ctx.window.clone(), debug)
     };
     let note = |what: &str| {
         if let Some(d) = &debug {
@@ -231,14 +237,16 @@ fn answer(app: &AppHandle, req: Request) -> Option<String> {
     }
 
     let keychain_ok = state.keychain_error.lock().unwrap().is_none();
-    // Another host's answer, or one of the other sort, is not remembered as this host's login.
-    let remember = own && keychain_ok && secret.as_deref().is_none_or(|n| askpass::suits(n, req.kind));
+    // Another host's answer, or a password where a passphrase is named, is not remembered as this host's login.
+    let remember = own && keychain_ok && named.as_deref().is_none_or(|n| askpass::suits(n, req.kind));
     let reply = dialog(app, &window, &alias, &req.prompt, None, req.kind, remember);
     note(if reply.is_some() { "answered in Kairo's dialog" } else { "no answer (cancelled, or the dialog timed out)" });
     let reply = reply?;
     if reply.remember && remember {
-        let name = secret.unwrap_or_else(|| askpass::secret_name(&alias, req.kind));
+        let name = askpass::remember_as(&alias, named.as_deref(), req.kind);
         match Keychain.set(&name, &reply.answer) {
+            // A passphrase kept beside a password is found by its name.
+            Ok(()) if named.as_deref().is_some_and(|n| n != name) => {}
             Ok(()) => remember_setting(app, &alias, &name),
             Err(e) => eprintln!("skein: could not store {name} in the keychain: {e}"),
         }
@@ -339,6 +347,12 @@ pub fn secret_delete(name: String) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn secret_exists(name: String) -> Result<bool, String> {
     Ok(Keychain.get(&name)?.is_some())
+}
+
+/// The names of the stored secrets, in order.
+#[tauri::command(async)]
+pub fn secrets_names() -> Result<Vec<String>, String> {
+    Keychain.names()
 }
 
 #[cfg(test)]

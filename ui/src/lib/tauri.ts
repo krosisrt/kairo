@@ -28,6 +28,8 @@ export interface SearchOutcome {
   results: SearchResult[];
   /** More files matched than are listed. */
   truncated: boolean;
+  /** Large files that were not read, or not as much of them as usual. */
+  unread: number;
 }
 
 export interface FileEntry {
@@ -145,7 +147,7 @@ export interface FindRequest {
   exclude: string;
   /** 0–5. */
   contextLines: number;
-  /** Read large logs whole, not only their tail. */
+  /** Read large files whole, not only their tail. */
   fullLogScan: boolean;
   /** Folder on disk: also what `.gitignore` / `.ignore` leave out. */
   noIgnore: boolean;
@@ -557,7 +559,8 @@ export const getFileInfo = (path: string): Promise<FileInfo> =>
 // ---------------------------------------------------------------------------
 
 export interface DiffRow {
-  tag: 'equal' | 'insert' | 'delete' | 'replace';
+  /** `skip`: equal lines left out, said in `left`. */
+  tag: 'equal' | 'insert' | 'delete' | 'replace' | 'skip';
   left_no: number | null;
   right_no: number | null;
   left: string | null;
@@ -566,7 +569,11 @@ export interface DiffRow {
 
 export interface DiffResult {
   rows: DiffRow[];
+  /** There is more than `rows`. */
   truncated: boolean;
+  /** Lines only on the right, and only on the left, in the whole texts. */
+  added: number;
+  removed: number;
   a_lines: number;
   b_lines: number;
 }
@@ -672,6 +679,8 @@ export interface WindowWork {
 
 /** `quit-requested`: what all windows still to come would lose, and the answer if one was given already. */
 export interface QuitAsk extends WindowWork {
+  /** Transfers under way, `big.bin to web1`: quitting stops them. */
+  transfers: string[];
   restart: boolean;
   answer: QuitAnswer | null;
 }
@@ -683,6 +692,10 @@ export const confirmQuit = (answer: QuitAnswer): Promise<void> =>
 /** Tell the backend what this window would lose, for the one question of a Quit. */
 export const windowWork = (work: WindowWork): Promise<void> =>
   invoke('window_work', { work });
+
+/** The transfers that end if this window closes now: none while another window is open. */
+export const transfersEnding = (): Promise<string[]> =>
+  invoke('transfers_ending');
 
 /** What was just dropped on this window is to be opened: its files may be read once this returns, its
  *  folders are added after (`onFoldersDropped`). Not called for an upload to a host. */
@@ -812,6 +825,11 @@ export interface SystemUpdates {
 }
 export const updateSystem = (): Promise<SystemUpdates> => invoke('update_system');
 
+/** The `kairo` command of a Mac app: whether it is there, is of another copy (`old`) or is another
+ *  program's. Null where Kairo doesn't write it: on Linux the package does. */
+export const shellCommand = (what: 'status' | 'install' | 'remove'): Promise<{ state: 'none' | 'installed' | 'old' | 'other'; path: string } | null> =>
+  invoke(`shell_command_${what}`);
+
 /** The daily check found a new version (sent to every window). */
 export const onUpdateAvailable = (handler: (u: UpdateInfo) => void): Promise<UnlistenFn> =>
   listen<UpdateInfo>('update-available', (e) => handler(e.payload));
@@ -921,6 +939,15 @@ export const onMenuGo = async (handler: (action: string) => void): Promise<Unlis
   const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
   return getCurrentWebviewWindow().listen<string>('menu-go', (e) => handler(e.payload));
 };
+
+/** Settings › About asks this window for a topic of the guide. */
+export const onOpenGuide = async (handler: (topic: string) => void): Promise<UnlistenFn> => {
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  return getCurrentWebviewWindow().listen<string>('open-guide', (e) => handler(e.payload));
+};
+
+/** The guide at a topic, in the document window in use (or the last one, back again). */
+export const showGuide = (topic: string): Promise<void> => invoke('open_guide', { topic });
 
 /** A tab dropped on this window from another one, at (x, y) in this window's client coordinates. */
 export interface ReceivedTab {

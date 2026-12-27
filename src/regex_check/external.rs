@@ -140,7 +140,7 @@ fn version_of(engine: Engine, bin: &Path) -> Option<String> {
 fn not_found_note(engine: Engine) -> String {
     match engine {
         Engine::Perl => "No perl found.".into(),
-        Engine::Java => "No Java found: set JAVA_HOME or install a JDK (Java 11 or later).".into(),
+        Engine::Java => "No Java found: set JAVA_HOME or install a JDK (Java 20 or later).".into(),
         Engine::Dotnet => "No dotnet found: install the .NET 10 SDK.".into(),
         _ => String::new(),
     }
@@ -208,6 +208,14 @@ pub fn detect(engine: Engine, chosen: Option<&str>) -> Detected {
         if version.is_none() {
             continue;
         }
+        if engine == Engine::Java {
+            // The driver asks a match for its names (Matcher.namedGroups, Java 20). `version "21.0.1"`.
+            let major = version.as_deref().and_then(|v| v.split('"').nth(1)?.split(['.', '-', '+']).next()?.parse::<u32>().ok());
+            if major.is_some_and(|m| m < 20) {
+                d.note = format!("Found {} at {}, but the checker needs Java 20 or later.", version.unwrap_or_default(), p.display());
+                continue;
+            }
+        }
         if engine == Engine::Dotnet {
             // File-based programs (`dotnet run file.cs`) need .NET 10.
             let major = version.as_deref().and_then(|v| v.trim_start_matches(".NET SDK ").split('.').next()?.parse::<u32>().ok());
@@ -262,6 +270,23 @@ struct Reply {
     replace_error: Option<String>,
 }
 
+/// What one run may take: as asked, or longer where every start takes long.
+fn time_for(engine: Engine, asked: Duration, built_in: bool) -> Duration {
+    asked.max(Duration::from_secs(match engine {
+        Engine::Java | Engine::Dotnet if built_in => 2,
+        // A single-file program is compiled on every start.
+        Engine::Java => 8,
+        // The first run builds the program; later runs reuse it.
+        Engine::Dotnet => 30,
+        _ => 0,
+    }))
+}
+
+/// How long to wait for `run`, which stops the program itself: its time, and some to look for it.
+pub(super) fn wait_for(engine: Engine, asked: Duration) -> Duration {
+    time_for(engine, asked, false) + Duration::from_secs(4)
+}
+
 pub(crate) fn run(
     engine: Engine,
     pattern: &str,
@@ -278,26 +303,26 @@ pub(crate) fn run(
     let version = found.version.clone().unwrap_or_default();
     let bin = PathBuf::from(bin);
     let mut cmd = Command::new(&bin);
-    let (unit, timeout) = match engine {
+    let built_in = found.note == "built in";
+    let timeout = time_for(engine, timeout, built_in);
+    let unit = match engine {
         Engine::Perl => {
             cmd.args(["-e", PL]);
-            (Unit::CodePoints, timeout)
+            Unit::CodePoints
         }
         // The helper shipped with the app is the driver itself.
-        Engine::Java | Engine::Dotnet if found.note == "built in" => (Unit::Utf16, timeout.max(Duration::from_secs(2))),
+        Engine::Java | Engine::Dotnet if built_in => Unit::Utf16,
         Engine::Java => match driver_file("Driver.java", JAVA) {
-            // A single-file program is compiled on every start: allow for that.
             Ok(p) => {
                 cmd.arg(p);
-                (Unit::Utf16, timeout.max(Duration::from_secs(8)))
+                Unit::Utf16
             }
             Err(e) => return RawOutcome::Failed { version, message: format!("could not write the Java driver: {e}") },
         },
         Engine::Dotnet => match driver_file("driver.cs", CS) {
-            // The first run builds the program (several seconds); later runs reuse it.
             Ok(p) => {
                 cmd.arg("run").arg(p);
-                (Unit::Utf16, timeout.max(Duration::from_secs(30)))
+                Unit::Utf16
             }
             Err(e) => return RawOutcome::Failed { version, message: format!("could not write the .NET driver: {e}") },
         },

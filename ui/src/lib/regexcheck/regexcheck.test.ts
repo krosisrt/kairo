@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FLAVOURS, copyAsCode, detectFeatures, explain, groupNames, parseJsReplacement, tokenize, translateReplacement, verdict,
+  FLAVOURS, clipText, copyAsCode, detectFeatures, explain, flavoursFor, groupNames, parseJsReplacement, tokenize, translateReplacement, verdict,
   type Flags,
 } from './flavours';
 import { runJs } from './jsRun';
@@ -16,7 +16,29 @@ describe('flavours', () => {
   });
 });
 
+describe('what is only nearly the same', () => {
+  const nearly = (mac: boolean) => flavoursFor(mac).filter((f) => f.approx).map((f) => f.id);
+  it('is the other system\u2019s grep', () => {
+    expect(nearly(true)).toEqual(['gnuEre', 'gnuBre', 'go']);
+    expect(nearly(false)).toEqual(['bsdEre', 'bsdBre', 'go']);
+  });
+});
+
+describe('a long text', () => {
+  it('is cut at the same place for every flavour', () => {
+    expect(clipText('abc', 3)).toBe('abc');
+    expect(clipText('aéé', 3)).toBe('aé');
+    expect(clipText('aéé', 4)).toBe('aé');
+    expect(clipText('a😀b', 4)).toBe('a');
+    expect(clipText('a😀b', 5)).toBe('a😀');
+  });
+});
+
 describe('the feature table', () => {
+  it('knows the grep of macOS', () => {
+    expect(verdict('\\d', ['bsdEre', 'bsdBre', 'gnuEre']).bsdEre.support).toBe('p');
+    expect(verdict('\\bx', ['bsdBre']).bsdBre.support).toBe('p');
+  });
   it('finds what a pattern uses', () => {
     expect(detectFeatures('(?<=user_id=)(?<id>\\d+)').map((f) => f.id)).toEqual(['lookbehind', 'named', 'shorthand']);
     expect(detectFeatures('[0-9]+').map((f) => f.id)).toEqual([]);
@@ -63,6 +85,7 @@ describe('replacements', () => {
     expect(translateReplacement(t, 'java').text).toBe('$3/$2/$1 (${y})');
     expect(translateReplacement('$1 costs $$5', 'java').text).toBe('$1 costs \\$5');
     expect(translateReplacement('[$&] \\', 'sed').text).toBe('[&] \\\\');
+    expect(translateReplacement('[$&] $1', 'perl').text).toBe('[$&] ${1}');
     expect(translateReplacement('[$&]', 'postgres').text).toBe('[\\&]');
     expect(translateReplacement('$<y>', 'sed').problem).toMatch(/no named groups/);
     expect(translateReplacement('$12', 'postgres').problem).toMatch(/1 to 9/);

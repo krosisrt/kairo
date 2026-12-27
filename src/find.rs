@@ -48,7 +48,7 @@ pub struct FindRequest {
     pub exclude: String,
     /// Lines of context either side of each hit (0–5).
     pub context_lines: u8,
-    /// Read large logs whole, not only their last `stream_tail` bytes.
+    /// Read large files whole, not only their last `stream_tail` bytes.
     pub full_log_scan: bool,
     /// Folder on disk: search what `.gitignore` and `.ignore` leave out too.
     pub no_ignore: bool,
@@ -583,15 +583,8 @@ pub fn find_indexed(
     )?;
 
     if !stats.cancelled {
-        let large_logs: Vec<String> = {
-            let mut stmt = conn.prepare_cached(
-                "SELECT path FROM files WHERE file_kind = 'log' AND size > ?1 ORDER BY mtime DESC",
-            )?;
-            let rows = stmt.query_map([cfg.log_threshold_bytes], |row| row.get::<_, String>(0))?;
-            rows.filter_map(|r| r.ok()).collect()
-        };
         let tail = (!req.full_log_scan).then_some(cfg.stream_tail_bytes);
-        for path in large_logs {
+        for path in crate::search::large_files(conn, cfg)? {
             if cancelled() {
                 stats.cancelled = true;
                 break;

@@ -70,4 +70,9 @@ export const COMMANDS: AppCommand[] = [
   { id: 'addFolder', label: 'Add Folder…', menu: 'File' },
   { id: 'indexUsage', label: 'Index Usage…', menu: 'View' },
   { id: 'settings', label: 'Settings…', menu: 'Kairo' },
+  // Help
+  { id: 'guide', label: 'Kairo Guide', menu: 'Help' },
+  { id: 'helpHere', label: 'Help Here', menu: 'Help' },
+  { id: 'keyList', label: 'Keyboard Shortcuts', menu: 'Help' },
+  { id: 'whatsNew', label: 'What’s New', menu: 'Help' },
 ];

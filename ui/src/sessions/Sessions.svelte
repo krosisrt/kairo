@@ -17,6 +17,7 @@
   import { plainInputs } from '$sessions/plainInput';
   import { linesToConfirm, preview } from '$sessions/paste';
   import { broadcastTargets, handedOffSessions, hasSession, tabs, type Tab, type TabKind, type Where } from '$sessions/tabs.svelte';
+  import { UNCLEAR, unclearPassword, withoutPassword } from '$sessions/address';
   import { againTitle } from '$sessions/tabInfo';
   import { sessions } from '$sessions/bridge.svelte';
   import type { Hit, Rect, Side } from '@krosis/theme-kit';
@@ -62,7 +63,7 @@
   import SyncReview from '$sessions/SyncReview.svelte';
   import { confirmAction, setAsker, type Question as DialogQuestion } from '$sessions/dialog';
   import type { Command } from '$sessions/palette';
-  import { filesVia, hosts, isDatabase, NO_FOLDER, runsHere, type Host, type Kind } from '$sessions/hosts.svelte';
+  import { canDebug, filesVia, hosts, isDatabase, NO_FOLDER, opensAs, runsHere, type Host, type Kind } from '$sessions/hosts.svelte';
   import { followInterface, watchInterface } from '$sessions/interface.svelte';
   import { layoutMove } from '$sessions/motion.svelte';
   import { beginDrag, drag as kitDrag, fadeMotion, heightMotion, Segmented, type DragSource, type Verdict } from '@krosis/theme-kit/svelte';
@@ -279,12 +280,8 @@
   }
 
   function connectHost(h: Host, side: Side | null = null) {
-    // A file host (FTP, SKEIN-41) opens a Files tab.
-    if (h.kind === 'ftp') return openFilesTab(h.alias);
-    if (isDatabase(h.kind)) return openSession('database', h.alias, h.title ?? h.alias, h.tabColor, side);
-    // A local shell profile or a command (SKEIN-46) opens as a local tab running it.
-    if (runsHere(h.kind)) return openSession('local', h.alias, h.title ?? h.alias, h.tabColor, side);
-    openSession('ssh', h.alias, h.alias, h.tabColor, side);
+    const { kind, title } = opensAs(h);
+    openSession(kind, h.alias, title, h.tabColor, side);
   }
 
   // ----- Debug mode (SKEIN-17, DESIGN §11): ssh's -v…, a connection of its own, its output in a
@@ -298,13 +295,21 @@
   function connectDebug() {
     const a = debugAsk;
     if (!a) return;
-    const target = a.target.trim();
+    if (unclearPassword(a.target.trim())) {
+      a.error = `${UNCLEAR}.`;
+      return;
+    }
+    const target = withoutPassword(a.target.trim());
     if (!target || /\s/.test(target) || target.startsWith('-')) {
       a.error = 'A host: an alias, or user@host:port.';
       return;
     }
-    debugAsk = null;
     const h = hosts.list.hosts.find((x) => x.alias === target);
+    if (h && !canDebug(h.kind)) {
+      a.error = `Debug mode is for ssh, and ${target} does not connect with it.`;
+      return;
+    }
+    debugAsk = null;
     const t = tabs.open('ssh', target, target, h?.tabColor ?? null, { pane: tabs.focus });
     t.debug = a.level;
   }
@@ -757,9 +762,8 @@
 
   function dropHost(s: DragSource, hit: Hit) {
     const h = s.data as Host | null;
-    const kind = !h ? 'local' : isDatabase(h.kind) ? 'database' : 'ssh';
+    const { kind, title } = h ? opensAs(h) : { kind: 'local' as const, title: 'shell' };
     const target = h ? h.alias : null;
-    const title = h ? h.alias : 'shell';
     const color = h ? h.tabColor : null;
     if (hit.zone === 'row') tabs.open(kind, target, title, color, { pane: hit.paneId, index: hit.index });
     else if (hit.zone === 'centre') tabs.open(kind, target, title, color, { pane: hit.paneId });
@@ -837,7 +841,7 @@
               ? []
               : [
                   { label: 'Open Files', run: () => openFilesTab(h.alias) },
-                  { label: 'Connect with Debug…', run: () => askDebug(h.alias) },
+                  ...(canDebug(h.kind) ? [{ label: 'Connect with Debug…', run: () => askDebug(h.alias) }] : []),
                   { label: 'Add Tunnel…', run: () => editTunnel(null, h.alias) },
                 ]),
           ]),
@@ -1051,7 +1055,8 @@
   /** Connects to typed text (an alias, host, user@host or user@host:port; `ftp://` or `ftps://`
    *  opens a Files tab on that FTP server, SKEIN-41); returns an error. */
   function connectTarget(text: string, side: Side | null = null): string {
-    const target = text.trim();
+    if (unclearPassword(text.trim())) return UNCLEAR;
+    const target = withoutPassword(text.trim());
     if (!target || /\s/.test(target) || target.startsWith('-')) return 'Type an ssh alias or user@host:port';
     if (/^ftps?:\/\/[^/\s]+/i.test(target)) {
       openFilesTab(target);
@@ -1078,15 +1083,22 @@
   // Multi-line paste confirmation (DESIGN §3, "Input")
   // ---------------------------------------------------------------------------
   let pasteAsk = $state<{ lines: number; preview: string[]; resolve: (ok: boolean) => void } | null>(null);
+  let pasteTurn: Promise<unknown> = Promise.resolve();
   let pasteOk: HTMLButtonElement | undefined = $state();
 
   function confirmPaste(text: string): Promise<boolean> {
     const lines = linesToConfirm(text);
     if (lines === 0) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      pasteAsk = { lines, preview: preview(text), resolve };
-      void tick().then(() => pasteOk?.focus());
-    });
+    // One at a time: a macro with {{clipboard}} in several broadcast tabs asks for each.
+    const asked = pasteTurn.then(
+      () =>
+        new Promise<boolean>((resolve) => {
+          pasteAsk = { lines, preview: preview(text), resolve };
+          void tick().then(() => pasteOk?.focus());
+        }),
+    );
+    pasteTurn = asked;
+    return asked;
   }
 
   function answerPaste(ok: boolean) {
@@ -1184,6 +1196,7 @@
   // Text to run from a note, or from another program (`kairo run`, SKEIN-2; src-tauri/src/control.rs,
   // which says whether the sheet comes first).
   interface RunSheet {
+    id: number;
     where: string;
     host: string | null;
     text: string;
@@ -1202,6 +1215,17 @@
       await invoke('control_reply', { id, code, error, data });
     } catch (err) {
       console.error('control_reply failed:', err);
+    }
+  }
+
+  /** Before a text goes in: false when nobody waits for the answer any more. A caller that was told
+   *  "failed" may have tried again, so it must not run then. */
+  async function takeRun(id: number): Promise<boolean> {
+    try {
+      return await invoke<boolean>('control_take', { id });
+    } catch (err) {
+      console.error('control_take failed:', err);
+      return false;
     }
   }
 
@@ -1240,10 +1264,10 @@
     }
   }
 
-  function askRun(where: string, host: string | null, text: string, enter: boolean, note: boolean): Promise<'run' | 'trust' | null> {
+  function askRun(id: number, where: string, host: string | null, text: string, enter: boolean, note: boolean): Promise<'run' | 'trust' | null> {
     return new Promise((resolve) => {
       if (runSheets.length === 0) runReturn = document.activeElement;
-      runSheets = [...runSheets, { where, host, text, enter, note, resolve }];
+      runSheets = [...runSheets, { id, where, host, text, enter, note, resolve }];
       if (runSheets.length === 1) void tick().then(() => runFocus?.focus());
     });
   }
@@ -1254,6 +1278,17 @@
     sheet.resolve(choice === 'run' && runTrust && sheet.host ? 'trust' : choice);
     runTrust = false;
     runSheets = runSheets.slice(1);
+    if (runSheets.length) void tick().then(() => runFocus?.focus());
+    else restoreFocus(runReturn);
+  }
+
+  /** The program that asked gave up, or has waited too long: its question goes, unanswered. */
+  function dropRun(id: number) {
+    const front = runSheets[0]?.id === id;
+    runSheets.find((s) => s.id === id)?.resolve(null);
+    runSheets = runSheets.filter((s) => s.id !== id);
+    if (!front) return;
+    runTrust = false;
     if (runSheets.length) void tick().then(() => runFocus?.focus());
     else restoreFocus(runReturn);
   }
@@ -1279,8 +1314,9 @@
     const text = isNew && host === null ? r.text : withCwd(r.cwd, r.text);
     if (!r.note) await bringToFront(r.ask);
     if (r.ask) {
-      const choice = await askRun(open ? `the open tab “${open.title}”` : `a new tab on ${host}`, host, text, r.enter, r.note);
+      const choice = await askRun(r.id, open ? `the open tab “${open.title}”` : `a new tab on ${host}`, host, text, r.enter, r.note);
       if (choice === null) return controlReply(r.id, 2, 'refused in Kairo');
+      if (!(await takeRun(r.id))) return say('What asked for this gave up meanwhile. Nothing was run.');
       if (choice === 'trust' && host) {
         try {
           await invoke('host_setting_set', { alias: host, key: 'run_without_asking', value: true });
@@ -1289,7 +1325,7 @@
         }
       }
       if (open && !canTakeText(open.key)) return controlReply(r.id, 4, `tab ${r.tab} closed meanwhile`);
-    }
+    } else if (!(await takeRun(r.id))) return;
     let key: number;
     if (open) {
       key = open.key;
@@ -1498,6 +1534,7 @@
     warning,
     openTabs: () => listTabs(tabs.tabs),
     runText: (r) => void controlRun(r),
+    dropRun,
     checkHostDrop,
     dropHost,
     bar,

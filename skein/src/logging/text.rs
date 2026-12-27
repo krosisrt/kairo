@@ -33,7 +33,7 @@ const MAX_LINE_CHARS: usize = 64 * 1024;
 const SPACER: char = '\0';
 
 /// Marker written when a full-screen app takes the screen.
-pub const FULLSCREEN_MARK: &str = "[skein: full-screen app; its output is in the .cast recording]";
+pub const FULLSCREEN_MARK: &str = "[Kairo: full-screen app; its output is in the .cast recording]";
 
 /// A finished line and when it was last written to on screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -739,6 +739,7 @@ mod tests {
             b"\x1b[?1049h\x1b[2J\x1b[Hhello in vim\r\n~\r\n~\r\n",
             b"\x1b[?1049l$ echo back\r\nback\r\n",
         ]);
+        assert!(FULLSCREEN_MARK.starts_with("[Kairo: "));
         assert_eq!(out, ["$ vim notes", FULLSCREEN_MARK, "$ echo back", "back"]);
     }
 

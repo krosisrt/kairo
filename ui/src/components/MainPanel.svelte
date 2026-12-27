@@ -21,7 +21,7 @@
   import { splitPlantUmlPages } from '$lib/plantumlPages';
   import { drawDiagram } from '$lib/drawing';
   import { diagramPng } from '$lib/diagramPng';
-  import { extractDiagramBlocks, renderDiagramBlock, injectDiagramSvgs, blockCards, type DiagramBlock } from '$lib/mdDiagrams';
+  import { renderDiagramBlock, injectDiagramSvgs, blockCards, type DiagramBlock } from '$lib/mdDiagrams';
   import { DEFAULT_DIAGRAM_LOOKS, cardStyle, lookFor, ownAppearance, type DiagramLooks } from '$lib/diagramLooks';
   import {
     DIAGRAM_CARD, diagramChoiceFor, hasDiagramOverride, notesAppearance, resolveDiagramTheme, setDiagramChoice,
@@ -44,7 +44,7 @@
   import { renameSymbol } from '$lib/rename';
   import { layout } from '$lib/layout.svelte';
   import { resolveLanguage, getLanguageByName, langLabel } from '$lib/langDetect';
-  import { DEFAULT_SETTINGS, type AppSettings } from '$lib/settings';
+  import { DEFAULT_SETTINGS, rulesFor, type AppSettings } from '$lib/settings';
   import { PALETTE } from '$lib/palette';
   import {
     saveFileAs as saveTauriFileAs, saveBytesAs, errorMessage, workbookPlace, getFileInfo, openExternal, findDefinitions, fileSymbols, resolvePathHint,
@@ -55,7 +55,7 @@
   import { sessions } from '$sessions/bridge.svelte';
   import { addRunButtons } from '$lib/runBlocks';
   import { inSight } from '$lib/controls';
-  import { OS, isMac, keysOf, label as keyLabel, shortcut, withKey } from '$lib/shortcuts';
+  import { OS, held, isMac, keysOf, label as keyLabel, shortcut, withKey } from '$lib/shortcuts';
   import type { TraceLink } from '$lib/editor/traceLinks';
   import { codeNav, unindexedType, type EditorAction, type FileSymbolEntry, type Place } from '$lib/codeNav.svelte';
   import { omnibox } from '$lib/omnibox.svelte';
@@ -67,7 +67,8 @@
   import { documents } from '$lib/documents.svelte';
   import { saveDocument, saveDocumentAs } from '$lib/docActions';
   import { dialog } from '$lib/dialog.svelte';
-  import { resolveLink } from '$lib/links';
+  import { SYNTAX_TOKENS } from '$lib/syntaxTheme';
+  import { headingAt, headingLine, resolveLink } from '$lib/links';
   import Toolbox from './toolbox/Toolbox.svelte';
   import { valueHints as valueHintsExt } from '$lib/editor/valueHints';
   import { invisibles as invisiblesExt } from '$lib/editor/invisibles';
@@ -219,13 +220,9 @@
   });
   const marpOut = $derived(isMarp && marpMod && renderSource ? marpMod.renderMarp(renderSource) : null);
 
-  // Markdown → HTML, with ```mermaid / ```plantuml fences lifted out, rendered
-  // by their engines, then substituted back into the HTML.
-  const mdExtract = $derived(
-    forcePreview && isMarkdown && !isMarp && renderSource
-      ? extractDiagramBlocks(renderSource)
-      : { source: '', blocks: [] }
-  );
+  // Markdown → HTML, with places for its ```mermaid / ```plantuml fences: rendered
+  // by their engines, then put into the HTML.
+  const mdSource = $derived(forcePreview && isMarkdown && !isMarp ? renderSource : '');
   /** The markdown renderer and the sanitizer, loaded with the first preview. */
   let renderer = $state.raw<typeof import('$lib/render') | null>(null);
   $effect(() => {
@@ -234,19 +231,25 @@
 
   // The document's HTML in pieces ($lib/markdown/pieces). A long one is prepared in a worker; until its
   // answer comes, the view keeps what it shows.
-  type Shown = import('$lib/markdown/pieces').Prepared & { path: string | null; blocks: DiagramBlock[] };
+  type Shown = import('$lib/markdown/pieces').Prepared & { path: string | null };
   const NOTHING: Shown = { path: null, blocks: [], pieces: [], shell: [] };
-  const isLong = $derived(mdExtract.source.length >= FAR_FROM);
-  const near = $derived<Shown | null>(
-    mdExtract.source && renderer && !isLong ? { path: shownPath, blocks: mdExtract.blocks, ...renderer.renderPieces(mdExtract.source) } : null,
-  );
+  const isLong = $derived(mdSource.length >= FAR_FROM);
+  /** Counts what came for code blocks and formulas ($lib/markdown/extras): the document is rendered again. */
+  let extras = $state(0);
+  $effect(() => {
+    if (!isLong) void renderer?.loadExtras(mdSource)?.then(() => extras++);
+  });
+  const near = $derived.by<Shown | null>(() => {
+    void extras;
+    return mdSource && renderer && !isLong ? { path: shownPath, ...renderer.renderPieces(mdSource) } : null;
+  });
   let far = $state.raw<Shown>(NOTHING);
   $effect(() => {
     if (!isLong) { far = near ?? NOTHING; return; }
-    const { source, blocks } = mdExtract;
+    const source = mdSource;
     const path = shownPath;
     let old = false;
-    void prepareFar(source).then((p) => { if (!old) far = { path, blocks, ...p }; });
+    void prepareFar(source).then((p) => { if (!old) far = { path, ...p }; });
     return () => { old = true; };
   });
   const prepared = $derived(near ?? (isLong && far.path === shownPath ? far : NOTHING));
@@ -695,6 +698,7 @@
     const req = revealLine.pending;
     if (!req || !active || req.path !== shownPath || doc?.status !== 'ready') return;
     revealLine.pending = null;
+    if (req.heading) { goToHeading(req.path, req.heading); return; }
     if (isTablePreview) {
       const { path, line } = req;
       const landed = (at: boolean | number | undefined) => {
@@ -718,6 +722,25 @@
       if (idx >= 0) currentMatchIdx = idx;
     });
   });
+  /** The heading a link names, in the source or in the preview, once that is there. */
+  function goToHeading(path: string, name: string) {
+    const until = performance.now() + 4000;
+    const look = () => {
+      if (shownPath !== path) return;
+      if (!isDocPreview) {
+        const line = headingLine(editContent, name);
+        if (line) codeEditor?.revealLine(line - 1);
+        else flash(`No heading “${name}” in this file`);
+        return;
+      }
+      const all = shownWhole && cleaned.path === path ? [...(docRoot()?.querySelectorAll('h1,h2,h3,h4,h5,h6') ?? [])] : [];
+      const el = all[headingAt(all.map((h) => h.textContent ?? ''), name)];
+      if (el) el.scrollIntoView({ block: 'start' });
+      else if (performance.now() < until) setTimeout(look, 80);
+      else flash(`No heading “${name}” in this file`);
+    };
+    setTimeout(look, 40);
+  }
   // Editing can shrink the hit list under a stationary cursor — otherwise the
   // counter reads "5/3" and the current mark disappears.
   $effect(() => { if (currentMatchIdx >= totalMatches) currentMatchIdx = 0; });
@@ -846,10 +869,10 @@
     zoomDelta = 0;
   }
 
-  // ⌘-wheel zoom. Shared by the source view and every preview so the gesture is
-  // uniform; without ⌘ the event falls through to normal scrolling.
+  // ⌘-wheel zoom (Ctrl on Linux). Shared by the source view and every preview so the gesture is
+  // uniform; without it the event falls through to normal scrolling.
   function onZoomWheel(e: WheelEvent) {
-    if (!e.metaKey) return;
+    if (!held(e)) return;
     e.preventDefault();
     adjustZoom(e.deltaY < 0 ? 1 : -1);
   }
@@ -1009,6 +1032,8 @@
     catch (err) { flash(`Couldn't export PNG: ${errorMessage(err)}`); }
   }
 
+  /** The code colours, as Kairo classic has them: the reader's browser has no scheme of ours. */
+  const codeRules = (as: 'light' | 'dark') => SYNTAX_TOKENS.map((t) => `.doc .${t.varName} { color: ${t[as]}; }`).join('\n');
   // Minimal stylesheet so an exported document reads like the preview without
   // depending on the app's theme variables.
   const EXPORT_CSS = `
@@ -1018,8 +1043,12 @@ body { margin: 0; background: #fff; color: #1a1a1e; }
   max-width: 820px; margin: 0 auto; padding: 40px 24px;
   font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
 }
-.doc h1, .doc h2, .doc h3 { margin: 1.4em 0 .5em; font-weight: 600; line-height: 1.3; }
+.doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6 { margin: 1.4em 0 .5em; font-weight: 600; line-height: 1.3; }
 .doc h1 { font-size: 1.9em; } .doc h2 { font-size: 1.45em; } .doc h3 { font-size: 1.2em; }
+.doc h4, .doc h5, .doc h6 { font-size: 1em; }
+.doc h6 { color: #55555f; }
+.doc { overflow-wrap: break-word; }
+.doc kbd { font: .8em ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5px; border: 1px solid #d7d7de; border-bottom-width: 2px; border-radius: 4px; background: #f2f2f5; }
 .doc p { margin: .7em 0; }
 .doc a { color: #0a66c2; }
 .doc code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .875em;
@@ -1030,6 +1059,11 @@ body { margin: 0; background: #fff; color: #1a1a1e; }
 .doc table { border-collapse: collapse; margin: 1em 0; }
 .doc th, .doc td { border: 1px solid #d7d7de; padding: 6px 10px; font-size: .95em; }
 .doc th { background: #f2f2f5; font-weight: 600; }
+.doc dt { font-weight: 600; } .doc dd { margin: 0 0 .7em 1.5em; }
+.doc .md-math { margin: 1em 0; overflow-x: auto; text-align: center; }
+.doc .md-footnote { line-height: 0; } .doc .md-footnote a, .doc .md-footnotes a[href^="#footnote-ref"] { text-decoration: none; }
+.doc .md-footnotes { margin-top: 2em; border-top: 1px solid #d7d7de; font-size: .92em; }
+${codeRules('light')}
 .doc hr { border: none; border-top: 1px solid #d7d7de; margin: 1.5em 0; }
 .doc img, .doc svg { max-width: 100%; height: auto; }
 .doc li:has(> input[type="checkbox"]:first-child) { list-style: none; }
@@ -1041,10 +1075,14 @@ body { margin: 0; background: #fff; color: #1a1a1e; }
 .doc li > input[type="checkbox"]:first-child { margin: 0 0.45em 0 -1.35em; }
 @media (prefers-color-scheme: dark) {
   body { background: #17171b; color: #e6e6ea; }
-  .doc code, .doc pre, .doc th { background: #232329; }
+  .doc code, .doc pre, .doc th, .doc kbd { background: #232329; }
+  .doc kbd { border-color: #3a3a44; }
   .doc blockquote { border-left-color: #3a3a44; color: #a0a0ab; }
+  .doc h6 { color: #a0a0ab; }
   .doc th, .doc td, .doc hr { border-color: #3a3a44; }
   .doc a { color: #6fb3ff; }
+  .doc .md-footnotes { border-color: #3a3a44; }
+${codeRules('dark')}
 }
 `.trim();
 
@@ -1135,15 +1173,45 @@ ${body}
     if (target.kind === 'external') {
       openExternal(target.url).catch(err => console.error('Could not open link:', err));
     } else if (target.kind === 'anchor') {
-      // marked doesn't give headings ids, so also match GitHub-style slugs.
-      const slug = (t: string) =>
-        t.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-');
+      // marked doesn't give headings ids: they go by their text, as on GitHub.
       const el = docRoot()?.querySelector<HTMLElement>(`[id="${CSS.escape(target.id)}"]`)
-        ?? headingEls.find(h => slug(h.textContent ?? '') === target.id.toLowerCase());
+        ?? headingEls[headingAt(headingEls.map((h) => h.textContent ?? ''), target.id)];
       el?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     } else {
-      layout.openFile(target.path);
+      const wiki = a.getAttribute('data-wiki');
+      if (wiki) void openWikiLink(wiki, target.heading);
+      else openAtHeading(target.path, target.heading);
     }
+  }
+
+  function openAtHeading(path: string, heading?: string) {
+    layout.openFile(path);
+    if (heading) revealLine.requestHeading(path, heading);
+  }
+
+  /** `[[name]]`: the note of that name beside this one or in a folder above it, else in any indexed folder. */
+  async function openWikiLink(name: string, heading?: string) {
+    let found: PathCandidate[];
+    try {
+      found = await resolvePathHint(name, shownPath);
+    } catch (e) {
+      return flash(`Couldn't look up ${name}: ${e}`);
+    }
+    if (!found.length) return flash(`No file named ${name}`);
+    const open = async (c: PathCandidate) => {
+      if (c.inside || (await confirmOutsideFile(c.path).catch(() => false))) openAtHeading(c.path, heading);
+    };
+    if (found.length === 1) return open(found[0]);
+    picker = {
+      title: `${found.length} files match ${name}`,
+      items: found.map((c) => ({
+        label: c.path.split('/').pop() ?? c.path,
+        description: c.path.split('/').slice(0, -1).join('/'),
+        detail: c.inside ? undefined : 'outside your folders',
+      })),
+      places: [],
+      onPick: (i) => void open(found[i]),
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -1195,7 +1263,7 @@ ${body}
     if (!elsewhere.length) {
       const unindexed = await unindexedType(shownPath);
       return flash(unindexed
-        ? `No definition of “${word.text}” in this file, and ${unindexed} files aren't indexed (Settings › Paths & files)`
+        ? `No definition of “${word.text}” in this file, and ${unindexed} aren't indexed (Settings › Paths & files)`
         : `No definition found for “${word.text}”`);
     }
     const places = elsewhere.map((d) => ({ path: d.path, line: d.line, col: d.col, len: d.name.length }));
@@ -1373,9 +1441,9 @@ ${body}
     }), 'separator');
     if (isCode) {
       entries.push(
-        { label: 'Go to Definition', accelerator: 'F12', enabled: !!word, action: () => goToDefinition(word) },
-        { label: 'Find All References', accelerator: 'Shift+F12', enabled: !!word, action: () => findReferences(word) },
-        { label: 'Rename Symbol…', accelerator: 'F2', enabled: !!word && !readOnly, action: () => void renameAt(word) },
+        { label: 'Go to Definition', accelerator: keysOf('definition'), enabled: !!word, action: () => goToDefinition(word) },
+        { label: 'Find All References', accelerator: keysOf('references'), enabled: !!word, action: () => findReferences(word) },
+        { label: 'Rename Symbol…', accelerator: keysOf('rename'), enabled: !!word && !readOnly, action: () => void renameAt(word) },
         'separator',
       );
     }
@@ -1851,6 +1919,7 @@ ${body}
     const root = marpRoot;
     if (!root) return;
     (root.lastChild as HTMLElement).innerHTML = previewPieces.join('');
+    if (marpMod && marpOut) marpMod.showNotes(root, marpOut.notes);
     slideFix?.refresh();
   });
 
@@ -1865,12 +1934,7 @@ ${body}
   type ActiveRule = { re: RegExp; color: string };
 
   const activeRules = $derived.by((): ActiveRule[] => {
-    const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
-    const globals = settings.globalHighlights.filter(r => r.enabled && r.regex);
-    const extGroup = settings.extensionHighlights.find(g => g.extension.toLowerCase() === ext);
-    const extRules = extGroup ? extGroup.rules.filter(r => r.enabled && r.regex) : [];
-    // Extension rules take priority; list them first
-    return [...extRules, ...globals].flatMap(r => {
+    return rulesFor(settings, fileName).flatMap(r => {
       try { return [{ re: new RegExp(r.regex, 'gi'), color: r.color }]; } catch { return []; }
     });
   });
@@ -2111,7 +2175,7 @@ ${body}
           {#each (settings.pinnedTools ?? []).map((id) => toolById(id)).filter((t) => !!t) as t (t!.id)}
             <button class="text-btn" onclick={() => toolbox?.runToolById(t!.id)} title="{t!.title} ({t!.group})">{t!.title}</button>
           {/each}
-          <button class="tk-icon-btn tk-small" onclick={() => toolbox?.openPalette()} title="{withKey('Tools', 'tools')} · {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ''} inspects a value">
+          <button class="tk-icon-btn tk-small" onclick={() => toolbox?.openPalette()} title="{withKey('Tools', 'tools')} · {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ' or Ctrl+Alt-click'} inspects a value">
             <Wrench size={14} />
           </button>
         {/if}

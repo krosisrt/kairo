@@ -645,7 +645,7 @@
       {/each}
     </tbody>
   </table>
-  <p class="muted small">Stored in Kairo's hosts.toml, never in ~/.ssh/config. Changes apply to new connections (Enter reconnects a tab).</p>
+  <p class="muted small">Stored in Kairo's hosts.toml, never in ~/.ssh/config. Colours, font, highlighting and the question before a paste change at once; the rest applies to new connections (Enter reconnects a tab).</p>
 </aside>
 
 <style>

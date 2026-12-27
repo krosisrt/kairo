@@ -3,7 +3,7 @@
   import { X } from '$lib/icons';
   import Checkbox from './Checkbox.svelte';
   import RuleRow from './RuleRow.svelte';
-  import type { AppSettings, HighlightRule } from '$lib/settings';
+  import { presetFor, type AppSettings, type HighlightRule } from '$lib/settings';
   import { SYNTAX_TOKENS } from '$lib/syntaxTheme';
   import { EXT_TO_LANG } from '$lib/langDetect';
 
@@ -39,7 +39,16 @@
     draft.globalHighlights = [...draft.globalHighlights, makeRule()];
   }
   function removeGlobal(idx: number) {
+    const { id } = draft.globalHighlights[idx];
+    if (presetFor(id)) draft.removedHighlights = [...draft.removedHighlights, id];
     draft.globalHighlights = draft.globalHighlights.filter((_, i) => i !== idx);
+  }
+
+  /** The built-in rules that were removed, as they came. */
+  function restoreGlobals() {
+    const back = draft.removedHighlights.flatMap((id) => presetFor(id) ?? []);
+    draft.globalHighlights = [...draft.globalHighlights, ...back.map((r) => ({ ...r }))];
+    draft.removedHighlights = [];
   }
 
   function addExtGroup() {
@@ -113,6 +122,9 @@
                  onpick={(btn) => requestGlobalPick(rIdx, btn)} ondelete={() => removeGlobal(rIdx)} />
       {/each}
       <button class="add-btn" onclick={addGlobal}>+ Add rule</button>
+      {#if draft.removedHighlights.length}
+        <button class="add-btn" onclick={restoreGlobals}>+ Bring back the built-in rules you removed</button>
+      {/if}
     </div>
   </section>
 

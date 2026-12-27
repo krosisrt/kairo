@@ -10,7 +10,7 @@ use skein::askpass::Kind;
 use skein::ftp::{Ftp, FtpConnectError, FtpParams, Tls};
 use skein::secrets::{Keychain, Store as _};
 use skein::sftp::{self, Entry, Exists, Failure, Remote};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -110,10 +110,19 @@ impl Fs {
 /// that host waits for the same login, and other hosts go on.
 type Slot = Arc<AsyncMutex<Option<Conn>>>;
 
+/// A transfer under way.
+struct Running {
+    stop: Arc<AtomicBool>,
+    /// What moves and where, for the question before quitting.
+    what: String,
+}
+
 #[derive(Default)]
 pub struct Files {
     conns: Mutex<HashMap<String, Slot>>,
-    stops: Mutex<HashMap<u64, Arc<AtomicBool>>>,
+    /// The windows that use each host's connection: all share one, and the last closes it.
+    users: Mutex<HashMap<String, HashSet<String>>>,
+    running: Mutex<std::collections::BTreeMap<u64, Running>>,
     next: AtomicU64,
 }
 
@@ -122,8 +131,21 @@ impl Files {
         self.conns.lock().unwrap().entry(host.to_string()).or_default().clone()
     }
 
-    /// Quitting: every connection closed.
+    /// The transfers under way, in words: `big.bin to web1`.
+    pub fn transfers(&self) -> Vec<String> {
+        self.running.lock().unwrap().values().map(|r| r.what.clone()).collect()
+    }
+
+    /// Quitting: every transfer stopped and every connection closed. A transfer gets a moment to
+    /// take away the file it has begun.
     pub fn shutdown_all(&self, app: &AppHandle) {
+        for r in self.running.lock().unwrap().values() {
+            r.stop.store(true, Ordering::Relaxed);
+        }
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end && !self.running.lock().unwrap().is_empty() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let slots: Vec<Slot> = self.conns.lock().unwrap().drain().map(|(_, s)| s).collect();
         for slot in slots {
             let conn = tauri::async_runtime::block_on(async { slot.lock().await.take() });
@@ -138,6 +160,7 @@ impl Files {
 /// The host's connection, opened (or opened again, if it ended) when needed: FTP / FTPS for a
 /// file host or a typed ftp:// (SKEIN-41), SFTP over the system ssh otherwise.
 async fn remote(app: &AppHandle, window: &str, host: &str) -> Result<Arc<Fs>, String> {
+    app.state::<Files>().users.lock().unwrap().entry(host.to_string()).or_default().insert(window.to_string());
     let slot = app.state::<Files>().slot(host);
     let mut conn = slot.lock().await;
     if let Some(c) = conn.as_ref() {
@@ -205,9 +228,11 @@ fn ftp_url(text: &str) -> Option<Result<FtpParams, String>> {
         None => (rest, None),
     };
     let (user, hostport) = match authority.rsplit_once('@') {
-        Some((u, h)) => (u.to_string(), h),
-        None => ("anonymous".to_string(), authority),
+        // Never with a password as part of the name: the window takes one out, and Kairo asks for it.
+        Some((u, h)) => (u.split_once(':').map_or(u, |(name, _)| name), h),
+        None => ("", authority),
     };
+    let user = if user.is_empty() { "anonymous" } else { user };
     let (host, port) = match hostport.rsplit_once(':') {
         Some((h, p)) if !h.contains(']') || h.ends_with(']') => match p.parse::<u16>() {
             Ok(n) => (h.trim_start_matches('[').trim_end_matches(']').to_string(), Some(n)),
@@ -337,9 +362,23 @@ pub async fn files_remove(window: WebviewWindow, app: AppHandle, host: String, p
     remote(&app, window.label(), &host).await?.remove(&path).await.map_err(failed)
 }
 
-/// The panel is closed for that host: its connection ends.
+/// Takes a window from a host's users: true when none is left. `open`: whether a window is still there.
+fn last_user(users: &mut HashMap<String, HashSet<String>>, host: &str, window: &str, open: impl Fn(&str) -> bool) -> bool {
+    let Some(of) = users.get_mut(host) else { return true };
+    of.retain(|w| w != window && open(w));
+    let none = of.is_empty();
+    if none {
+        users.remove(host);
+    }
+    none
+}
+
+/// The window has no panel for that host any more: its connection ends, unless another window uses it.
 #[tauri::command]
-pub async fn files_close(app: AppHandle, files: State<'_, Files>, host: String) -> Result<(), String> {
+pub async fn files_close(window: WebviewWindow, app: AppHandle, files: State<'_, Files>, host: String) -> Result<(), String> {
+    if !last_user(&mut files.users.lock().unwrap(), &host, window.label(), |w| app.get_webview_window(w).is_some()) {
+        return Ok(());
+    }
     let slot = files.conns.lock().unwrap().remove(&host);
     let conn = match slot {
         Some(s) => s.lock().await.take(),
@@ -377,10 +416,11 @@ fn emit(app: &AppHandle, t: &Transfer) {
     let _ = app.emit("files-transfer", t.clone());
 }
 
-fn start(files: &Files) -> (u64, Arc<AtomicBool>) {
+fn start(files: &Files, up: bool, name: &str, host: &str) -> (u64, Arc<AtomicBool>) {
     let id = files.next.fetch_add(1, Ordering::Relaxed) + 1;
     let stop = Arc::new(AtomicBool::new(false));
-    files.stops.lock().unwrap().insert(id, stop.clone());
+    let what = format!("{name} {} {host}", if up { "to" } else { "from" });
+    files.running.lock().unwrap().insert(id, Running { stop: stop.clone(), what });
     (id, stop)
 }
 
@@ -404,7 +444,7 @@ pub async fn files_upload(window: WebviewWindow, app: AppHandle, files: State<'_
     }
     let names: Vec<String> = locals.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
     let total: u64 = locals.iter().map(|p| sftp::local_size(p)).sum();
-    let (id, stop) = start(&files);
+    let (id, stop) = start(&files, true, &label(&names), &host);
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         let remote = sftp::join(&dir, &label(&names));
@@ -439,14 +479,13 @@ pub async fn files_upload(window: WebviewWindow, app: AppHandle, files: State<'_
     Ok(id)
 }
 
-/// Upload…: the Open panel (files, several at once), then as a drop.
+/// Upload…: the Open panel (files, several at once; none: cancelled). The panel uploads them as a
+/// drop, so a name that is taken is asked about.
 #[tauri::command]
-pub async fn files_upload_pick(window: WebviewWindow, app: AppHandle, files: State<'_, Files>, host: String, dir: String) -> Result<Option<u64>, String> {
+pub async fn files_upload_pick(window: WebviewWindow) -> Vec<String> {
     use tauri_plugin_dialog::DialogExt;
     let picked = window.dialog().file().set_parent(&window).set_title("Upload to the host").blocking_pick_files();
-    let Some(picked) = picked else { return Ok(None) };
-    let paths: Vec<String> = picked.into_iter().filter_map(|f| f.into_path().ok()).map(|p| p.display().to_string()).collect();
-    files_upload(window, app, files, host, dir, paths, Exists::Keep).await.map(Some)
+    picked.into_iter().flatten().filter_map(|f| f.into_path().ok()).map(|p| p.display().to_string()).collect()
 }
 
 /// The system's Downloads folder. A Linux desktop without xdg-user-dirs names none ("unknown path",
@@ -551,7 +590,7 @@ pub async fn files_download(window: WebviewWindow, app: AppHandle, files: State<
     }
     let total: u64 = sizes.iter().sum();
     let names: Vec<String> = paths.iter().map(|p| sftp::base_name(p).to_string()).collect();
-    let (id, stop) = start(&files);
+    let (id, stop) = start(&files, false, &label(&names), &host);
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         let remote = match paths.len() {
@@ -623,7 +662,7 @@ pub(crate) async fn promise_download(app: &AppHandle, window: &str, host: &str, 
     let dir = target.parent().ok_or("no folder to drop into")?.to_path_buf();
     let name = target.file_name().and_then(|n| n.to_str()).ok_or("no name to drop as")?.to_string();
     let size = r.size_of(remote_path).await.map_err(failed)?;
-    let (id, stop) = start(&app.state::<Files>());
+    let (id, stop) = start(&app.state::<Files>(), false, &name, host);
     let mut t = Transfer { id, host: host.to_string(), name: name.clone(), up: false, done: 0, total: size, state: "running", error: None, path: None, remote: remote_path.to_string() };
     emit(app, &t);
     let last = Mutex::new(Instant::now());
@@ -662,7 +701,7 @@ pub(crate) async fn promise_download(app: &AppHandle, window: &str, host: &str, 
 }
 
 fn finish(app: &AppHandle, t: &mut Transfer, done: u64, result: Result<(), Failure>) {
-    app.state::<Files>().stops.lock().unwrap().remove(&t.id);
+    app.state::<Files>().running.lock().unwrap().remove(&t.id);
     t.done = done;
     match result {
         Ok(()) => t.state = "done",
@@ -677,8 +716,12 @@ fn finish(app: &AppHandle, t: &mut Transfer, done: u64, result: Result<(), Failu
 }
 
 /// The transfer's line in the host's transfers log (SKEIN-41, owner 2026-12-15): paths, size and
-/// result, never contents. Not logged when logging has no folder; a failed write is only said.
+/// result, never contents. Not logged when logging has no folder or is off for the host, as its
+/// sessions are not; a failed write is only said.
 fn log_transfer(app: &AppHandle, t: &Transfer) {
+    if !app.state::<Hosts>().logs(&t.host) {
+        return;
+    }
     let Some(root) = app.state::<crate::sessions::Sessions>().log_cfg.as_ref().map(|c| c.root.clone()) else { return };
     let result = match (t.state, &t.error) {
         ("failed", Some(e)) => format!("failed: {e}"),
@@ -691,8 +734,8 @@ fn log_transfer(app: &AppHandle, t: &Transfer) {
 
 #[tauri::command]
 pub fn files_stop(files: State<'_, Files>, id: u64) {
-    if let Some(s) = files.stops.lock().unwrap().get(&id) {
-        s.store(true, Ordering::Relaxed);
+    if let Some(r) = files.running.lock().unwrap().get(&id) {
+        r.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -731,6 +774,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_connection_closes_with_its_last_window() {
+        let mut users = HashMap::from([("web1".to_string(), ["main", "main-2", "gone"].map(String::from).into())]);
+        let open = |w: &str| w != "gone";
+        assert!(!last_user(&mut users, "web1", "main", open));
+        assert!(last_user(&mut users, "web1", "main-2", open));
+        assert!(last_user(&mut users, "web1", "main-2", open));
+    }
+
+    #[test]
     fn downloads_go_under_the_home_when_the_system_names_no_folder() {
         let home = || Some(std::path::PathBuf::from("/home/me"));
         assert_eq!(super::downloads_or_home(None, home()).unwrap(), std::path::PathBuf::from("/home/me/Downloads"));
@@ -747,6 +799,8 @@ mod tests {
         assert_eq!(ftp_url("ftps://nas:990").unwrap().unwrap().tls, Tls::Implicit);
         let plain = ftp_url("FTP://cam:2121/").unwrap().unwrap();
         assert_eq!((plain.tls, plain.port, plain.user.as_str(), plain.start), (Tls::None, 2121, "anonymous", None));
+        // A password in the address is no part of the user's name (the log's folder is named after it).
+        assert_eq!(ftp_url("ftp://bob:hunter2@cam/in").unwrap().unwrap().user, "bob");
         assert!(ftp_url("ftp://cam:port").unwrap().is_err());
         assert!(ftp_url("sftp://host").is_none() && ftp_url("prod-db-1").is_none());
     }

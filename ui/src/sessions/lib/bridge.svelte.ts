@@ -48,6 +48,8 @@ export interface SessionsUi {
   openTabs(): RunTab[];
   /** Text to run, from a note or another program; answers with `control_reply`. */
   runText(run: ControlRun): void;
+  /** Nobody waits for that one any more: its question goes. */
+  dropRun(id: number): void;
   /** The title bar's controls of the terminal in front. */
   bar: Snippet;
   /** Broadcast's red banner, over the panes. */

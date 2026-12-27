@@ -1,15 +1,16 @@
 <script lang="ts">
   import { isMac } from '$lib/shortcuts';
   import { onMount }    from 'svelte';
-  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette, SquareTerminal, Zap, Server, KeyRound, Keyboard } from '$lib/icons';
+  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette, SquareTerminal, Zap, Server, KeyRound, Keyboard, CircleQuestionMark } from '$lib/icons';
   import { fadeMotion, SettingsShell } from '@krosis/theme-kit/svelte';
   import type { ComponentProps } from 'svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
   import {
     getConfig, setAppTheme, setAllowedExtensions, setCheckUpdates, setIndexExtensionless, setShowHidden, SETTINGS_CHANGED,
-    SHOW_HIDDEN_CHANGED, onSettingsShow,
+    SHOW_HIDDEN_CHANGED, onSettingsShow, showGuide, errorMessage,
     type AppConfig, type SettingsPlace,
   } from '$lib/tauri';
+  import { SETTINGS_TOPICS } from '$lib/guide/settingsTopics';
   import { followKeys } from '$lib/customKeys.svelte';
   import { PALETTE } from '$lib/palette';
   import { applyTheme } from '$lib/theme';
@@ -173,10 +174,23 @@
     getCurrentWindow().close();
   }
 
+  /** Help: the guide about the page shown, in the document window. */
+  let helpFailed = $state('');
+  $effect(() => { void activeSection; helpFailed = ''; });
+  async function help() {
+    helpFailed = '';
+    try { await showGuide(SETTINGS_TOPICS[activeSection] ?? 'guide.index'); } catch (e) { helpFailed = `The guide did not open: ${errorMessage(e)}`; }
+  }
+
   function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'F1' && !e.defaultPrevented && !e.repeat) { e.preventDefault(); void help(); return; }
     if (e.key === 'Escape') {
       if (pickerCallback) { closePicker(); return; }
       if (hlReference) { hlReference = null; return; }
+      if (e.defaultPrevented) return;
+      // A question of a section: Escape is its Cancel, as a click beside it is.
+      const asked = document.querySelector<HTMLElement>('.tk-backdrop');
+      if (asked) { e.preventDefault(); asked.click(); return; }
       closeWindow();
     }
   }
@@ -248,6 +262,10 @@
       {/if}
     {/snippet}
   </SettingsShell>
+  <div class="help">
+    {#if helpFailed}<span role="alert">{helpFailed}</span>{/if}
+    <button type="button" class="tk-icon-btn tk-small" onclick={() => void help()} title="Help" aria-label="Help"><CircleQuestionMark size={14} /></button>
+  </div>
 
   <!-- ── Colour picker popover ──────────────────────────── -->
   {#if pickerCallback}
@@ -294,6 +312,20 @@
     padding: 0;
     overflow: hidden;
   }
+
+  /* In the shell's bar, at its right end; "Saved" stands beside it. */
+  .help {
+    position: absolute;
+    top: 0;
+    right: 8px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .win :global(.tk-shell > .tk-saved) { right: 40px; }
 
   /* ── Colour picker popover ──────────────────────────── */
   /* A floating menu is always solid: the family's raised surface. */

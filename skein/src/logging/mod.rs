@@ -318,6 +318,16 @@ fn unique_base(dir: &Path, stem: &str) -> PathBuf {
     }
 }
 
+/// What the names of all of a session's files begin with, from the name of one: `<base>.log`, `.cast`,
+/// `<base>_pN…` for a part, `<base>.ssh-debug.log`.
+pub(crate) fn session_base(name: &str) -> &str {
+    let stem = [debug::SUFFIX, ".log", ".cast"].iter().find_map(|s| name.strip_suffix(s)).unwrap_or(name);
+    match stem.rsplit_once("_p") {
+        Some((b, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => b,
+        _ => stem,
+    }
+}
+
 /// A session's text files, from the path of any of its text logs (SKEIN-8, "Open Logs in
 /// Kairo"): the first `.log`, its size-limit parts (`_p2`, `_p3`… in order) and, for a debug
 /// connection, its `.ssh-debug.log`. Never the `.cast` recordings. Only files that exist.
@@ -325,12 +335,7 @@ pub fn session_files(text_log: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (text_log.parent(), text_log.file_name().and_then(|n| n.to_str())) else {
         return Vec::new();
     };
-    let stem = name.strip_suffix(debug::SUFFIX).or_else(|| name.strip_suffix(".log")).unwrap_or(name);
-    // `<base>_pN`: the base is the first part's name.
-    let base = match stem.rsplit_once("_p") {
-        Some((b, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => b,
-        _ => stem,
-    };
+    let base = session_base(name);
     let mut parts: Vec<(u32, PathBuf)> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {

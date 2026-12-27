@@ -18,7 +18,7 @@
   import { takeMacroOpen } from '$sessions/macroOpen';
   import { confirmAction } from '$sessions/dialog';
   import { appHas } from '$sessions/appKeys';
-  import { showKeys } from '$sessions/macros';
+  import { showKeys, whyNotKeys } from '$sessions/macros';
   import { platform } from '$sessions/platform';
   import { flashSaved } from '$sessions/saved.svelte';
   import {
@@ -122,7 +122,7 @@
   let original = $state('');
   const dirty = $derived(draft !== null && JSON.stringify(draft) !== original);
   /** In a terminal, where a macro's key works, the app has it already. */
-  const appKeys = (keys: string | null | undefined) => appHas(keys, os, ['terminal']);
+  const appKeys = (keys: string | null | undefined) => (keys && whyNotKeys(keys)) || appHas(keys, os, ['terminal']);
   const problems = $derived.by(() => {
     if (!draft) return null;
     const p = draftProblems(draft);
@@ -452,7 +452,7 @@
       <p class="hint">
         Kairo added these common commands when it first started. Each is a macro of your own, to change or delete like any other; one you
         delete does not come back by itself: tick it here to add it again. None goes on the bar or gets a shortcut: run them from the search field ({os === 'mac' ? '⌘K' : 'Ctrl+Shift+K'}) or the
-        terminal's right-click menu. Nothing that removes or installs passes <code>-f</code> or <code>-y</code>: Docker and apt ask first.
+        Macros panel beside a terminal. Nothing that removes or installs passes <code>-f</code> or <code>-y</code>: Docker and apt ask first.
       </p>
       {#each STARTER_GROUPS as g (g.place)}
         {@const items = starter.filter((x) => (x.macro.where ?? '') === g.place)}
@@ -648,7 +648,7 @@
       <button type="button" class="tk-btn add" onclick={() => draft?.steps.push(newStep())}>Add step</button>
       <p class="hint">
         In Send, <code>\r</code> is Enter, <code>\t</code> Tab, <code>\x03</code> Ctrl+C; <code>{'{{host}}'}</code>, <code>{'{{user}}'}</code>,
-        <code>{'{{date}}'}</code>, <code>{'{{clipboard}}'}</code>, <code>{'{{secret:name}}'}</code> (from the keychain, asked the first time on each host)
+        <code>{'{{date}}'}</code>, <code>{'{{clipboard}}'}</code>, <code>{'{{secret:name}}'}</code> (from the keychain, asked the first time in each terminal)
         and <code>{'{{ask:Label}}'}</code> (asked when it runs). Wait for takes a regular expression on the output.
       </p>
 

@@ -19,6 +19,7 @@ Usage: kairo [<file>...]     open Kairo, and these files in it, for reading
        kairo run --tab new|<id> [--host <alias>] [--cwd <dir>] [--no-enter] -- <text>
                              run <text> in a new tab (a local shell, or one on <alias>)
                              or in an open one; Kairo asks first, except in a new local tab
+                             or on a host set to run without asking
        kairo --new-window    a new window (starts Kairo if it is not running)
        kairo --version       print the version
        kairo --help          this text
@@ -153,7 +154,18 @@ fn parse_run(args: &[String]) -> Result<Run, String> {
     if tab != "new" && host.is_some() {
         return Err("run: --host goes with --tab new".into());
     }
+    // A new shell here starts in the folder as the caller names it, from where the caller is. A host's
+    // folders, and those from an open tab's own folder, are not ours to read.
+    if tab == "new" && host.is_none() {
+        cwd = cwd.map(|d| from_here(&d));
+    }
     Ok(Run { tab, host, cwd, enter, text })
+}
+
+/// The folder written whole, without the `.` in it.
+fn from_here(dir: &str) -> String {
+    let whole = std::env::current_dir().unwrap_or_default().join(dir);
+    whole.components().collect::<std::path::PathBuf>().to_string_lossy().into_owned()
 }
 
 #[cfg(test)]
@@ -174,6 +186,11 @@ mod tests {
 
     fn run(args: &[&str]) -> (Option<i32>, String, String) {
         run_at(std::path::Path::new("/nonexistent/skein/control.sock"), args)
+    }
+
+    #[test]
+    fn the_help_names_what_is_not_asked_about() {
+        assert!(HELP.contains("local tab") && HELP.contains("set to run without asking"), "{HELP}");
     }
 
     #[test]
@@ -226,6 +243,14 @@ mod tests {
                 text: "git status --short".into(),
             }))
         );
+        // A folder here is told whole: Kairo itself is somewhere else.
+        let here = std::env::current_dir().unwrap();
+        for (given, whole) in [(".", here.clone()), ("src", here.join("src")), ("/srv", "/srv".into())] {
+            let Command::Call(Request::Run(r)) = parsed(&["run", "--tab", "new", "--cwd", given, "--", "ls"]) else { panic!() };
+            assert_eq!(r.cwd.as_deref(), whole.to_str());
+        }
+        let Command::Call(Request::Run(r)) = parsed(&["run", "--tab", "3", "--cwd", "src", "--", "ls"]) else { panic!() };
+        assert_eq!(r.cwd.as_deref(), Some("src"));
         // Everything after -- is text, options included; a multi-line argument stays whole.
         assert_eq!(
             parsed(&["run", "--tab", "7", "--", "echo a\necho b", "--tab"]),
@@ -251,7 +276,7 @@ mod tests {
         let log = seen.clone();
         let _server = Server::start(
             &sock,
-            Arc::new(move |req| {
+            Arc::new(move |req, _| {
                 log.lock().unwrap().push(req.clone());
                 match req {
                     Request::List => Response::ok(Some(serde_json::json!({ "api": 1, "tabs": [] }))),

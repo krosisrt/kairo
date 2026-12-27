@@ -110,11 +110,38 @@ describe('recorder', () => {
     const s = session('$ ');
     s.type('echo ');
     s.r.key('\x1b[200~one\rtwo\rhalf\x1b[201~', { screenBefore: '$ echo ', fullscreen: false, loginPrompt: false, sent: 'x', typed: null });
-    expect(s.r.steps).toEqual([{ send: 'echo one\r' }, { send: 'two\r' }]);
+    s.r.output('one\r\ntwo\r\nhalf');
+    expect(s.r.finish()).toEqual([{ send: 'echo one\r' }, { send: 'two\r' }]);
     // At a login question, the pasted answer is left out.
     const p = session('Password: ');
     p.r.key('pw\r', { screenBefore: 'Password: ', fullscreen: false, loginPrompt: true, sent: 'pw\r', typed: '' });
-    expect(p.r.steps).toEqual([{ send: ASK_STEP }]);
+    expect(p.r.finish()).toEqual([{ send: ASK_STEP }]);
+  });
+
+  it('keeps a pasted line only once the screen has shown it', () => {
+    const s = session('Token: ');
+    const at = { screenBefore: 'Token: ', fullscreen: false, loginPrompt: false, typed: '' };
+    s.r.key('tok-4711\r', { ...at, sent: 'tok-4711\r' });
+    s.r.output('\r\nwelcome\r\n$ ');
+    expect(JSON.stringify(s.r.finish())).not.toContain('tok-4711');
+    expect(s.r.finish()).toEqual([{ send: ASK_STEP }]);
+    expect(s.r.leftOut).toBe(1);
+  });
+
+  it('knows a pasted line in its echo, coloured, wrapped and in pieces', () => {
+    const s = session('$ ');
+    s.r.key('ls -la /srv\rwhoami\r', { screenBefore: '$ ', fullscreen: false, loginPrompt: false, sent: 'x', typed: '' });
+    s.r.output('\x1b[32mls\x1b[0m -la /s');
+    s.r.output(' \rrv\r\nfiles\r\n$ whoami\r\nme\r\n');
+    expect(s.r.finish()).toEqual([{ send: 'ls -la /srv\r' }, { send: 'whoami\r' }]);
+    expect(s.r.leftOut).toBe(0);
+  });
+
+  it('a second pasted line that is not shown is left out alone', () => {
+    const s = session('$ ');
+    s.r.key('login\rhunter2\r', { screenBefore: '$ ', fullscreen: false, loginPrompt: false, sent: 'x', typed: '' });
+    s.r.output('login\r\nToken: ');
+    expect(s.r.finish()).toEqual([{ send: 'login\r' }, { send: ASK_STEP }]);
   });
 
   it('pauses in a full-screen program', () => {

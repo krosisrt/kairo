@@ -449,7 +449,7 @@ export function copyText(t: TableData, rows: number[], cols: number[], format: C
   const value = (v: string, c: number) => {
     const n = cellValue(v, t.kinds[c] === 'number' ? 'number' : 'text');
     // A number JSON would write differently (too long to hold exactly) stays text.
-    return !Number.isNaN(n) && (Number.isSafeInteger(n) || v.includes('.')) ? n : v === '' ? null : v;
+    return !Number.isNaN(n) && (Number.isSafeInteger(n) || (v.includes('.') && v.replace(/\D/g, '').length <= 15)) ? n : v === '' ? null : v;
   };
   return JSON.stringify(body.map((r) => Object.fromEntries(r.map((v, k) => [keys[k], value(v, cols[k])]))), null, 2) + '\n';
 }

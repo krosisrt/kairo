@@ -110,6 +110,28 @@ pub fn suits(name: &str, kind: Kind) -> bool {
     !(kind == Kind::Password && name.starts_with(KEY_PREFIX))
 }
 
+/// The kept secret that answers this prompt of the host's own; None when there is none. A host names
+/// one secret (`login_secret`); its key's passphrase can be kept beside a password, under the name
+/// Kairo gives it.
+pub fn kept_as(alias: &str, named: Option<&str>, kind: Kind, kept: impl Fn(&str) -> bool) -> Option<String> {
+    if kind == Kind::Passphrase && !named.is_some_and(|n| n.starts_with(KEY_PREFIX)) {
+        let own = secret_name(alias, kind);
+        if kept(&own) {
+            return Some(own);
+        }
+    }
+    named.filter(|n| suits(n, kind)).map(str::to_string)
+}
+
+/// The name to remember an answer under. A passphrase never takes the place of what the host names
+/// (its password, or one that several hosts share).
+pub fn remember_as(alias: &str, named: Option<&str>, kind: Kind) -> String {
+    match named {
+        Some(n) if kind != Kind::Passphrase || n.starts_with(KEY_PREFIX) => n.to_string(),
+        _ => secret_name(alias, kind),
+    }
+}
+
 /// The rule (DESIGN §8): a password or passphrase prompt is answered from the keychain once per
 /// connection when the host has a stored secret for it (`has_secret`: with [`is_the_hosts`] and
 /// [`suits`]; `used`: it was sent already, so a second prompt means it was wrong); host keys,
@@ -237,6 +259,24 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
+
+    /// Fault 62: a passphrase took the place of the password kept for the host.
+    #[test]
+    fn a_passphrase_is_kept_beside_the_password() {
+        let none = |_: &str| false;
+        let with_key = |n: &str| n == "key-web1";
+        assert_eq!(remember_as("web1", Some("login-web1"), Kind::Passphrase), "key-web1");
+        assert_eq!(remember_as("web1", Some("shared"), Kind::Passphrase), "key-web1");
+        assert_eq!(remember_as("web1", Some("key-other"), Kind::Passphrase), "key-other");
+        assert_eq!(remember_as("web1", Some("shared"), Kind::Password), "shared");
+        assert_eq!(remember_as("web1", None, Kind::Password), "login-web1");
+        assert_eq!(kept_as("web1", Some("login-web1"), Kind::Passphrase, with_key).as_deref(), Some("key-web1"));
+        assert_eq!(kept_as("web1", Some("login-web1"), Kind::Password, with_key).as_deref(), Some("login-web1"));
+        // One remembered before there were two names may be a passphrase.
+        assert_eq!(kept_as("web1", Some("login-web1"), Kind::Passphrase, none).as_deref(), Some("login-web1"));
+        assert_eq!(kept_as("web1", Some("key-web1"), Kind::Password, with_key), None);
+        assert_eq!(kept_as("web1", None, Kind::Password, none), None);
+    }
 
     #[test]
     fn prompts_are_classified() {

@@ -97,6 +97,7 @@ const SETTINGS_SHARE: &[&str] = &[
     "secret_set",
     "secret_exists",
     "secret_delete",
+    "secrets_names",
 ];
 
 /// All of the sessions half, for the main windows only but for the settings window's share: the

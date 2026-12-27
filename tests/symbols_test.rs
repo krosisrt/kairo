@@ -323,6 +323,23 @@ fn references_span_files_of_one_language_family() {
 }
 
 #[test]
+fn scripts_without_an_ending_count_by_their_first_line() {
+    let (_d, dir) = root();
+    write(&dir.join("deploy"), "#!/usr/bin/env python3\ndef fetch_user(id):\n    return id\n");
+    write(&dir.join("notes"), "fetch_user in prose\n");
+    write(&dir.join("run.py"), "fetch_user(1)\n");
+    let (_db, mut conn) = test_db();
+    let cfg = IndexConfig { index_extensionless: true, ..code_config() };
+    indexer::index_folder(&mut conn, &dir, &cfg).unwrap();
+    let from = dir.join("run.py").to_string_lossy().to_string();
+    let names = |paths: Vec<String>| paths.iter().map(|p| Path::new(p).file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>();
+    let defs = symbols::find_definitions(&conn, "fetch_user", &from, None).unwrap();
+    assert_eq!(names(defs.into_iter().map(|d| d.path).collect()), ["deploy"]);
+    let refs = symbols::find_references(&conn, "fetch_user", &from, None, &|| false).unwrap();
+    assert_eq!(names(refs.files.into_iter().map(|f| f.path).collect()), ["deploy", "run.py"]);
+}
+
+#[test]
 fn workspace_symbols_rank_whole_names_then_prefixes() {
     let (_d, dir) = root();
     write(

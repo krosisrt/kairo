@@ -332,6 +332,29 @@ fn shown_hidden_files_include_ignored_env_files_but_not_their_text() {
 }
 
 #[test]
+fn the_text_of_an_env_file_with_a_name_is_not_kept_and_goes_if_it_was() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "prod.env", "API_TOKEN=hunter2secret");
+    let mut cfg = default_cfg();
+    cfg.allowed_extensions.push("env".into());
+    let (_db_file, mut conn) = test_db();
+    let hits = |conn: &rusqlite::Connection| -> u64 { conn.query_row("SELECT COUNT(*) FROM file_index WHERE file_index MATCH 'hunter2secret'", [], |r| r.get(0)).unwrap() };
+    indexer::index_folder(&mut conn, dir.path(), &cfg).unwrap();
+    assert_eq!(indexed(&conn, dir.path()), vec!["prod.env"]);
+    assert_eq!(hits(&conn), 0);
+
+    // As an older Kairo left it: a note, with its text. The next scan takes the text out, though the file is the same.
+    let id: i64 = conn.query_row("SELECT id FROM files", [], |r| r.get(0)).unwrap();
+    conn.execute("UPDATE files SET file_kind = 'note'", []).unwrap();
+    conn.execute("INSERT INTO file_index (rowid, content) VALUES (?1, 'API_TOKEN=hunter2secret')", [id]).unwrap();
+    assert_eq!(hits(&conn), 1);
+    indexer::index_folder(&mut conn, dir.path(), &cfg).unwrap();
+    assert_eq!(hits(&conn), 0);
+    let kind: String = conn.query_row("SELECT file_kind FROM files", [], |r| r.get(0)).unwrap();
+    assert_eq!(kind, "secret");
+}
+
+#[test]
 fn a_watcher_change_to_an_ignored_env_file_is_picked_up() {
     let dir = hidden_tree();
     let cfg = IndexConfig { show_hidden: true, ..IndexConfig::default() };

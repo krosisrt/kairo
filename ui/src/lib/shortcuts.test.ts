@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SHORTCUTS, answers, appTakes, keyCaps, keysAt, keysOf, label, parts, pressed, shortcut, withKey, type Os, type Place } from './shortcuts';
+import { SHORTCUTS, answers, appTakes, helpKeys, keyCaps, keysAt, keysOf, label, parts, pressed, shortcut, withKey, type Os, type Place } from './shortcuts';
 
 const press = (code: string, mods = '', key?: string) => ({
   code, key, ctrlKey: mods.includes('c'), shiftKey: mods.includes('s'), altKey: mods.includes('a'), metaKey: mods.includes('m'),
@@ -8,6 +8,15 @@ const PLACES = ['app', 'editor', 'terminal'] as const;
 /** The system answers copy and paste in a terminal on a Mac, as it does elsewhere: listed twice, for the label. */
 const all = (os: Os, at: Place) => SHORTCUTS.filter((s) => s.where !== 'terminal' || answers(s, os) !== 'system').flatMap((s) => keysAt(s, os, at).map((k) => [k, s.id] as const));
 
+describe('Help Here in a terminal', () => {
+  it('has its function keys only: the others are the shell’s', () => {
+    expect(helpKeys('mac', {})).toEqual(['F1']);
+    expect(helpKeys('linux', { helpHere: { keys: ['Ctrl+H', 'F3'] } })).toEqual(['F3']);
+    // To the list a terminal keeps F1: a full-screen program has it.
+    expect(appTakes(press('F1'), 'mac', 'terminal')).toBeNull();
+  });
+});
+
 describe('the shortcut list', () => {
   it('names every item once, with keys the matcher knows', () => {
     expect(new Set(SHORTCUTS.map((s) => s.id)).size).toBe(SHORTCUTS.length);
@@ -15,8 +24,8 @@ describe('the shortcut list', () => {
       const { mods, key } = parts(k);
       expect(mods.every((m) => ['Ctrl', 'Alt', 'Cmd', 'Shift'].includes(m)), k).toBe(true);
       expect(/^([A-Z0-9]|[,./\\[\]=_+-]|F\d+|Enter|Space|Tab|Arrow(Left|Right|Up|Down))$/.test(key), k).toBe(true);
-      // Only what 1.3.0 had on the Super key alone.
-      expect(os === 'linux' && mods.includes('Cmd') && !s.id.startsWith('zoom'), k).toBe(false);
+      // The desktop has the Super key.
+      expect(os === 'linux' && mods.includes('Cmd'), k).toBe(false);
     }
   });
 
@@ -48,9 +57,14 @@ describe('shortcut', () => {
     ['search', 'KeyK', 'm', 'k', 'searchField'], ['search', 'Slash', 'm', '/', 'searchField'], ['search', 'KeyN', 'ma', 'Dead', 'toggleNames'],
   ] as const)('%s: %s with [%s] is %s', (by, code, mods, key, id) => expect(shortcut(press(code, mods, key), 'mac', by)).toBe(id));
 
-  it('zooms with the Super key on Linux, as in 1.3.0', () => {
-    expect(shortcut(press('Equal', 'm', '='), 'linux', 'panel')).toBe('zoomIn');
-    expect(shortcut(press('Digit0', 'm', '0'), 'linux', 'panel')).toBe('zoomReset');
+  it('zooms with Ctrl on Linux, and goes back and forward with Alt and an arrow', () => {
+    for (const [code, mods, key, id] of [['Equal', 'c', '=', 'zoomIn'], ['Equal', 'cs', '+', 'zoomIn'], ['Minus', 'c', '-', 'zoomOut'], ['Minus', 'cs', '_', 'zoomOut'], ['Digit0', 'c', '0', 'zoomReset']])
+      expect(shortcut(press(code, mods, key), 'linux', 'panel', 'editor'), key).toBe(id);
+    expect(shortcut(press('Equal', 'm', '='), 'linux', 'panel')).toBeNull();
+    for (const at of ['app', 'editor'] as const) {
+      expect(shortcut(press('ArrowLeft', 'a'), 'linux', 'menu', at)).toBe('back');
+      expect(shortcut(press('ArrowRight', 'a'), 'linux', 'menu', at)).toBe('forward');
+    }
   });
 
   it('is answered by one listener', () => {
@@ -87,6 +101,8 @@ describe('in a terminal', () => {
     for (let n = 1; n <= 12; n++) for (const mods of ['', 's']) for (const takes of [linux, mac]) expect(takes(`F${n}`, mods), `F${n}`).toBeNull();
     for (const code of ['Backslash', 'Minus', 'Digit3', 'Digit4', 'Slash']) expect(linux(code, 'c'), code).toBeNull();
     expect(linux('Digit1', 'a', '1')).toBeNull();
+    for (const code of ['ArrowLeft', 'ArrowRight']) expect(linux(code, 'a'), code).toBeNull();
+    for (const code of ['Equal', 'Digit0']) expect(linux(code, 'c'), code).toBeNull();
     expect(linux('Enter', 'c')).toBeNull();
   });
 
@@ -122,6 +138,6 @@ describe('labels', () => {
     expect(label('closeTab', 'linux', 'terminal')).toBe('Ctrl+Shift+W');
     expect(keyCaps('Cmd+Shift+S', 'mac')).toEqual(['⌘', '⇧', 'S']);
     expect(withKey('Save', 'save', 'linux')).toBe('Save (Ctrl+S)');
-    expect(withKey('Zoom in', 'zoomIn', 'linux')).toBe('Zoom in (Super++)');
+    expect(withKey('Zoom in', 'zoomIn', 'linux')).toBe('Zoom in (Ctrl++)');
   });
 });

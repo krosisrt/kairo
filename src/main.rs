@@ -375,49 +375,45 @@ fn handle_config(action: ConfigAction, current: &config::AppConfig) -> Result<()
         }
 
         ConfigAction::Set { key, value } => {
-            let mut cfg = config::AppConfig::load()?;
-            match key.as_str() {
-                "log_threshold_mb" => {
-                    let v: u64 = value.parse().map_err(|_| anyhow::anyhow!("Value must be an integer (MB)"))?;
-                    cfg.log_threshold_mb = v;
-                    oculus::say!("log_threshold_mb = {}", v);
-                }
-                "stream_tail_mb" => {
-                    let v: u64 = value.parse().map_err(|_| anyhow::anyhow!("Value must be an integer (MB)"))?;
-                    cfg.stream_tail_mb = v;
-                    oculus::say!("stream_tail_mb = {}", v);
-                }
-                _ => {
-                    anyhow::bail!(
-                        "Unknown key {:?}. Valid keys: log_threshold_mb, stream_tail_mb",
-                        key
-                    );
-                }
-            }
-            cfg.save()?;
+            let v: u64 = match key.as_str() {
+                "log_threshold_mb" | "stream_tail_mb" => value.parse().map_err(|_| anyhow::anyhow!("Value must be an integer (MB)"))?,
+                _ => anyhow::bail!("Unknown key {:?}. Valid keys: log_threshold_mb, stream_tail_mb", key),
+            };
+            config::AppConfig::change(|cfg| {
+                *(if key == "log_threshold_mb" { &mut cfg.log_threshold_mb } else { &mut cfg.stream_tail_mb }) = v;
+                Ok(())
+            })?;
+            oculus::say!("{key} = {v}");
             oculus::say!("Saved to {}", cfg_path.display());
         }
 
         ConfigAction::IgnoreAdd { pattern } => {
             oculus::exclude::check(&pattern).map_err(|e| anyhow::anyhow!("{pattern:?}: {e}"))?;
-            let mut cfg = config::AppConfig::load()?;
-            if cfg.ignore_patterns.contains(&pattern) {
+            let mut there = false;
+            config::AppConfig::change(|cfg| {
+                there = cfg.ignore_patterns.contains(&pattern);
+                if !there {
+                    cfg.ignore_patterns.push(pattern.clone());
+                }
+                Ok(())
+            })?;
+            if there {
                 oculus::say!("Pattern {:?} is already in the ignore list.", pattern);
             } else {
-                cfg.ignore_patterns.push(pattern.clone());
-                cfg.save()?;
                 oculus::say!("Added {:?} to ignore patterns.", pattern);
             }
         }
 
         ConfigAction::IgnoreRemove { pattern } => {
-            let mut cfg = config::AppConfig::load()?;
-            let before = cfg.ignore_patterns.len();
-            cfg.ignore_patterns.retain(|p| p != &pattern);
-            if cfg.ignore_patterns.len() == before {
+            let mut there = false;
+            config::AppConfig::change(|cfg| {
+                there = cfg.ignore_patterns.contains(&pattern);
+                cfg.ignore_patterns.retain(|p| p != &pattern);
+                Ok(())
+            })?;
+            if !there {
                 oculus::say!("Pattern {:?} was not in the ignore list.", pattern);
             } else {
-                cfg.save()?;
                 oculus::say!("Removed {:?} from ignore patterns.", pattern);
             }
         }

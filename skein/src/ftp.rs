@@ -7,6 +7,7 @@
 //! - One connection browses, behind a lock. Each upload or download opens a connection of its own
 //!   for as long as it runs: FTP moves one file at a time on a connection, and the list must
 //!   answer meanwhile.
+//! - A file comes under its name only when it is whole, as over SFTP ([`crate::sftp`]).
 //! - Transfers are binary (`TYPE I`): no line ending is ever changed.
 //! - FTPS uses rustls with the ring provider and Skein's own certificate check. A certificate is
 //!   accepted when the system's authorities vouch for it for this host, or when it is the one the
@@ -15,7 +16,7 @@
 //! - Plain FTP sends the password and the files in clear. It is offered (owner, 2026-12-15); the
 //!   app says so where it is chosen.
 
-use crate::sftp::{base_name, join, local_target, numbered, other, sort, Entry, Exists, Failure};
+use crate::sftp::{base_name, half_written, join, left_behind, local_target, maybe_aside, numbered, other, remote_part, sort, Entry, Exists, Failure, Landing, Taken};
 use crate::tls::Refused;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -286,6 +287,24 @@ fn refused(e: &FtpError) -> bool {
     matches!(e, FtpError::UnexpectedResponse(r) if r.status.code() >= 400 && r.status.code() != 421)
 }
 
+/// The server said that nothing is there. 550 is its one word for that and for "you may not": only
+/// the text tells them apart.
+fn absent(e: &FtpError) -> bool {
+    let FtpError::UnexpectedResponse(r) = e else { return false };
+    let text = said(r).to_ascii_lowercase();
+    r.status.code() == 550 && !["denied", "permission", "not allowed", "not permitted", "access"].iter().any(|w| text.contains(w))
+}
+
+/// The server does not know this command (rather than: not this file).
+fn unknown(e: &FtpError) -> bool {
+    matches!(e, FtpError::UnexpectedResponse(r) if [500, 502, 504].contains(&r.status.code()))
+}
+
+/// The server does not take a file of this name here (rather than: no space, not now).
+fn not_here(e: &FtpError) -> bool {
+    matches!(e, FtpError::UnexpectedResponse(r) if (500..600).contains(&r.status.code()) && r.status.code() != 552)
+}
+
 fn timed_out(what: &str) -> FtpError {
     FtpError::ConnectionError(std::io::Error::new(ErrorKind::TimedOut, what.to_string()))
 }
@@ -394,6 +413,28 @@ fn entries(lines: &[String], mlsd: bool) -> Vec<Entry> {
         .collect()
 }
 
+/// A listed file, and whose it is (`owner group`) when the server says.
+struct Row {
+    e: Entry,
+    owner: Option<String>,
+}
+
+/// A listing's lines as [`Row`]s.
+fn rows(lines: &[String], mlsd: bool) -> Vec<Row> {
+    let owner = |l: &str| {
+        if mlsd {
+            let (facts, _) = l.split_once("; ")?;
+            let fact = |names: [&str; 2]| facts.split(';').filter_map(|f| f.split_once('=')).find(|(k, _)| names.iter().any(|n| k.trim().eq_ignore_ascii_case(n))).map(|(_, v)| v);
+            let user = fact(["unix.owner", "unix.uid"])?;
+            return Some(format!("{user} {}", fact(["unix.group", "unix.gid"]).unwrap_or_default()));
+        }
+        // `-rw-r--r-- 1 owner group …`; a Windows server's line begins with a date.
+        let mut words = l.starts_with(['-', 'l', 'd']).then(|| l.split_whitespace().skip(2))?;
+        Some(format!("{} {}", words.next()?, words.next()?))
+    };
+    lines.iter().filter_map(|l| if mlsd { from_mlsd(l) } else { from_list(l) }.map(|e| Row { e, owner: owner(l) })).collect()
+}
+
 /// A path's folder and last part (`/a/b` → `/a`, `b`).
 fn parent_and_name(path: &str) -> (&str, &str) {
     let path = path.trim_end_matches('/');
@@ -435,6 +476,8 @@ struct Conn {
     feats: Feats,
     /// Why the connection cannot be used any more; None while it stands.
     ended: Arc<Mutex<Option<String>>>,
+    /// An upload's file that is not under its name yet: what is left to remove if the connection ends.
+    part: Option<String>,
 }
 
 /// The TCP connection to `host`: each of its addresses in turn.
@@ -519,7 +562,7 @@ async fn open(p: &FtpParams, password: &str, pin: Option<&str>, no_mlst: bool) -
     if p.passive && (feats.epsv || server.is_ipv6()) {
         s.set_mode(Mode::ExtendedPassive);
     }
-    Ok(Conn { s, feats, ended: Arc::new(Mutex::new(None)) })
+    Ok(Conn { s, feats, ended: Arc::new(Mutex::new(None)), part: None })
 }
 
 /// The server refused `AUTH TLS`: it offers no FTPS.
@@ -608,7 +651,8 @@ impl Conn {
                         _ => Kind::File(size.unwrap_or(0)),
                     }));
                 }
-                Err(e) if refused(&e) => return Ok(None),
+                Err(e) if absent(&e) => return Ok(None),
+                Err(e) if refused(&e) => {}
                 Err(e) => return Err(fail(e)),
             }
         }
@@ -620,11 +664,80 @@ impl Conn {
         match on!(self, REQUEST_SECS, size(path)) {
             Ok(n) => return Ok(Some(Kind::File(n as u64))),
             Err(e) if !refused(&e) => return Err(fail(e)),
-            Err(_) if self.feats.size => return Ok(None),
+            Err(e) if self.feats.size && absent(&e) => return Ok(None),
             Err(_) => {}
         }
+        // A list that fails has not said that nothing is there.
+        Ok(self.listed(path).await?.map(|r| if r.e.dir { Kind::Dir } else { Kind::File(r.e.size) }))
+    }
+
+    /// The entry of `path` in its folder's list: the link itself, its mode.
+    /// `dir`'s files. `hidden`: with those that a LIST leaves out by itself, where the server knows
+    /// `-a` (MLSD leaves none out).
+    async fn rows(&mut self, dir: &str, hidden: bool) -> Result<Vec<Row>, Failure> {
+        on!(self, REQUEST_SECS, cwd(dir)).map_err(fail)?;
+        let mlsd = self.feats.mlst;
+        let lines = if mlsd { on!(self, LIST_SECS, mlsd(None)) } else { on!(self, LIST_SECS, list(hidden.then_some("-a"))) }.map_err(fail)?;
+        Ok(rows(&lines, mlsd))
+    }
+
+    async fn listed(&mut self, path: &str) -> Result<Option<Row>, Failure> {
         let (dir, name) = parent_and_name(path);
-        Ok(self.list_raw(dir).await.ok().and_then(|l| l.into_iter().find(|e| e.name == name)).map(|e| if e.dir { Kind::Dir } else { Kind::File(e.size) }))
+        if !self.feats.mlst {
+            match self.rows(dir, true).await {
+                Ok(all) => {
+                    if let Some(r) = all.into_iter().find(|r| r.e.name == name) {
+                        return Ok(Some(r));
+                    }
+                }
+                Err(e) if self.gone().is_some() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(self.rows(dir, false).await?.into_iter().find(|r| r.e.name == name))
+    }
+
+    /// How a file to replace is listed; None also when its folder may not be listed.
+    async fn row(&mut self, path: &str, can: &mut Can) -> Result<Option<(Entry, Option<String>)>, Failure> {
+        let (dir, name) = parent_and_name(path);
+        if can.folder.as_ref().is_none_or(|(d, _)| d != dir) {
+            let mut all = Vec::new();
+            for hidden in [true, false] {
+                if all.is_empty() {
+                    all = match self.rows(dir, hidden).await {
+                        Err(e) if self.gone().is_some() => return Err(e),
+                        r => r.unwrap_or_default(),
+                    };
+                }
+            }
+            can.folder = Some((dir.to_string(), all));
+        }
+        let known = can.folder.as_ref().and_then(|(_, all)| all.iter().find(|r| r.e.name == name));
+        if let Some(r) = known {
+            return Ok(Some((r.e.clone(), r.owner.clone())));
+        }
+        match self.listed(path).await {
+            Err(e) if self.gone().is_some() => Err(e),
+            r => Ok(r.ok().flatten().map(|r| (r.e, r.owner))),
+        }
+    }
+
+    /// Whether the server would let us write this file: nothing is added to it. Its folder alone
+    /// may let a new file take its place. True where the server cannot say.
+    async fn writable(&mut self, path: &str) -> Result<bool, Failure> {
+        let r = match on!(self, REQUEST_SECS, append_with_stream(path)) {
+            Ok(nothing) => match tokio::time::timeout(Duration::from_secs(REQUEST_SECS), nothing.finish()).await {
+                Ok(r) => r,
+                Err(_) => Err(self.timed_out()),
+            },
+            Err(e) => Err(e),
+        };
+        match r {
+            Ok(()) => Ok(true),
+            // "No space" or "not now" is an error: the old file is not to be written over then.
+            Err(e) if not_here(&e) => Ok(unknown(&e)),
+            Err(e) => Err(fail(e)),
+        }
     }
 
     async fn exists(&mut self, path: &str) -> Result<bool, Failure> {
@@ -710,11 +823,11 @@ impl Conn {
         Ok(total)
     }
 
-    /// Uploads a local file or folder to the remote path `target` (chosen already).
-    async fn upload(&mut self, local: &Path, target: &str, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<(), Failure> {
+    /// Uploads a local file or folder to the remote path `target` (chosen already). Returns where it is.
+    async fn upload(&mut self, local: &Path, target: &str, taken: Taken, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<String, Failure> {
+        let mut can = Can::default();
         if !local.is_dir() {
-            self.put(local, target, 0, progress, stop).await?;
-            return Ok(());
+            return self.put(local, target, taken, &mut can, 0, progress, stop).await.map(|(_, at)| at);
         }
         if !self.exists(target).await? {
             on!(self, REQUEST_SECS, mkdir(target)).map_err(fail)?;
@@ -733,28 +846,201 @@ impl Conn {
                     }
                     stack.push((p, q));
                 } else if t.is_file() {
-                    sent += self.put(&p, &q, sent, progress, stop).await?;
+                    sent += self.put(&p, &q, taken, &mut can, sent, progress, stop).await?.0;
                 }
             }
         }
-        Ok(())
+        Ok(target.to_string())
     }
 
-    /// Sends one file in chunks. Stopped, the part the server got is deleted.
-    async fn put(&mut self, from: &Path, to: &str, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<u64, Failure> {
+    /// Sends one file to `to`: beside it, then in its place, as over SFTP. Returns its bytes and
+    /// where it is. Written straight are what a link leads to (FTP does not say where that is), a
+    /// file nobody may write (the server says no, as ever), and a place that takes no other name,
+    /// no rename, or not the old one's mode.
+    #[allow(clippy::too_many_arguments)]
+    async fn put(&mut self, from: &Path, to: &str, taken: Taken, can: &mut Can, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<(u64, String), Failure> {
         let mut src = tokio::fs::File::open(from).await.map_err(other)?;
-        let mut dst = on!(self, REQUEST_SECS, put_with_stream(to)).map_err(fail)?;
+        let name = base_name(to).to_string();
+        let old = if taken == Taken::Replace { self.stat(to).await? } else { None };
+        if matches!(old, Some(Kind::Dir)) {
+            return Err(other(format!("{name} is a folder on the host")));
+        }
+        let row = if old.is_some() { self.row(to, can).await? } else { None };
+        // One that is not listed, a link, or one that may not be written: as the server does it.
+        let straight = match &row {
+            Some((e, _)) => e.link || e.mode.is_some_and(|m| m & 0o222 == 0) || !self.writable(to).await?,
+            None => old.is_some(),
+        };
+        let mode = row.as_ref().and_then(|(e, _)| e.mode).map(|m| m & 0o7777);
+        let part = if straight { None } else { self.place_beside(to, row.as_ref().map(|(_, o)| (mode, o.as_deref())), can).await? };
+        let mut begun = false;
+        let Some(part) = part else {
+            return match self.send(&mut src, to, before, progress, stop, &mut begun).await {
+                Ok(n) => Ok((n, to.to_string())),
+                // Refused: what is there, if anything, is as it was.
+                Err(e) if !begun => Err(e),
+                Err(e) if old.is_some() => Err(half_written(&name, &e)),
+                Err(e) => {
+                    let _ = on!(self, REQUEST_SECS, rm(to));
+                    Err(e)
+                }
+            };
+        };
+        self.part = Some(part.clone());
+        let done = match self.send(&mut src, &part, before, progress, stop, &mut begun).await {
+            Ok(n) => {
+                if let Some(m) = mode.filter(|_| can.chmod) {
+                    let _ = on!(self, REQUEST_SECS, site(format!("CHMOD {m:o} {part}")));
+                }
+                self.settle(&part, to, taken).await.map(|at| (n, at))
+            }
+            Err(e) => Err(e),
+        };
+        if done.is_ok() || on!(self, REQUEST_SECS, rm(part.as_str())).is_ok() {
+            self.part = None;
+        }
+        done
+    }
+
+    /// The name to send a file to first; None to write straight over `to`: the server takes no
+    /// other name or renames nothing, or a new file could not be given the owner or the mode of the
+    /// one it replaces (`old`: its mode and owner, as far as listed). Tried once for a folder.
+    async fn place_beside(&mut self, to: &str, old: Option<(Option<u32>, Option<&str>)>, can: &mut Can) -> Result<Option<String>, Failure> {
+        let (dir, _) = parent_and_name(to);
+        if can.place != dir {
+            *can = Can { place: dir.to_string(), folder: can.folder.take(), ..Can::default() };
+        }
+        if can.straight {
+            return Ok(None);
+        }
+        let part = remote_part(to);
+        if !can.rename || (old.is_some() && !can.looked) {
+            let first = remote_part(to);
+            match self.empty(&first).await {
+                Ok(()) => {}
+                Err(e) if not_here(&e) || (old.is_none() && refused(&e)) => {
+                    can.straight = not_here(&e);
+                    return Ok(None);
+                }
+                Err(e) => return Err(fail(e)),
+            }
+            self.part = Some(first.clone());
+            if let Err(e) = on!(self, REQUEST_SECS, rename(first.as_str(), part.as_str())) {
+                self.unmake(&first).await;
+                can.straight = refused(&e);
+                return if can.straight { Ok(None) } else { Err(fail(e)) };
+            }
+            self.part = Some(part.clone());
+            can.rename = true;
+            if let Some((mode, _)) = old {
+                let now = match self.listed(&part).await {
+                    Err(e) if self.gone().is_some() => return Err(e),
+                    r => r.ok().flatten(),
+                };
+                can.looked = true;
+                can.mode = now.as_ref().and_then(|r| r.e.mode).map(|m| m & 0o7777);
+                can.owner = now.and_then(|r| r.owner);
+                can.chmod = match mode {
+                    Some(m) => on!(self, REQUEST_SECS, site(format!("CHMOD {m:o} {part}"))).is_ok(),
+                    None => false,
+                };
+            }
+        }
+        if let Some((mode, owner)) = old {
+            let anothers = owner.is_some() && can.owner.as_deref() != owner;
+            let not_its_mode = mode.is_some() && !can.chmod && can.mode != mode;
+            if anothers || not_its_mode {
+                if self.part.is_some() {
+                    self.unmake(&part).await;
+                }
+                return Ok(None);
+            }
+            // One that fewer people may read than a new file here: it gets its mode while it is empty.
+            if let Some(m) = mode.filter(|m| self.part.is_none() && can.chmod && can.mode.is_none_or(|new| new & !m != 0)) {
+                match self.empty(&part).await {
+                    Ok(()) => self.part = Some(part.clone()),
+                    Err(e) if not_here(&e) => return Ok(None),
+                    Err(e) => return Err(fail(e)),
+                }
+                if let Err(e) = on!(self, REQUEST_SECS, site(format!("CHMOD {m:o} {part}"))) {
+                    self.unmake(&part).await;
+                    return if refused(&e) { Ok(None) } else { Err(fail(e)) };
+                }
+            }
+        }
+        Ok(Some(part))
+    }
+
+    /// Makes an empty file at `path`.
+    async fn empty(&mut self, path: &str) -> Result<(), FtpError> {
+        match on!(self, REQUEST_SECS, put_with_stream(path)) {
+            Ok(nothing) => match tokio::time::timeout(Duration::from_secs(REQUEST_SECS), nothing.finish()).await {
+                Ok(r) => r,
+                Err(_) => Err(self.timed_out()),
+            },
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Takes away a file that this upload made.
+    async fn unmake(&mut self, part: &str) {
+        if on!(self, REQUEST_SECS, rm(part)).is_ok() {
+            self.part = None;
+        }
+    }
+
+    /// The whole file gets its name. Returns where it is.
+    async fn settle(&mut self, part: &str, to: &str, taken: Taken) -> Result<String, Failure> {
+        let (dir, name) = parent_and_name(to);
+        let mut at = to.to_string();
+        if taken != Taken::Replace && self.exists(to).await? {
+            if taken == Taken::Refuse {
+                return Err(Failure::Exists(name.into()));
+            }
+            at = self.target(dir, name, Exists::Keep).await?.ok_or_else(|| Failure::Exists(name.into()))?;
+        }
+        // Most servers replace what is there, in one step.
+        let Err(e) = on!(self, REQUEST_SECS, rename(part, at.as_str())) else { return Ok(at) };
+        if taken != Taken::Replace || !refused(&e) || !self.exists(to).await? {
+            return Err(fail(e));
+        }
+        // The old one steps aside, and comes back if the new one does not take its place.
+        let aside = remote_part(to);
+        on!(self, REQUEST_SECS, rename(to, aside.as_str())).map_err(|e| if refused(&e) { fail(e) } else { maybe_aside(&fail(e), &aside) })?;
+        if let Err(e) = on!(self, REQUEST_SECS, rename(part, to)) {
+            return Err(match on!(self, REQUEST_SECS, rename(aside.as_str(), to)) {
+                Ok(()) => fail(e),
+                Err(_) => other(format!("{}; the file that was there is now called {}", words(&e), base_name(&aside))),
+            });
+        }
+        let _ = on!(self, REQUEST_SECS, rm(aside.as_str()));
+        Ok(at)
+    }
+
+    /// The bytes of one file, in chunks, to exactly `to`.
+    async fn send(&mut self, src: &mut tokio::fs::File, to: &str, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool, begun: &mut bool) -> Result<u64, Failure> {
+        let mut dst = on!(self, REQUEST_SECS, put_with_stream(to)).map_err(|e| {
+            // Some servers empty the file before the data connection stands.
+            *begun = !not_here(&e);
+            fail(e)
+        })?;
+        *begun = true;
         let wait = Duration::from_secs(REQUEST_SECS);
         let mut buf = vec![0u8; CHUNK];
         let mut n = 0u64;
         loop {
             if stop.load(Ordering::Relaxed) {
-                // The server keeps what it got once the data connection closes: then it goes.
+                // The server keeps what it got once the data connection closes.
                 let _ = tokio::time::timeout(wait, dst.finish()).await;
-                let _ = on!(self, REQUEST_SECS, rm(to));
                 return Err(Failure::Stopped);
             }
-            let k = src.read(&mut buf).await.map_err(other)?;
+            let k = match src.read(&mut buf).await {
+                Ok(k) => k,
+                Err(e) => {
+                    let _ = tokio::time::timeout(wait, dst.finish()).await;
+                    return Err(other(e));
+                }
+            };
             if k == 0 {
                 break;
             }
@@ -779,11 +1065,12 @@ impl Conn {
         Ok(n)
     }
 
-    /// Downloads a remote file or folder to the local path `target` (chosen already).
-    async fn download(&mut self, remote: &str, target: &Path, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<(), Failure> {
+    /// Downloads a remote file or folder to the local path `target` (chosen already). Returns where
+    /// it is.
+    async fn download(&mut self, remote: &str, target: &Path, over: bool, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<PathBuf, Failure> {
         match self.stat(remote).await? {
             None => Err(other(format!("{remote}: no such file or folder"))),
-            Some(Kind::File(_)) => self.get(remote, target, 0, progress, stop).await.map(|_| ()),
+            Some(Kind::File(_)) => self.get(remote, target, over, 0, progress, stop).await.map(|(_, at)| at),
             Some(Kind::Dir) => {
                 std::fs::create_dir_all(target).map_err(other)?;
                 let mut got = 0u64;
@@ -800,26 +1087,25 @@ impl Conn {
                             std::fs::create_dir_all(&q).map_err(other)?;
                             stack.push((p, q));
                         } else if !e.link {
-                            got += self.get(&p, &q, got, progress, stop).await?;
+                            got += self.get(&p, &q, over, got, progress, stop).await?.0;
                         }
                     }
                 }
-                Ok(())
+                Ok(target.to_path_buf())
             }
         }
     }
 
-    /// Receives one file in chunks. Stopped, the local part is deleted.
-    async fn get(&mut self, from: &str, to: &Path, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<u64, Failure> {
+    /// Receives one file in chunks, beside its place until it is whole. Returns its bytes and where it is.
+    #[allow(clippy::too_many_arguments)]
+    async fn get(&mut self, from: &str, to: &Path, over: bool, before: u64, progress: &(dyn Fn(u64) + Sync), stop: &AtomicBool) -> Result<(u64, PathBuf), Failure> {
         let mut src = on!(self, REQUEST_SECS, retr_as_stream(from)).map_err(fail)?;
-        let mut dst = tokio::fs::File::create(to).await.map_err(other)?;
+        let mut dst = Landing::open(to).await?;
         let wait = Duration::from_secs(REQUEST_SECS);
         let mut buf = vec![0u8; CHUNK];
         let mut n = 0u64;
         loop {
             if stop.load(Ordering::Relaxed) {
-                drop(dst);
-                let _ = std::fs::remove_file(to);
                 // Closing the data connection ends the transfer; the connection is left after.
                 drop(src);
                 return Err(Failure::Stopped);
@@ -831,7 +1117,7 @@ impl Conn {
             if k == 0 {
                 break;
             }
-            dst.write_all(&buf[..k]).await.map_err(other)?;
+            dst.file.write_all(&buf[..k]).await.map_err(other)?;
             n += k as u64;
             progress(before + n);
         }
@@ -839,9 +1125,27 @@ impl Conn {
             Ok(r) => r.map_err(fail)?,
             Err(_) => return Err(other("the server did not confirm the download")),
         }
-        dst.flush().await.map_err(other)?;
-        Ok(n)
+        Ok((n, dst.land(over).await?))
     }
+}
+
+/// What the server of an upload does, as far as it has shown.
+#[derive(Default)]
+struct Can {
+    /// The folder that the next six are about: another one may take other files.
+    place: String,
+    /// Nothing but straight over the file: no other name is taken here, or none is renamed.
+    straight: bool,
+    rename: bool,
+    /// A new file was looked at: the three below are known.
+    looked: bool,
+    /// `SITE CHMOD`.
+    chmod: bool,
+    /// Whose a new file is, and its mode, when the server says.
+    owner: Option<String>,
+    mode: Option<u32>,
+    /// The folder last read, as it was: one listing for all the files replaced in it.
+    folder: Option<(String, Vec<Row>)>,
 }
 
 // ----- The host -----
@@ -922,8 +1226,9 @@ impl Ftp {
         Ok(out)
     }
 
-    pub async fn exists(&self, path: &str) -> bool {
-        self.browse.lock().await.exists(path).await.unwrap_or(false)
+    /// Whether the name is taken. No answer is an error, never a no.
+    pub async fn exists(&self, path: &str) -> Result<bool, Failure> {
+        self.browse.lock().await.exists(path).await
     }
 
     pub async fn mkdir(&self, path: &str) -> Result<(), Failure> {
@@ -956,9 +1261,16 @@ impl Ftp {
         let target = self.browse.lock().await.target(dir, &name, exists).await?;
         let Some(target) = target else { return Ok(None) };
         let mut t = self.transfer().await?;
-        let done = t.upload(local, &target, progress, stop).await;
+        let mut done = t.upload(local, &target, exists.into(), progress, stop).await;
         t.quit().await;
-        done.map(|()| Some(target))
+        if let Some(part) = t.part.take() {
+            // Its connection ended before it could be removed there.
+            let mut c = self.browse.lock().await;
+            if on!(&mut c, REQUEST_SECS, rm(part.as_str())).is_err() {
+                done = done.map_err(|e| left_behind(e, &part));
+            }
+        }
+        done.map(Some)
     }
 
     /// Downloads a remote file or folder into the local folder `dir`, on a connection of its
@@ -971,9 +1283,9 @@ impl Ftp {
         }
         let Some(target) = local_target(dir, name, exists)? else { return Ok(None) };
         let mut t = self.transfer().await?;
-        let done = t.download(remote, &target, progress, stop).await;
+        let done = t.download(remote, &target, exists == Exists::Replace, progress, stop).await;
         t.quit().await;
-        done.map(|()| Some(target))
+        done.map(Some)
     }
 
     /// The total size of a remote file or folder, for a transfer's progress.
@@ -1108,6 +1420,26 @@ mod tests {
         assert_eq!(said(&Response::new(Status::NotLoggedIn, b"530\r\n".to_vec())), "the server answered 530");
         assert!(refused(&FtpError::UnexpectedResponse(r)));
         assert!(!refused(&FtpError::UnexpectedResponse(Response::new(Status::NotAvailable, b"421 Bye".to_vec()))));
+    }
+
+    #[test]
+    fn a_listing_says_whose_a_file_is() {
+        let of = |line: &str, mlsd| rows(&[line.to_string()], mlsd).pop().map(|r| (r.e.name, r.owner));
+        let some = |n: &str, o: &str| Some((n.to_string(), Some(o.to_string())));
+        assert_eq!(of("-rw-rw-r--   1 www-data web   120 Jan 31 09:15 index.php", false), some("index.php", "www-data web"));
+        assert_eq!(of("type=file;size=3;unix.mode=0640;unix.owner=33; .env", true), some(".env", "33 "));
+        assert_eq!(of("type=file;UNIX.uid=33;UNIX.gid=8; .env", true), some(".env", "33 8"));
+        assert_eq!(of("type=file;size=3; a; b", true), Some(("a; b".to_string(), None)));
+        assert_eq!(of("01-31-27  09:15AM                  120 index.htm", false), Some(("index.htm".to_string(), None)));
+    }
+
+    /// Fault 32, over FTP: "you may not" is not "nothing is there".
+    #[test]
+    fn a_refusal_is_not_an_absence() {
+        let said = |code: Status, text: &str| FtpError::UnexpectedResponse(Response::new(code, format!("{} {text}", code.code()).into_bytes()));
+        assert!(absent(&said(Status::FileUnavailable, "/a.txt: No such file or directory")) && absent(&said(Status::FileUnavailable, "Could not get file size.")));
+        assert!(!absent(&said(Status::FileUnavailable, "Permission denied.")) && !absent(&said(Status::BadCommand, "Unknown command")));
+        assert!(not_here(&said(Status::BadFilename, "Could not create file.")) && !not_here(&said(Status::ExceededStorage, "Quota exceeded")));
     }
 
     #[test]

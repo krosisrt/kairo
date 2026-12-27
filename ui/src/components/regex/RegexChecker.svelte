@@ -11,7 +11,7 @@
   import { checkers, sourceOf, testOn, type CheckerView } from '$lib/regexcheck/store.svelte';
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import {
-    FLAVOURS, copyAsCode, explain, flavourById, replaceStyleOf, translateReplacement, verdict,
+    FLAVOURS, clipText, copyAsCode, explain, flavourById, replaceStyleOf, translateReplacement, verdict,
     type Flags, type FlavourId,
   } from '$lib/regexcheck/flavours';
   import { matrix, runCheck, summarize, type FlavourResult } from '$lib/regexcheck/engine';
@@ -30,7 +30,7 @@
 
   const session = $derived(checkers.sessions[path]);
 
-  /** Longer texts are cut (the backend cuts at 2 MB too). */
+  /** Longer texts are cut, in bytes, as the backend would. */
   const MAX_TEXT = 2 * 1024 * 1024;
 
   const sourcePath = $derived(session ? sourceOf(session) : null);
@@ -46,8 +46,8 @@
   const fullText = $derived(
     !session ? '' : sourcePath ? documents.docs[sourcePath]?.text ?? '' : session.source.kind === 'text' ? session.text : '',
   );
-  const text = $derived(fullText.length > MAX_TEXT ? fullText.slice(0, MAX_TEXT) : fullText);
-  const cut = $derived(fullText.length > MAX_TEXT);
+  const text = $derived(clipText(fullText, MAX_TEXT));
+  const cut = $derived(text.length < fullText.length);
   const nameOf = (p: string) => p.split('/').pop() ?? p;
   const sourceName = $derived(sourcePath ? nameOf(sourcePath) : session?.source.kind === 'follow' ? 'the active tab' : 'typed text');
 
@@ -106,7 +106,7 @@
     const mine = ++seq;
     const t = setTimeout(async () => {
       running = true;
-      const out = await runCheck(req);
+      const out = await runCheck(req, (early) => { if (mine === seq) results = early; });
       if (mine === seq) {
         results = out;
         running = false;

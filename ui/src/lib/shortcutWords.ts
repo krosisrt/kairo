@@ -4,7 +4,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Record<string, string> }[]
     title: 'General',
     items: {
       newDocument: 'New document', newTerminal: 'New terminal', newWindow: 'New window', searchField: 'Search files and hosts', toggleNames: 'Search file names only',
-      findInFiles: 'Find in files', toggleSidebar: 'Toggle sidebar', showHidden: 'Show hidden files', refresh: 'Refresh index', settings: 'Settings',
+      findInFiles: 'Find in files', toggleSidebar: 'Toggle sidebar', showHidden: 'Show hidden files', refresh: 'Refresh index', settings: 'Settings', helpHere: 'Help for what is in front',
       fullscreen: 'Full screen', quit: 'Quit',
     },
   },

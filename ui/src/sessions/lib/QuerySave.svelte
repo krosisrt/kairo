@@ -9,7 +9,7 @@
   import type { Host } from './hosts.svelte';
   import { appHas } from './appKeys';
   import { keysFromEvent } from './macroEdit';
-  import { showKeys } from './macros';
+  import { showKeys, whyNotKeys } from './macros';
   import type { Platform } from './platform';
   import { keysTaken, scopeOf, scopes, type Engine, type Query, type Saved } from './queries';
 
@@ -66,7 +66,7 @@
     e.stopPropagation();
     const k = keysFromEvent(e);
     if (!k) return;
-    const taken = keysTaken(e, os);
+    const taken = keysTaken(e, os) || whyNotKeys(k);
     error = taken ? `${showKeys(k, os)}: ${taken}` : '';
     if (!taken) keys = k;
     recording = false;

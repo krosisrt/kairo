@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, loadSettings } from './settings';
+import { DEFAULT_SETTINGS, loadSettings, rulesFor } from './settings';
 import { defaultNotesColors } from './notesTheme';
 
 const KEY = 'oculus-settings';
@@ -116,5 +116,32 @@ describe('where Run Selection in Terminal runs', () => {
     expect(from({ runTerminal: 'kitty' })).toBe('kitty');
     expect(from({ runTerminal: 'kitty', runIn: 'terminal' })).toBe('terminal');
     expect(from({ runIn: 'xterm' })).toBe('app');
+  });
+});
+
+describe('settings that did nothing', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('a sidebar width is one the sidebar can have', () => {
+    stored({ sidebarMinWidth: 100, sidebarDefaultWidth: 700, sidebarMaxWidth: 800 });
+    const s = loadSettings();
+    expect([s.sidebarMinWidth, s.sidebarDefaultWidth, s.sidebarMaxWidth]).toEqual([180, 360, 360]);
+    stored({ sidebarMinWidth: 200, sidebarDefaultWidth: 240, sidebarMaxWidth: 300 });
+    const own = loadSettings();
+    expect([own.sidebarMinWidth, own.sidebarDefaultWidth, own.sidebarMaxWidth]).toEqual([200, 240, 300]);
+  });
+
+  it('a built-in highlight rule that was removed stays away; a new one still arrives', () => {
+    const all = DEFAULT_SETTINGS.globalHighlights;
+    stored({ globalHighlights: all.slice(2), removedHighlights: [all[0].id] });
+    const ids = loadSettings().globalHighlights.map((r) => r.id);
+    expect(ids).not.toContain(all[0].id);
+    expect(ids).toContain(all[1].id);
+  });
+
+  it('every group of rules for an ending counts', () => {
+    const rule = (id: string) => ({ id, name: id, regex: id, sample: '', color: '#112233', enabled: true });
+    const s = { ...DEFAULT_SETTINGS, globalHighlights: [{ ...rule('off'), enabled: false }], extensionHighlights: [{ extension: 'log', rules: [rule('a')] }, { extension: '.LOG', rules: [rule('b')] }, { extension: 'txt', rules: [rule('c')] }] };
+    expect(rulesFor(s, 'app.log').map((r) => r.id)).toEqual(['a', 'b']);
   });
 });

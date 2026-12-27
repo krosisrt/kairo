@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { conflicts, crumbs, expandHome, humanSize, join, nextSelection, osc7Path, parent, shellQuote, shortDate, titleCwd, visible, type Entry } from './files';
+import { conflicts, crumbs, deletes, expandHome, humanSize, join, nextSelection, osc7Path, parent, shellQuote, shortDate, titleCwd, visible, type Entry } from './files';
 
 const e = (name: string, dir = false): Entry => ({ name, dir, link: false, size: 0, modified: null, mode: null });
 
@@ -86,5 +86,16 @@ describe('the Files panel', () => {
     expect(conflicts(['/Users/me/a.txt', '/Users/me/dir/'], [e('a.txt'), e('dir', true), e('b')])).toEqual(['a.txt', 'dir']);
     expect(visible([e('.bashrc'), e('a')], false).map((x) => x.name)).toEqual(['a']);
     expect(visible([e('.bashrc'), e('a')], true)).toHaveLength(2);
+  });
+});
+
+describe('what a delete asks', () => {
+  const e = (name: string, dir = false, link = false) => ({ name, dir, link, size: 1, modified: null, mode: null }) as Entry;
+  it('names a folder with what is in it, and a link as a link', () => {
+    expect(deletes([e('a.txt')])).toBe('“a.txt”');
+    expect(deletes([e('src', true)])).toBe('the folder “src” and everything in it');
+    expect(deletes([e('current', true, true)])).toBe('the link “current” (what it leads to stays)');
+    expect(deletes([e('a'), e('src', true)])).toBe('2 items (folders with everything in them)');
+    expect(deletes([e('a'), e('current', true, true)])).toBe('2 items (of a link only the link)');
   });
 });

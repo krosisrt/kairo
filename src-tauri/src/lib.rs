@@ -12,6 +12,7 @@ mod opened;
 mod paths;
 mod place;
 mod schemes;
+mod shell_command;
 mod terminal;
 mod updates;
 mod windows;
@@ -136,7 +137,7 @@ pub fn run() {
             app.manage(skein_gui_lib::import::Import::new(place::skein()));
             skein_gui_lib::manage(
                 app.handle(),
-                skein_gui_lib::windows::Windows { current: windows::current, open: |app| windows::open_new(app, None), show: opened::show, may_read: |app, path| app.state::<AppState>().policy.check_read(path) },
+                skein_gui_lib::windows::Windows { current: windows::current, all: windows::all, open: |app| windows::open_new(app, None), show: opened::show, may_read: |app, path| app.state::<AppState>().policy.check_read(path) },
             );
             for label in app.state::<windows::Session>().labels() {
                 if let Err(e) = windows::build(app.handle(), &label, windows::WindowInit::default()) {
@@ -265,9 +266,11 @@ pub fn run() {
             terminal::run_in_terminal,
             terminal::list_terminals,
             commands::open_settings_window,
+            commands::open_guide,
             commands::confirm_quit,
             commands::cancel_quit,
             commands::window_work,
+            commands::transfers_ending,
             commands::take_drop,
             commands::quit_app,
             commands::open_main_window,
@@ -312,6 +315,10 @@ pub fn run() {
             skein_gui_lib::prompts::secret_set,
             skein_gui_lib::prompts::secret_delete,
             skein_gui_lib::prompts::secret_exists,
+            skein_gui_lib::prompts::secrets_names,
+            shell_command::shell_command_status,
+            shell_command::shell_command_install,
+            shell_command::shell_command_remove,
             skein_gui_lib::sshwrite::ssh_write_status,
             skein_gui_lib::sshwrite::ssh_write_enable,
             skein_gui_lib::sshwrite::ssh_plan_add,
@@ -354,6 +361,7 @@ pub fn run() {
             skein_gui_lib::appearance::defaults_setting_set,
             skein_gui_lib::appearance::app_setting_set,
             skein_gui_lib::control::control_reply,
+            skein_gui_lib::control::control_take,
             skein_gui_lib::macrofiles::macros_list,
             skein_gui_lib::macrofiles::macro_save,
             skein_gui_lib::macrofiles::macro_delete,

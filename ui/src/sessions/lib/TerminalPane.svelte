@@ -226,6 +226,7 @@
     highlighter = new Highlighter(term, (name) => (slowRule = name));
     triggerWatcher = new TriggerWatcher(term, triggerMatcher, onTrigger);
     term.textarea?.addEventListener('focus', () => onfocused?.());
+    term.buffer.onBufferChange((b) => (fullScreen = b.type === 'alternate'));
 
     // App shortcuts are handled by the window; xterm must not also send them to the shell.
     term.attachCustomKeyEventHandler((e) => {
@@ -843,6 +844,8 @@
   // ----- Macros (DESIGN §9) -----
 
   let macros = $state<Macro[]>([]);
+  /** A program has the whole screen (htop, vim): Help Here's key is its own (keyPlace.ts). */
+  let fullScreen = $state(false);
   let running = $state<{ name: string; stop: AbortController } | null>(null);
   let macroError = $state('');
   /** Why a macro was stopped, when it was not the user. */
@@ -941,16 +944,18 @@
     if (t.macro) void triggerMacro(t.macro, f.rule.name);
     if (!looking) tab.notice = { kind: 'trigger', exit: null, ranMs: 0, command: f.rule.name, at: Date.now() };
   }
-  /** Macros a trigger named that do not exist: said once each. */
+  /** Macros a trigger named that do not exist, or are not for this terminal: said once each. */
   const missingMacros = new Set<string>();
-  /** A trigger's macro, found by name among the host's macros, else among all of them. Never
-   *  broadcast; a secret in it asks every time (choice 2a). */
+  /** A trigger's macro, by name, from those for this terminal: one kept for other hosts or folders does
+   *  not run here. Never broadcast; a secret in it asks every time (choice 2a). */
   async function triggerMacro(name: string, rule: string) {
     let m = macros.find((x) => x.name === name);
+    let elsewhere = false;
     if (!m) {
       try {
-        const list = await invoke<{ files: { macro: Macro | null }[] }>('macros_list');
-        m = list.files.map((f) => f.macro).find((x): x is Macro => !!x && x.name === name);
+        // Asked again: the macros of this terminal may not have been read yet.
+        m = (await invoke<{ macros: Macro[] }>('host_macros', { alias: settingsAlias() })).macros.find((x) => x.name === name);
+        if (!m) elsewhere = (await invoke<{ files: { macro: Macro | null }[] }>('macros_list')).files.some((f) => f.macro?.name === name);
       } catch {
         /* said below */
       }
@@ -958,7 +963,7 @@
     if (!m) {
       if (!missingMacros.has(name)) {
         missingMacros.add(name);
-        macroError = `Trigger “${rule}”: there is no macro named “${name}”.`;
+        macroError = elsewhere ? `Trigger “${rule}”: the macro “${name}” is not for this terminal.` : `Trigger “${rule}”: there is no macro named “${name}”.`;
       }
       return;
     }
@@ -969,7 +974,7 @@
     if (!parsedKeys.has(spec)) parsedKeys.set(spec, parseKeys(spec));
     return parsedKeys.get(spec);
   }
-  /** Secrets confirmed for this host in this run of the app (DESIGN §8: ask the first time). */
+  /** Secrets confirmed in this terminal (DESIGN §8: ask the first time). */
   const confirmedSecrets = new Set<string>();
 
   /** What a macro's placeholders take in this tab: {{host}}, {{user}}, {{clipboard}}, {{ask:…}}. */
@@ -980,7 +985,7 @@
       clipboard: async () => {
         try {
           const { readText } = await import('@tauri-apps/plugin-clipboard-manager');
-          return (await readText()) ?? '';
+          return await checkedPaste(((await readText()) ?? '').replace(/\r?\n/g, '\r'));
         } catch {
           return '';
         }
@@ -1098,13 +1103,18 @@
   let recorder: Recorder | null = null;
   let recState = $state<{ lines: number; leftOut: number; paused: boolean } | null>(null);
 
+  let stopHearing: (() => void) | null = null;
+
   export function recording(): boolean {
     return recorder !== null;
   }
 
   export function startRecording() {
     if (recorder || ended) return;
-    recorder = new Recorder();
+    const r = (recorder = new Recorder());
+    const hear = (text: string) => r.output(text);
+    outputListeners.add(hear);
+    stopHearing = () => outputListeners.delete(hear);
     recState = { lines: 0, leftOut: 0, paused: false };
     takeFocus();
   }
@@ -1112,24 +1122,27 @@
   /** Stops and opens what was recorded in Settings › Macros as a new draft (nothing saved). */
   export function stopRecording() {
     const r = recorder;
-    recorder = null;
-    recState = null;
-    takeFocus();
-    if (!r || !r.steps.length) return;
+    const steps = r?.finish() ?? [];
+    endRecording();
+    if (!steps.length) return;
     void requestMacroOpen({
       draft: {
         name: recordedName(),
         bar: false,
-        steps: r.steps,
+        steps,
         ...(tab.kind === 'ssh' ? { hosts: [settingsAlias()] } : { where: 'local' as const }),
       },
     }).catch((e) => (macroError = `the recording could not be opened: ${e}`));
   }
 
-  export function discardRecording() {
-    recorder = null;
-    recState = null;
+  function endRecording() {
+    stopHearing?.();
+    stopHearing = recorder = recState = null;
     takeFocus();
+  }
+
+  export function discardRecording() {
+    endRecording();
   }
 
   /** Settings › Macros' Run on the current tab: the macro as it stands in the editor (SKEIN-13). */
@@ -1193,13 +1206,20 @@
 
   // ----- Called by the app (shortcuts) -----
 
-  export async function pasteText(text: string) {
+  /** What of the clipboard may be typed here: no control characters, and several lines only once the
+   *  user has said yes (null: no). */
+  async function checkedPaste(text: string): Promise<string | null> {
     text = typeable(text);
-    if (!text) return;
-    if (confirmMultiline && /[\r\n]/.test(text) && !(await confirmPaste(text))) {
-      takeFocus();
+    return confirmMultiline && /[\r\n]/.test(text) && !(await confirmPaste(text)) ? null : text;
+  }
+
+  export async function pasteText(text: string) {
+    const checked = await checkedPaste(text);
+    if (!checked) {
+      if (checked === null) takeFocus();
       return;
     }
+    text = checked;
     term.paste(text); // bracketed paste when the remote asked for it
     takeFocus();
   }
@@ -1329,6 +1349,8 @@
 
 <div
   class="pane terminal-pane"
+  data-front={active || null}
+  data-keeps-help={(fullScreen && tab.state === 'running') || null}
   class:shown
   class:focused={framed && active}
   class:framed

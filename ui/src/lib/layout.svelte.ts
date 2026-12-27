@@ -323,6 +323,12 @@ class LayoutStore {
     return newSessionTab({ ...session, title: uniqueTitle(session.title, this.sessionTabs.map((t) => t.session.title)) });
   }
 
+  /** What is typed in a database's tab is kept with it, and the saved query it began as. */
+  setSessionText(tabId: string, sql: string, link: { file: string; was: string } | null): void {
+    const s = this.tabById(tabId)?.session;
+    if (s && (s.sql !== sql || s.query !== link?.file || s.was !== link?.was)) [s.sql, s.query, s.was] = [sql, link?.file, link?.was];
+  }
+
   /** A session's tab takes another name (a shell's own, once it has started). */
   setSessionTitle(tabId: string, title: string): void {
     const s = this.tabById(tabId)?.session;
@@ -346,6 +352,8 @@ class LayoutStore {
     const target = neighbour(this.m.tree, focus, 'right') ?? neighbour(this.m.tree, focus, 'left');
     if (target) openTab(this.m, newTab(path, 'preview'), { pane: target, focus: false });
     else if (this.canSplit(focus, 'right')) openTabBeside(this.m, newTab(path, 'preview'), focus, 'right', { focus: false });
+    // No other pane and no room for one: here.
+    else openTab(this.m, newTab(path, 'preview'), { pane: focus });
   }
 
   /**

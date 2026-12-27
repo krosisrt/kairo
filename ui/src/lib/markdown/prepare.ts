@@ -39,6 +39,8 @@ export async function prepareFar(source: string): Promise<Prepared> {
     });
   } catch (e) {
     console.error('Markdown prepared in the page:', e);
-    return (await import('./pieces')).renderPieces(source);
+    const { loadExtras, renderPieces } = await import('./pieces');
+    await loadExtras(source);
+    return renderPieces(source);
   }
 }

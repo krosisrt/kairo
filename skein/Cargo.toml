@@ -54,6 +54,14 @@ tokio-postgres = { version = "0.7", default-features = false, features = ["runti
 futures-util = { version = "0.3", default-features = false }
 bytes = "1"
 
+# The names of the stored secrets (Settings, Secrets): keyring reads only an entry whose name is
+# known. The same crates keyring uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "4", features = ["rt-async-io-crypto-rust"] }
+
 [dev-dependencies]
 tempfile = "3"
 # An FTP / FTPS server inside the tests (SKEIN-41): no server to install for CI.

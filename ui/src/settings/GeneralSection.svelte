@@ -1,8 +1,8 @@
 <script lang="ts">
   import { isMac } from '$lib/shortcuts';
-  import { pickDirectory, recentFiles, updateSystem, type AppConfig } from '$lib/tauri';
+  import { pickDirectory, recentFiles, shellCommand, updateSystem, type AppConfig } from '$lib/tauri';
   import { RECENT_COUNTS } from '$lib/recent';
-  import type { AppSettings } from '$lib/settings';
+  import { SIDEBAR_WIDTH, type AppSettings } from '$lib/settings';
   import Checkbox from './Checkbox.svelte';
 
   const PRESET_TEMPLATES = [
@@ -24,6 +24,18 @@
   let system = $state<Awaited<ReturnType<typeof updateSystem>> | null>(null);
   if (!isMac) updateSystem().then((s) => { system = s; }).catch(() => {});
 
+  // The `kairo` command: the Linux package brings it, a Mac app has to write it.
+  let command = $state<Awaited<ReturnType<typeof shellCommand>> | null>(null);
+  let commandError = $state('');
+  let commandBusy = $state(false);
+  if (isMac) shellCommand('status').then((s) => { command = s; }).catch((e) => { commandError = String(e); });
+  async function setCommand(what: 'install' | 'remove') {
+    commandBusy = true;
+    commandError = '';
+    try { command = await shellCommand(what); } catch (e) { commandError = String(e); }
+    commandBusy = false;
+  }
+
   // The select shows the current template if it's a preset, otherwise 'custom'
   const selectValue = $derived(
     (PRESET_TEMPLATES as readonly string[]).includes(draft.newDocNameTemplate)
@@ -40,6 +52,14 @@
     // Picking it in the dialog is also what lets the app create documents there.
     const selected = await pickDirectory('Choose default folder', draft.newDocPath || undefined).catch(() => null);
     if (selected) draft.newDocPath = selected;
+  }
+
+  /** A width typed outside what the sidebar can have goes to the nearest it can, and the three stay in order. */
+  function widths() {
+    const within = (n: number | null, min: number, max: number) => Math.min(max, Math.max(min, n ?? min));
+    draft.sidebarMinWidth = within(draft.sidebarMinWidth, SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.max);
+    draft.sidebarMaxWidth = within(draft.sidebarMaxWidth, draft.sidebarMinWidth, SIDEBAR_WIDTH.max);
+    draft.sidebarDefaultWidth = within(draft.sidebarDefaultWidth, draft.sidebarMinWidth, draft.sidebarMaxWidth);
   }
 
   // ── Recent (OCU-62) ───────────────────────────────────────────────────────
@@ -70,12 +90,9 @@
         <div class="input-row">
           <input type="number"
             class="num-input"
-            min="100" max="319" step="1"
+            min={SIDEBAR_WIDTH.min} max={SIDEBAR_WIDTH.max} step="1"
             bind:value={draft.sidebarMinWidth}
-            oninput={() => {
-              if (draft.sidebarMinWidth >= draft.sidebarDefaultWidth)
-                draft.sidebarDefaultWidth = draft.sidebarMinWidth + 40;
-            }}
+            onchange={widths}
           />
           <span class="unit">px</span>
         </div>
@@ -88,6 +105,7 @@
             class="num-input"
             min={draft.sidebarMinWidth} max={draft.sidebarMaxWidth} step="1"
             bind:value={draft.sidebarDefaultWidth}
+            onchange={widths}
           />
           <span class="unit">px</span>
         </div>
@@ -98,12 +116,9 @@
         <div class="input-row">
           <input type="number"
             class="num-input"
-            min="321" max="800" step="1"
+            min={SIDEBAR_WIDTH.min} max={SIDEBAR_WIDTH.max} step="1"
             bind:value={draft.sidebarMaxWidth}
-            oninput={() => {
-              if (draft.sidebarMaxWidth <= draft.sidebarDefaultWidth)
-                draft.sidebarDefaultWidth = draft.sidebarMaxWidth - 40;
-            }}
+            onchange={widths}
           />
           <span class="unit">px</span>
         </div>
@@ -318,6 +333,41 @@
 
     </div>
   </section>
+
+  <!-- ── Command line ───────────────────────────────────── -->
+  {#if command}
+    <section>
+      <h3 class="section-title">Command line</h3>
+      <div class="section-body">
+        <div class="setting-row span-full">
+          <span class="setting-label">The kairo command</span>
+          <div class="template-wrap">
+            <div class="folder-chips">
+              {#if command.state === 'none'}
+                <button class="browse-btn" disabled={commandBusy} onclick={() => setCommand('install')}>Install</button>
+              {:else if command.state !== 'other'}
+                {#if command.state === 'old'}<button class="browse-btn" disabled={commandBusy} onclick={() => setCommand('install')}>Install again</button>{/if}
+                <button class="browse-btn" disabled={commandBusy} onclick={() => setCommand('remove')}>Remove</button>
+              {/if}
+            </div>
+            <p class="token-hint">
+              {#if commandError}
+                {commandError}
+              {:else if command.state === 'other'}
+                {command.path} belongs to another program: Kairo leaves it as it is.
+              {:else if command.state === 'old'}
+                {command.path} belongs to another copy or version of Kairo. Install it again, and it opens this one.
+              {:else if command.state === 'installed'}
+                {command.path} is there: <code>kairo --help</code> in a terminal says what it does.
+              {:else}
+                Opens files and runs commands in Kairo from a terminal. It is written to {command.path}; macOS may ask for an administrator's password.
+              {/if}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  {/if}
 
   <!-- ── Updates (OCU-56) ───────────────────────────────── -->
   {#if config && isMac}

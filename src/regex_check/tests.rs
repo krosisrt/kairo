@@ -201,3 +201,73 @@ fn python_is_built_in() {
         o => panic!("{o:?}"),
     }
 }
+
+/// A program that answers as Java does, after `sleep` seconds.
+fn java(dir: &std::path::Path, version: &str, sleep: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("java");
+    std::fs::write(
+        &p,
+        format!("#!/bin/sh\n[ \"$1\" = -version ] && {{ echo 'openjdk version \"{version}\" 2023-04-18' >&2; exit 0; }}\ncat >/dev/null\nsleep {sleep}\necho '{{\"ok\":true,\"matches\":[],\"total\":7}}'\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p.display().to_string()
+}
+
+#[test]
+fn an_installed_java_gets_the_time_it_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut r = req("a", "a", &[Engine::Java]);
+    r.process_timeout_ms = Some(300);
+    r.paths.insert(Engine::Java, java(dir.path(), "21.0.1", "2"));
+    let res = &check(&r)[0];
+    assert_eq!(res.total, 7, "{:?}", res.outcome);
+}
+
+#[test]
+fn an_old_java_is_said_to_be_too_old() {
+    for v in ["17.0.9", "1.8.0_392"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = req("a", "a", &[Engine::Java]);
+        r.paths.insert(Engine::Java, java(dir.path(), v, "0"));
+        match &check(&r)[0].outcome {
+            Outcome::NotInstalled { hint } => assert!(hint.contains("Java 20"), "{hint}"),
+            o => panic!("{v}: {o:?}"),
+        }
+    }
+}
+
+#[test]
+fn go_has_ascii_shorthands_and_no_x_flag() {
+    let all = |p: &str| check(&req(p, "é1 ٣ b[", &[Engine::Go]))[0].matches.iter().map(|m| (m.span.start, m.span.end)).collect::<Vec<_>>();
+    assert_eq!(all(r"\w+"), [(1, 2), (5, 6)]);
+    assert_eq!(all(r"\d"), [(1, 2)]);
+    assert_eq!(all(r"[\w]"), [(1, 2), (5, 6)]);
+    assert_eq!(all(r"[^\W]"), [(1, 2), (5, 6)]);
+    assert_eq!(all(r"\bb"), [(5, 6)]);
+    assert_eq!(all(r"é\b"), [(0, 1)]); // é is no word character, the 1 after it is
+    assert_eq!(all(r"[[]"), [(6, 7)]); // a [ in a set is itself
+    assert_eq!(all(r"\pL"), [(0, 1), (5, 6)]);
+    // `--` in a set: a range from or to a -, not a set operation.
+    let set = |p: &str| check(&req(p, "+,-.a", &[Engine::Go]))[0].matches.len();
+    assert_eq!((set("[+--]"), set("[--a]"), set("[a--]"), set("[,-]")), (3, 3, 0, 2));
+    let mut r = req("a", "a", &[Engine::Go]);
+    r.flags.x = true;
+    assert!(matches!(check(&r)[0].outcome, Outcome::Rejected { .. }));
+}
+
+#[test]
+fn gnu_patterns_are_written_for_the_macs_engine() {
+    use super::builtin::as_gnu;
+    let ere = |p: &str| as_gnu(p, true);
+    assert_eq!(ere(r"x\d+\w\t").as_deref(), Ok(r"xd+\wt")); // \d and \t are plain letters there
+    assert_eq!(ere(r"[\d]\.\1").as_deref(), Ok(r"[\d]\.\1"));
+    assert_eq!(ere("ab*?c").as_deref(), Ok("a(?:b*)?c")); // no lazy ones: a quantifier of a quantifier
+    assert_eq!(ere("(ab){2}?|[]*]++").as_deref(), Ok("(?:(ab){2})?|(?:[]*]+)+"));
+    assert_eq!(ere("a{,3}b{x").as_deref(), Ok("a{0,3}b{x"));
+    for p in ["(?:a)", "(?i)a", "(?=a)", "*a", "a|+b"] {
+        assert!(ere(p).is_err(), "{p}");
+    }
+    assert_eq!(as_gnu(r"\(a\|b\)\+\d?", false).as_deref(), Ok(r"\(a\|b\)\+d?"));
+}

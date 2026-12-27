@@ -133,3 +133,75 @@ function locateError(text: string): JsonError {
 export function isMinifiedJson(text: string): boolean {
   return !text.trim().includes('\n');
 }
+
+/** Where the string that starts at `from` (its opening quote) ends: after its closing quote. */
+function stringEnd(text: string, from: number): number {
+  let i = from + 1;
+  while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+  return i + 1;
+}
+
+/** The next token of valid JSON from `i` on: a string, a number or word, or one of `{}[],:`. */
+function tokenAt(text: string, i: number): { at: number; end: number } | null {
+  while (i < text.length && ' \t\n\r'.includes(text[i])) i++;
+  if (i >= text.length) return null;
+  if (text[i] === '"') return { at: i, end: stringEnd(text, i) };
+  if ('{}[],:'.includes(text[i])) return { at: i, end: i + 1 };
+  let end = i + 1;
+  while (end < text.length && !' \t\n\r{}[],:"'.includes(text[end])) end++;
+  return { at: i, end };
+}
+
+/**
+ * Valid JSON with other spaces between its tokens: `indent` spaces a level, or
+ * all on one line when it is 0. The tokens stay as they are written.
+ * JSON.parse and JSON.stringify would change them: a long number loses its last
+ * digits, 1.0 becomes 1, and of two equal keys only the last is kept.
+ */
+export function respaceJson(text: string, indent: number): string {
+  const out: string[] = [];
+  let depth = 0;
+  const line = () => { if (indent) out.push('\n', ' '.repeat(indent * depth)); };
+  let before = '';
+  for (let t = tokenAt(text, 0); t; t = tokenAt(text, t.end)) {
+    const token = text.slice(t.at, t.end);
+    const closes = token === '}' || token === ']';
+    if (closes) depth--;
+    // A new line after an opening bracket (unless it closes at once) and before a closing one.
+    if (before === '{' || before === '[' ? !closes : closes) line();
+    out.push(token);
+    if (token === '{' || token === '[') depth++;
+    else if (token === ',') line();
+    else if (token === ':' && indent) out.push(' ');
+    before = token;
+  }
+  return out.join('');
+}
+
+/**
+ * Valid JSON on one line with the keys of every object in order, each value as
+ * it is written. Equal keys are all kept, in the order they had.
+ */
+export function sortJsonKeys(text: string): string {
+  interface Open { object: boolean; members: { key: string; text: string }[]; key: string; raw: string }
+  const open: Open[] = [];
+  let whole = '';
+  const add = (value: string) => {
+    const o = open[open.length - 1];
+    if (!o) whole = value;
+    else if (!o.object) o.members.push({ key: '', text: value });
+    else if (!o.raw) { o.raw = value; o.key = JSON.parse(value) as string; }
+    else { o.members.push({ key: o.key, text: `${o.raw}:${value}` }); o.raw = ''; }
+  };
+  for (let t = tokenAt(text, 0); t; t = tokenAt(text, t.end)) {
+    const token = text.slice(t.at, t.end);
+    if (token === '{' || token === '[') open.push({ object: token === '{', members: [], key: '', raw: '' });
+    else if (token === '}' || token === ']') {
+      const o = open.pop()!;
+      if (o.object) o.members.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      const inside = o.members.map((m) => m.text).join(',');
+      add(o.object ? `{${inside}}` : `[${inside}]`);
+    } else if (token !== ',' && token !== ':') add(token);
+  }
+  return whole;
+}

@@ -14,6 +14,7 @@
   import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte';
   import type { DbObject } from './browse';
   import { customSchemes } from '$lib/customSchemes.svelte';
+  import { layout } from '$lib/layout.svelte';
   import { asDbError, changedText, errorText, leftOut, LIMIT, lostText, oneLine, rowsText, took, waitingText, type About, type Checked, type DbError, type Rows, type Written } from './databases';
   import { confirmAction } from './dialog';
   import { hosts, type PgParams, type SqliteParams } from './hosts.svelte';
@@ -570,10 +571,13 @@
   /** The bound text of the statement the fields are for, to tell whether the check was of it. */
   let boundSql = $state('');
   let link = $state.raw<Link | null>(null);
+  /** The tab's own text is in the editor: from here on the tab keeps what is typed. */
+  let restored = false;
   function changed() {
     if (!editor) return;
     doc = editor.text();
     link = editor.link();
+    if (restored) layout.setSessionText(tab.id, doc, link);
     const b = bind(editor.chosen()?.text ?? '', about?.dialect ?? null);
     boundSql = b.sql;
     if (b.labels.join('\0') !== labels.join('\0')) labels = b.labels;
@@ -737,6 +741,9 @@
         if (gone) return;
         editor = sqlEditor(editorBox, { hint: `select … (${mod}⏎ runs the statement under the caret)`, onrun: () => void run(), onchange: changed, offer, onloaded: fresh, names: (at) => namesFor(at, book) });
         if (about) editor.dialect(about.dialect);
+        const kept = layout.tabById(tab.id)?.session;
+        if (kept?.sql) editor.load(kept.sql, kept.query && kept.was !== undefined ? { file: kept.query, was: kept.was } : null);
+        restored = true;
         loaded(editor);
         if (active) focus();
       })

@@ -7,6 +7,8 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 pub struct Windows {
     /// The window the user is working in, if one is open.
     pub current: fn(&AppHandle) -> Option<WebviewWindow>,
+    /// All of them, the one the user is working in first.
+    pub all: fn(&AppHandle) -> Vec<WebviewWindow>,
     /// Opens a new one.
     pub open: fn(&AppHandle) -> tauri::Result<WebviewWindow>,
     /// Opens files in a tab each of this window, for reading only.
@@ -21,6 +23,10 @@ pub fn may_read(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
 
 pub fn current(app: &AppHandle) -> Option<WebviewWindow> {
     (app.state::<Windows>().current)(app)
+}
+
+pub fn all(app: &AppHandle) -> Vec<WebviewWindow> {
+    (app.state::<Windows>().all)(app)
 }
 
 pub fn open(app: &AppHandle) -> tauri::Result<WebviewWindow> {

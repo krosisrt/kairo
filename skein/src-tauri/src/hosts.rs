@@ -228,6 +228,15 @@ impl Hosts {
         self.entry(alias).and_then(|e| e.meta.get("tags").cloned()).map(|t| t.split(',').map(str::to_string).collect()).unwrap_or_default()
     }
 
+    /// Whether what is done on `alias` is logged (`log`, "Log sessions"). Settings that can't be read
+    /// are as none: logged.
+    pub fn logs(&self, alias: &str) -> bool {
+        self.settings()
+            .ok()
+            .and_then(|s| self.resolve(&s, alias).iter().find(|r| r.key == "log").and_then(|r| r.value.as_bool()))
+            .unwrap_or(true)
+    }
+
     /// Every setting for a host, with its config group and `#:` tags taken into account.
     pub fn resolve(&self, settings: &Settings, alias: &str) -> Vec<Resolved> {
         settings.resolve_with(alias, self.config_group(alias).as_deref(), &self.config_tags(alias))

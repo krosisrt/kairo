@@ -90,6 +90,7 @@ pub fn refresh(app: &AppHandle) {
 
 /// Go menu items: `go-<action>`, sent to the window in use as `menu-go`.
 const GO_PREFIX: &str = "go-";
+const HELP_ITEMS: &[(&str, &str)] = &[("guide", "Kairo Guide"), ("helpHere", "Help Here"), ("", ""), ("keyList", "Keyboard Shortcuts"), ("whatsNew", "What’s New")];
 const GO_ITEMS: &[(&str, &str)] = &[
     ("back", "Back"),
     ("forward", "Forward"),
@@ -293,7 +294,15 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // macOS lists the open windows here (and handles ⌘` between them).
     #[cfg(target_os = "macos")]
     window_menu.set_as_windows_menu_for_nsapp()?;
-    let help_menu = Submenu::with_items(app, "Help", true, &[])?;
+    let help_menu = Submenu::new(app, "Help", true)?;
+    for (action, label) in HELP_ITEMS {
+        if action.is_empty() {
+            help_menu.append(&PredefinedMenuItem::separator(app)?)?;
+        } else {
+            // F1 is the page's: in a terminal it goes to the program there.
+            help_menu.append(&MenuItem::with_id(app, format!("{GO_PREFIX}{action}"), *label, true, None::<&str>)?)?;
+        }
+    }
 
     Menu::with_items(
         app,

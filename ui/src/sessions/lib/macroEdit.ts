@@ -3,7 +3,7 @@
  * checks are the core's (`src/macros.rs`); these are the editor's own conversions, and quick
  * hints shown before Save (the core's check on Save is the one that counts).
  */
-import { parseKeys, type Step } from './macros';
+import { whyNotKeys, type Step } from './macros';
 
 /** Where a macro runs (SKEIN-35): ssh sessions only, or local shells only; unset: every terminal. */
 export type Place = 'remote' | 'local';
@@ -175,7 +175,8 @@ const SECRET_NAME = /^[A-Za-z0-9._@-]{1,128}$/;
 export function draftProblems(d: Draft): { name?: string; keys?: string; steps: (string | undefined)[]; none?: string } {
   const out: { name?: string; keys?: string; steps: (string | undefined)[]; none?: string } = { steps: [] };
   if (!d.name.trim()) out.name = 'A macro needs a name.';
-  if (d.keys.trim() && !parseKeys(d.keys.trim())) out.keys = 'Not a shortcut Kairo can use.';
+  const wrong = d.keys.trim() && whyNotKeys(d.keys.trim());
+  if (wrong) out.keys = wrong;
   if (d.steps.length === 0) out.none = 'A macro needs at least one step.';
   out.steps = d.steps.map((s) => {
     if (s.kind === 'send') {

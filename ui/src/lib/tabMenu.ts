@@ -12,7 +12,7 @@ import { dialog } from './dialog.svelte';
 import { canLeave, closeTab, closeTabs, copyTabToNewWindow, moveTabToNewWindow, saveDocument, saveDocumentAs } from './docActions';
 import { revealInFinder, openWithDefaultApp } from './tauri';
 import type { CompareSource } from './compare';
-import { canPreview, isWorkbook } from './preview';
+import { canPreview, editsInPreview, isWorkbook } from './preview';
 
 /** What the menu needs from the app around it. Set once by App. */
 export interface TabMenuHooks {
@@ -169,6 +169,8 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
   const isSource = tab.mode === 'source';
   const dirty = documents.isDirty(path);
   const editable = doc?.status === 'ready' && !doc.readOnly;
+  /** A table is edited in its preview too. */
+  const saves = (isSource || editsInPreview(path)) && editable;
   const rel = relativePath(path, h.roots());
   // An untitled document has no file: nothing to copy the path of, reveal or revert to.
   const onDisk = !path.startsWith('untitled:') && !path.startsWith('kairo:');
@@ -184,13 +186,13 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
     {
       label: 'Save',
       accelerator: keysOf('save'),
-      enabled: isSource && editable && (dirty || doc?.disk === 'deleted'),
+      enabled: saves && (dirty || doc?.disk === 'deleted'),
       action: () => void saveDocument(path),
     },
     {
       label: 'Save As…',
       accelerator: keysOf('saveAs'),
-      enabled: isSource && editable,
+      enabled: saves,
       action: async () => {
         const newPath = await saveDocumentAs(path);
         if (newPath) layout.setTabPath(paneId, tabId, newPath);

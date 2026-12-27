@@ -4,13 +4,15 @@ Your notes, logs and terminals in one window, for macOS and Linux. Kairo finds t
 folders as you type, and connects to your servers with your own `ssh`. Files and terminals are
 tabs of the same window, side by side if you like.
 
-It runs on macOS 13 or later on Apple silicon, and on Linux from Debian 12 or Ubuntu 24.04 on.
+It runs on macOS 13 or later on Apple silicon, and on Linux from Debian 12 or Ubuntu 24.04 on. The
+[latest release](https://github.com/krosisrt/kairo/releases/latest) has a `.dmg` for the Mac, and a
+`.deb` and an AppImage for Linux on 64-bit Intel and AMD computers.
 
 ## Files
 
 - **Search** every indexed folder as you type, and find and replace across files.
 - **Preview** Markdown as you write, with Mermaid and PlantUML diagrams and Marp slides, in light
-  or dark.
+  or dark. Footnotes, formulas and links between notes work too.
 - **Preview CSV files and JSON lists as a table**: sort, filter, search, total and group
   them, find duplicate rows, and edit the CSV ones, with the text a click away.
 - **Open Excel files** (.xlsx, .xlsm) in the same table, read-only: every sheet, its formulas and
@@ -50,6 +52,9 @@ It runs on macOS 13 or later on Apple silicon, and on Linux from Debian 12 or Ub
 - Themes, accent colours, terminal colours and fonts, colours and icons for each host, and on
   macOS a see-through window.
 - Settings › Shortcuts lists every key. Kairo's own can be changed.
+- **Help is built in**: F1 opens the guide at the part about what is in front.
+- **From a terminal**, `kairo` opens files and runs commands in the app. On a Mac, Settings ›
+  General installs it.
 - **Coming from Skein?** Kairo offers to bring over your hosts, macros, saved queries, tunnels,
   logs and passwords. Skein's own files stay as they are.
 

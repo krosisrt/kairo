@@ -1,9 +1,10 @@
 /**
  * Running a check: the JavaScript engine here (in a Web Worker, so a runaway
- * pattern can be stopped), every other flavour in the backend
+ * pattern does not hold the window), every other flavour in the backend
  * (`regex_check`), merged into one list of results.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { askBeside, BUSY } from '$lib/tools/beside';
 import type { BackendEngine, Flags, FlavourId } from './flavours';
 import { flavourById, replaceStyleOf, translateReplacement } from './flavours';
 import { runJs, type EngineResult, type JsRequest, type Span } from './jsRun';
@@ -14,37 +15,19 @@ export interface FlavourResult extends EngineResult {
   flavour: FlavourId;
 }
 
-/** Run the JavaScript engine off the main thread; stop it after `timeoutMs`. */
-export function runJsInWorker(req: JsRequest, timeoutMs: number): Promise<EngineResult> {
-  return new Promise((resolve) => {
-    let worker: Worker;
-    try {
-      worker = new Worker(new URL('./jsWorker.ts', import.meta.url), { type: 'module' });
-    } catch {
-      resolve(runJs(req));
-      return;
-    }
-    const started = performance.now();
-    const timer = setTimeout(() => {
-      worker.terminate();
-      resolve({
-        engine: 'js', version: 'JavaScript (this app’s engine)', matches: [], total: 0, more: false, replaced: null,
-        outcome: { kind: 'stopped', afterMs: Math.round(performance.now() - started), reason: `still running after ${timeoutMs} ms; the search was stopped` },
-        elapsedUs: Math.round((performance.now() - started) * 1000),
-      });
-    }, timeoutMs);
-    worker.onmessage = (e: MessageEvent<EngineResult>) => {
-      clearTimeout(timer);
-      worker.terminate();
-      resolve(e.data);
-    };
-    worker.onerror = () => {
-      clearTimeout(timer);
-      worker.terminate();
-      resolve(runJs(req));
-    };
-    worker.postMessage(req);
-  });
+/** Run the JavaScript engine off the main thread; give it up after `timeoutMs` (see beside.ts). */
+export async function runJsInWorker(req: JsRequest, timeoutMs: number): Promise<EngineResult> {
+  if (typeof Worker === 'undefined') return runJs(req);
+  const started = performance.now();
+  const a = await askBeside<EngineResult>(() => new Worker(new URL('./jsWorker.ts', import.meta.url), { type: 'module' }), req, timeoutMs).result;
+  if ('done' in a) return a.done;
+  const ms = performance.now() - started;
+  return {
+    engine: 'js', version: 'JavaScript (this app’s engine)', matches: [], total: 0, more: false, replaced: null,
+    outcome: 'error' in a ? { kind: 'failed', message: a.error }
+      : { kind: 'stopped', afterMs: Math.round(ms), reason: 'busy' in a ? BUSY : `still running after ${timeoutMs} ms; the search was stopped` },
+    elapsedUs: Math.round(ms * 1000),
+  };
 }
 
 export interface CheckOptions {
@@ -59,8 +42,14 @@ export interface CheckOptions {
   timeoutMs?: number;
 }
 
-/** Every flavour asked for, in the order asked. */
-export async function runCheck(o: CheckOptions): Promise<FlavourResult[]> {
+/** Languages run as programs: one that is started or built first can take seconds. */
+const PROGRAMS: BackendEngine[] = ['perl', 'java', 'dotnet'];
+
+/**
+ * Every flavour asked for, in the order asked. While a program is still at it, `early` gets what the
+ * others found.
+ */
+export async function runCheck(o: CheckOptions, early?: (r: FlavourResult[]) => void): Promise<FlavourResult[]> {
   const timeoutMs = o.timeoutMs ?? 250;
   const backend: { flavour: FlavourId; engine: BackendEngine }[] = [];
   let wantJs = false;
@@ -75,23 +64,30 @@ export async function runCheck(o: CheckOptions): Promise<FlavourResult[]> {
     for (const b of backend) replace[b.engine] = translateReplacement(o.replace, replaceStyleOf(b.flavour)).text;
   }
   const engines = [...new Set(backend.map((b) => b.engine))];
-  const [js, rest] = await Promise.all([
-    wantJs ? runJsInWorker({ pattern: o.pattern, flags: o.flags, text: o.text, replace: o.replace }, timeoutMs) : Promise.resolve(null),
-    engines.length
-      ? invoke<EngineResult[]>('regex_check', {
-          request: { pattern: o.pattern, flags: o.flags, text: o.text, replace, engines, timeoutMs, paths: o.paths ?? {} },
-        }).catch((e): EngineResult[] => engines.map((engine) => ({
-          engine, version: '', outcome: { kind: 'failed', message: String(e) }, matches: [], total: 0, more: false, replaced: null, elapsedUs: 0,
-        })))
-      : Promise.resolve([] as EngineResult[]),
-  ]);
-  const byEngine = new Map(rest.map((r) => [r.engine, r]));
-  return o.flavours.flatMap((id): FlavourResult[] => {
-    const f = flavourById(id);
-    if (!f) return [];
-    const r = f.engine === 'js' ? js : byEngine.get(f.engine);
-    return r ? [{ ...r, flavour: id }] : [];
-  });
+  const run = (some: BackendEngine[]) => (some.length
+    ? invoke<EngineResult[]>('regex_check', {
+        request: { pattern: o.pattern, flags: o.flags, text: o.text, replace, engines: some, timeoutMs, paths: o.paths ?? {} },
+      }).catch((e): EngineResult[] => some.map((engine) => ({
+        engine, version: '', outcome: { kind: 'failed', message: String(e) }, matches: [], total: 0, more: false, replaced: null, elapsedUs: 0,
+      })))
+    : Promise.resolve([] as EngineResult[]));
+  const inOrder = (all: EngineResult[]) => {
+    const byEngine = new Map(all.map((r) => [r.engine, r]));
+    return o.flavours.flatMap((id): FlavourResult[] => {
+      const r = byEngine.get(flavourById(id)?.engine ?? '');
+      return r ? [{ ...r, flavour: id }] : [];
+    });
+  };
+  const js = wantJs ? runJsInWorker({ pattern: o.pattern, flags: o.flags, text: o.text, replace: o.replace }, timeoutMs).then((r) => [r]) : Promise.resolve([]);
+  const own = Promise.all([js, run(engines.filter((e) => !PROGRAMS.includes(e)))]).then((r) => r.flat());
+  const programs = run(engines.filter((e) => PROGRAMS.includes(e)));
+  // Within a second nobody waits: the results come at once, not in two steps.
+  let done = false;
+  const timer = early && setTimeout(() => void own.then((r) => { if (!done) early(inOrder(r)); }), 1000);
+  const all = (await Promise.all([own, programs])).flat();
+  done = true;
+  clearTimeout(timer);
+  return inOrder(all);
 }
 
 export interface Detected {

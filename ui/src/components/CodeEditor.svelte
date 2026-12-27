@@ -35,7 +35,7 @@
 </script>
 
 <script lang="ts">
-  import { isMac } from '$lib/shortcuts';
+  import { held, isMac } from '$lib/shortcuts';
   /**
    * The source editor: CodeMirror 6 around one document.
    *
@@ -214,7 +214,7 @@
   }
 
   /**
-   * While ⌘ is held: the trace links show (a class on the editor), and the name
+   * While ⌘ (Ctrl on Linux) is held: the trace links show (a class on the editor), and the name
    * under the pointer is underlined as a link to its definition.
    */
   const linkHover = ViewPlugin.define((v) => {
@@ -229,9 +229,9 @@
       shown = next;
       v.dispatch({ effects: setLink.of(next) });
     };
-    const onMove = (e: MouseEvent) => { x = e.clientX; y = e.clientY; show(e.metaKey); };
+    const onMove = (e: MouseEvent) => { x = e.clientX; y = e.clientY; show(held(e)); };
     const onLeave = () => { x = -1; show(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Meta') show(e.type === 'keydown'); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === (isMac ? 'Meta' : 'Control')) show(e.type === 'keydown'); };
     const onBlur = () => show(false);
     v.dom.addEventListener('mousemove', onMove);
     v.dom.addEventListener('mouseleave', onLeave);
@@ -411,7 +411,7 @@
               return true;
             }
             // ⌥⌘-click: inspect the value under the pointer (⌥-click alone adds a cursor).
-            if (e.button === 0 && e.metaKey && e.altKey && !e.shiftKey && onInspectClick) {
+            if (e.button === 0 && held(e) && e.altKey && !e.shiftKey && onInspectClick) {
               const pos = v.posAtCoords({ x: e.clientX, y: e.clientY }, false);
               if (pos == null) return false;
               e.preventDefault();
@@ -419,7 +419,7 @@
               onInspectClick(pos, { x: e.clientX, y: e.clientY });
               return true;
             }
-            if (e.button !== 0 || !e.metaKey || e.altKey || e.shiftKey) return false;
+            if (e.button !== 0 || !held(e) || e.altKey || e.shiftKey) return false;
             // A path in a trace first, then a name.
             const pos = v.posAtCoords({ x: e.clientX, y: e.clientY }, false);
             const link = pos != null ? traceLinkAt(v, pos) : null;

@@ -71,8 +71,13 @@
   <section>
     <h3 class="section-title">Regex Checker</h3>
     <p class="intro">
-      Built in: JavaScript, Python, PCRE2, Rust and Go, PostgreSQL, macOS (ICU and grep/sed) and Linux grep/sed
-      (close). Java and .NET come as small programs inside Kairo. Perl is the system’s own.
+      {#if isMac}
+        Built in: JavaScript, Python, PCRE2, Rust and Go, PostgreSQL, macOS (ICU and grep) and Linux grep and sed
+        (close). Java and .NET come as small programs inside Kairo. Perl is the system’s own.
+      {:else}
+        Built in: JavaScript, Python, PCRE2, Rust and Go, PostgreSQL, Linux grep and sed, and macOS grep (close).
+        Java (20 or later), .NET (10 or later) and Perl are the system’s own, where installed.
+      {/if}
     </p>
     <div class="langs">
       {#if scanError}
@@ -85,7 +90,7 @@
             <span class="dot" class:ok={d.found}></span>
             <b>{LANG_NAMES[d.engine] ?? d.engine}</b>
             <span class="caption">{d.found ? `${d.version ?? ''} · ${d.path}` : d.note}</span>
-            {#if d.engine === 'perl'}
+            {#if d.note !== 'built in'}
               <input
                 class="path"
                 placeholder="Path (optional)"
@@ -159,7 +164,7 @@
     <h3 class="section-title">Toolbar buttons</h3>
     <p class="intro">
       Tools chosen here get a button in the document toolbar. Every tool is also in the editor’s right-click menu
-      and in the Tools palette ({keyLabel('tools')}); {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ''} inspects the value at the cursor.
+      and in the Tools palette ({keyLabel('tools')}); {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ' or Ctrl+Alt-click'} inspects the value at the cursor.
       {draft.pinnedTools.length}/{MAX_PINNED} chosen.
     </p>
     <div class="groups">

@@ -5,6 +5,7 @@
  * places, so it gets the same checks, confirmation, journal and undo.
  */
 import { renamePrepare, replacePlan } from './tauri';
+import { unindexedType } from './codeNav.svelte';
 import { dialog } from './dialog.svelte';
 import { applyReplace, undoReplace, openBuffers, describePlan, changedFiles } from './replaceRun';
 
@@ -43,13 +44,15 @@ export async function renameSymbol(name: string, path: string, text: string): Pr
     await dialog.alert(`Nothing to rename`, lines.join('\n\n') || undefined);
     return;
   }
+  // Of a type that isn't indexed, no other file is known: say so, or the name stays in them unseen.
+  const alone = await unindexedType(path);
   const go = await dialog.choose(
     `Rename “${name}” to “${next}” in ${count(plan.replaced, 'place', 'places')}, ${count(changedFiles(plan), 'file', 'files')}?`,
     [
       { label: 'Cancel', value: 'cancel', cancel: true },
       { label: 'Rename', value: 'rename', primary: true },
     ],
-    `Only where “${name}” is code: not in comments or strings.\n\n${lines.join('\n\n')}`,
+    `Only where “${name}” is code: not in comments or strings.${alone ? ` And only in this file: ${alone} aren't indexed (Settings › Paths & files).` : ''}\n\n${lines.join('\n\n')}`,
   );
   if (go !== 'rename') return;
   const done = await applyReplace(args);

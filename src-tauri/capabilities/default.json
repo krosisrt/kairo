@@ -79,6 +79,7 @@
     "allow-quit-app",
     "allow-cancel-quit",
     "allow-window-work",
+    "allow-transfers-ending",
     "allow-take-drop",
     "allow-open-main-window",
     "allow-drop-tab-outside",
