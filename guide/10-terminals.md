@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Open a terminal, copy, paste and search in it, type in several at once, and set its colours"
 order: 10
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: terminals.overview -->
@@ -174,11 +174,11 @@ alias, are Kairo's.
 
 **Settings** › **Terminal** is for all terminals. A change shows at once in the open ones.
 
+- **Fonts:** the font and its size, from 8 to 32.
 - **Colours:** **Follow the interface** has one scheme for a dark interface and one for a light one. **One scheme** keeps the same always.
   You can adjust the background, the text, the cursor and the selection. **Minimum contrast** makes text readable that a program colours too
   dimly.
 - **Palette:** the 16 colours that programs use, and where the other 240 come from.
-- **Fonts:** the font and its size, from 8 to 32.
 - **Display:** on a Mac, how far the desktop shows through. On both systems, how much a terminal fades while another pane has the keyboard.
 - **Themes:** gives the terminals the colours and the code font of a theme.
 
@@ -196,7 +196,7 @@ What a host sets counts before its folder, and the folder before **Settings** �
 <!-- topic: terminals.highlighting -->
 ### Highlight words in the output
 
-Kairo colours errors, warnings, addresses, dates and paths in the output. The rules are in **Settings** › **Terminal** › **Highlighting**.
+Kairo colours errors, warnings, addresses, dates and paths in the output. The rules are in **Settings** › **Terminal** › **Rule sets**.
 **Copy to edit** lets you change a set that came with Kairo, and **Restore built-in** brings it back. If two rules match the same text, the
 first one wins.
 

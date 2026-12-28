@@ -523,6 +523,12 @@ impl Settings {
         self.hosts.get(alias).and_then(|h| h.run_without_asking) == Some(true)
     }
 
+    /// Whether a layer other than `alias`'s own names this secret for a login.
+    pub fn names_login_elsewhere(&self, alias: &str, name: &str) -> bool {
+        let hosts = self.hosts.iter().filter(|(a, _)| *a != alias).map(|(_, l)| l);
+        std::iter::once(&self.defaults).chain(self.groups.iter().map(|(_, g)| &g.layer)).chain(hosts).any(|l| l.login_secret.as_deref() == Some(name))
+    }
+
     /// Parses `hosts.toml`. Unknown keys are kept and reported, not fatal.
     pub fn parse(text: &str) -> Result<Self, String> {
         let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -992,7 +998,11 @@ pub fn set_pinned(path: &Path, aliases: &[String]) -> Result<(), String> {
 /// A host renamed in Skein, or a rename in the config confirmed (SKEIN-40, decision 4): its
 /// `[host."old"]` table becomes `[host."new"]` (unless the new name has one already) and its
 /// pin follows. Comments and order stay; a file without either is left as it is.
-pub fn rename_host(path: &Path, old: &str, new: &str) -> Result<(), String> {
+///
+/// What was said of the host alone ([`ITS_OWN`]) always goes with it: left under the old name, the next host
+/// called that would have it. `known`: the new name was a host's already, and is the same one, so what was
+/// said under it counts; else it is of a host that is gone.
+pub fn rename_host(path: &Path, old: &str, new: &str, known: bool) -> Result<(), String> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -1000,11 +1010,22 @@ pub fn rename_host(path: &Path, old: &str, new: &str) -> Result<(), String> {
     };
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
     let mut changed = false;
-    if let Some(hosts) = doc.get_mut("host").and_then(|h| h.as_table_mut()) {
-        if hosts.contains_key(old) && !hosts.contains_key(new) {
+    if let Some(hosts) = doc.get_mut("host").and_then(|h| h.as_table_like_mut()).filter(|_| old != new) {
+        if !known {
+            changed = ITS_OWN.iter().filter(|k| take_key(hosts, new, k).is_some()).count() > 0;
+        }
+        if !hosts.contains_key(new) {
             if let Some(item) = hosts.remove(old) {
                 hosts.insert(new, item);
                 changed = true;
+            }
+        } else {
+            for key in ITS_OWN {
+                let Some(word) = take_key(hosts, old, key) else { continue };
+                changed = true;
+                if let Some(t) = hosts.get_mut(new).and_then(|h| h.as_table_like_mut()).filter(|t| !t.contains_key(key)) {
+                    t.insert(key, word);
+                }
             }
         }
     }
@@ -1034,18 +1055,9 @@ pub fn copy_host(path: &Path, from: &str, to: &str) -> Result<(), String> {
         Err(e) => return Err(e.to_string()),
     };
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
-    let Some(hosts) = doc.get_mut("host").and_then(|h| h.as_table_mut()) else { return Ok(()) };
-    if let Some(item) = hosts.get_mut(to) {
-        let Some(t) = item.as_table_like_mut() else { return Ok(()) };
-        if ITS_OWN.iter().filter(|k| t.remove(k).is_some()).count() == 0 {
-            return Ok(());
-        }
-        if t.is_empty() {
-            hosts.remove(to);
-        }
-        let out = doc.to_string();
-        Settings::parse(&out)?;
-        return write_private(path, &out);
+    let Some(hosts) = doc.get_mut("host").and_then(|h| h.as_table_like_mut()) else { return Ok(()) };
+    if hosts.contains_key(to) {
+        return forget_host(path, to);
     }
     let Some(mut item) = hosts.get(from).cloned() else { return Ok(()) };
     if let Some(t) = item.as_table_like_mut() {
@@ -1065,6 +1077,62 @@ pub fn copy_host(path: &Path, from: &str, to: &str) -> Result<(), String> {
     let out = doc.to_string();
     Settings::parse(&out)?;
     write_private(path, &out)
+}
+
+/// A host deleted (OCU-113): what was said of it alone ([`ITS_OWN`]) goes, or the next host of that name,
+/// maybe another server, would have it. Its look stays, for one made again.
+pub fn forget_host(path: &Path, alias: &str) -> Result<(), String> {
+    forget(path, alias, &ITS_OWN)
+}
+
+/// A host sent to another address by an import: the login kept for it was for the old one.
+pub fn forget_login(path: &Path, alias: &str) -> Result<(), String> {
+    forget(path, alias, &["login_secret"])
+}
+
+/// Takes one key out of a host's table, and the table with it when nothing is left.
+fn take_key(hosts: &mut dyn toml_edit::TableLike, alias: &str, key: &str) -> Option<toml_edit::Item> {
+    let t = hosts.get_mut(alias)?.as_table_like_mut()?;
+    let was = t.remove(key)?;
+    if t.is_empty() {
+        hosts.remove(alias);
+    }
+    Some(was)
+}
+
+fn forget(path: &Path, alias: &str, keys: &[&str]) -> Result<(), String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    // `host = { … }` on one line is a table too.
+    let Some(hosts) = doc.get_mut("host").and_then(|h| h.as_table_like_mut()) else { return Ok(()) };
+    if keys.iter().filter(|k| take_key(hosts, alias, k).is_some()).count() == 0 {
+        return Ok(());
+    }
+    let out = doc.to_string();
+    Settings::parse(&out)?;
+    write_private(path, &out)
+}
+
+/// hosts.toml and tunnels.toml after an import, in the order of its steps.
+pub fn follow_import(path: &Path, steps: &[crate::store::Follow]) -> Result<(), String> {
+    use crate::store::Follow;
+    for step in steps {
+        match step {
+            Follow::Renamed(old, new) => {
+                rename_host(path, old, new, false)?;
+                if let Some(dir) = path.parent() {
+                    crate::tunnels::rename_host(&dir.join("tunnels.toml"), old, new)?;
+                }
+            }
+            Follow::New(name) => forget_host(path, name)?,
+            Follow::Moved(name) => forget_login(path, name)?,
+        }
+    }
+    Ok(())
 }
 
 /// What a duplicate does not take: that commands may run there without asking, and the kept login. It may
@@ -1883,15 +1951,87 @@ palette = { 3 = "#000000", 300 = "#000000", 208 = "#ff8700" }
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("hosts.toml");
         std::fs::write(&p, "# mine\n[app]\npinned = [\"db\", \"web\"]\n\n[host.db]\nfont_size = 13 # big\n").unwrap();
-        rename_host(&p, "db", "db-1").unwrap();
+        rename_host(&p, "db", "db-1", false).unwrap();
         let s = Settings::load(&p).unwrap();
         assert_eq!(s.app.pinned, ["db-1", "web"]);
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.contains("[host.db-1]") && text.contains("# big") && !text.contains("[host.db]"), "{text}");
         // Nothing of that name: nothing written.
-        rename_host(&p, "nope", "other").unwrap();
+        rename_host(&p, "nope", "other", false).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
-        rename_host(&dir.path().join("none.toml"), "a", "b").unwrap();
+        rename_host(&dir.path().join("none.toml"), "a", "b", false).unwrap();
+    }
+
+    /// A deleted host keeps its look under its name (OCU-113), so a new name often has a table already.
+    #[test]
+    fn a_renamed_host_leaves_its_login_and_its_word_to_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("hosts.toml");
+        let own = |alias: &str| {
+            let s = Settings::load(&p).unwrap();
+            (s.hosts.get(alias).and_then(|h| h.login_secret.clone()), s.runs_without_asking(alias))
+        };
+        let web = "[host.web]\nlogin_secret = \"login-web\"\nrun_without_asking = true\n";
+        // To a name that a deleted host had: its look stays, nothing else of it.
+        for left in ["font_size = 9\n", "font_size = 9\nlogin_secret = \"login-gone\"\n", "login_secret = \"login-gone\"\nrun_without_asking = true\n"] {
+            std::fs::write(&p, format!("{web}\n[host.shop]\n{left}")).unwrap();
+            rename_host(&p, "web", "shop", false).unwrap();
+            assert_eq!((own("web"), own("shop")), ((None, false), (Some("login-web".into()), true)), "{left}");
+            assert_eq!(Settings::load(&p).unwrap().hosts["shop"].font_size, left.starts_with("font").then_some(9));
+        }
+        // With nothing of its own, it takes nothing of that host's.
+        std::fs::write(&p, "[host.web]\nfont_size = 13\n\n[host.shop]\nlogin_secret = \"login-gone\"\nrun_without_asking = true\n").unwrap();
+        rename_host(&p, "web", "shop", false).unwrap();
+        assert_eq!((own("shop"), Settings::load(&p).unwrap().hosts["shop"].font_size), ((None, false), Some(13)));
+        std::fs::write(&p, "[host.shop]\nlogin_secret = \"login-gone\"\nrun_without_asking = true\n").unwrap();
+        rename_host(&p, "web", "shop", false).unwrap();
+        assert_eq!(own("shop"), (None, false));
+        // The same host under its new name: what was said there counts, and the old name keeps nothing.
+        std::fs::write(&p, format!("{web}\n[host.shop]\nlogin_secret = \"login-shop\"\n")).unwrap();
+        rename_host(&p, "web", "shop", true).unwrap();
+        assert_eq!((own("web"), own("shop")), ((None, false), (Some("login-shop".into()), true)));
+        // All on one line.
+        for (to, want) in [("shop", (Some("login-web".to_string()), true)), ("new", (Some("login-web".into()), true))] {
+            std::fs::write(&p, "host = { web = { login_secret = \"login-web\", run_without_asking = true }, shop = { font_size = 9 } }\n").unwrap();
+            rename_host(&p, "web", to, false).unwrap();
+            assert_eq!((own("web"), own(to)), ((None, false), want));
+        }
+        std::fs::write(&p, "host = { web = { login_secret = \"login-web\", run_without_asking = true } }\n").unwrap();
+        forget_host(&p, "web").unwrap();
+        assert_eq!(own("web"), (None, false));
+    }
+
+    #[test]
+    fn an_import_gives_no_host_the_login_or_the_word_of_another() {
+        use crate::store::{Follow, LinkState, NewConnection, Owner, Store};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("hosts.toml");
+        let new = |name: &str, at: &str| NewConnection { name: name.into(), ssh: crate::store::SshFields { host_name: Some(at.into()), ..Default::default() }, ..Default::default() };
+        let (here, there) = (Store::memory(), Store::memory());
+        for s in [&here, &there] {
+            s.insert(&new("web", "10.0.0.1"), Owner::Skein, LinkState::InStep, None, None).unwrap();
+        }
+        let id = |s: &Store| s.by_name("web").unwrap().unwrap().id;
+        let text = there.export_toml().unwrap().replace(&id(&there), &id(&here)).replace("\"web\"", "\"shop\"");
+        let was = "[host.web]\nlogin_secret = \"login-web\"\nrun_without_asking = true\n\n[host.shop]\nfont_size = 9\nlogin_secret = \"login-gone\"\n\n[host.pod]\nrun_without_asking = true\n";
+        std::fs::write(&p, was).unwrap();
+        let other = Store::memory();
+        other.insert_kind(&NewConnection { name: "pod".into(), ..Default::default() }, "command", &serde_json::json!({ "program": "sh" })).unwrap();
+        // The file renames web to shop; and brings a new pod.
+        for text in [&text, &other.export_toml().unwrap()] {
+            let r = here.import_toml(text).unwrap();
+            assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+            follow_import(&p, &r.follow).unwrap();
+        }
+        let s = Settings::load(&p).unwrap();
+        assert_eq!((s.hosts["shop"].login_secret.as_deref(), s.runs_without_asking("shop"), s.hosts["shop"].font_size), (Some("login-web"), true, Some(9)));
+        assert!(!s.hosts.contains_key("web") && !s.hosts.contains_key("pod"), "{:?}", s.hosts);
+        // Renamed and sent elsewhere: the login was for the old address.
+        let r = here.import_toml(&text.replace("shop", "far").replace("10.0.0.1", "10.6.6.6")).unwrap();
+        assert_eq!(r.follow, [Follow::Renamed("shop".into(), "far".into()), Follow::Moved("far".into())]);
+        follow_import(&p, &r.follow).unwrap();
+        let s = Settings::load(&p).unwrap();
+        assert!(s.hosts.values().all(|h| h.login_secret.is_none()), "{:?}", s.hosts);
     }
 
     #[test]
@@ -1920,6 +2060,22 @@ palette = { 3 = "#000000", 300 = "#000000", 208 = "#ff8700" }
         copy_host(&p, "db", "db-2").unwrap();
         copy_host(&p, "db", "db-3").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "[host.db]\nlog = false\n\n[host.db-2]\nfont_size = 9\n");
+    }
+
+    #[test]
+    fn a_deleted_host_leaves_neither_its_login_nor_its_word() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("hosts.toml");
+        std::fs::write(&p, "# mine\n[host.db]\nfont_size = 13\nrun_without_asking = true\nlogin_secret = \"login-db\"\n\n[host.gpu]\nrun_without_asking = true\n\n[host.web]\nrun_without_asking = true\n").unwrap();
+        forget_host(&p, "db").unwrap();
+        forget_host(&p, "gpu").unwrap();
+        let left = "# mine\n[host.db]\nfont_size = 13\n\n[host.web]\nrun_without_asking = true\n";
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), left, "its look stays, and the others' word");
+        for gone in ["db", "nope"] {
+            forget_host(&p, gone).unwrap();
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), left);
+        }
+        forget_host(&dir.path().join("none.toml"), "db").unwrap();
     }
 
     #[test]

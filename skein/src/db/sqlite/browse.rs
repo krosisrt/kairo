@@ -6,7 +6,7 @@
 //! key, there never NULL. A view or a virtual table has neither, and no order.
 
 use super::{error, prepare, rows, DbError, Sqlite};
-use crate::db::browse::{around, begins, in_filter, most_related, page_sql, quoted, Ask, Index, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
+use crate::db::browse::{around, begins, in_filter, most_related, page_sql, quoted, Ask, Index, KeyLink, Keys, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_KEY_TEXT, MAX_OBJECTS};
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, ToSql};
 use std::collections::{hash_map::Entry, HashMap, HashSet};
@@ -264,6 +264,53 @@ fn unique_columns(c: &Connection, schema: &str, table: &str) -> Result<UniqueCol
     Ok(out)
 }
 
+/// A table's primary key and its own foreign keys, up to [`MAX_KEY_TEXT`] of them.
+fn keys(c: &Connection, schema: &str, name: &str) -> Result<Keys, DbError> {
+    let key = table(c, schema, name)?.key;
+    let rows = all(
+        c,
+        "select id, \"table\", \"from\", \"to\" from pragma_foreign_key_list(?1, ?2) order by id, seq",
+        &[&name, &schema],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)),
+    )?;
+    if rows.is_empty() {
+        return Ok(Keys { key, links: vec![] });
+    }
+    // Listed once: SQLite goes through all of them for each name asked.
+    let tables = all(c, "select name from pragma_table_list where schema = ?1 and type = 'table'", &[&schema], |r| r.get::<_, String>(0))?;
+    let tables: HashMap<String, String> = tables.into_iter().map(|t| (t.to_ascii_lowercase(), t)).collect();
+    // Each other table's primary key, read once.
+    let mut primary: HashMap<&str, Vec<String>> = HashMap::new();
+    let (mut links, mut text) = (Vec::new(), 0);
+    for of in rows.chunk_by(|a, b| a.0 == b.0) {
+        // SQLite takes a key to a table there is not: it leads nowhere. The name is the other table's own, in its case.
+        let Some(to) = tables.get(&of[0].1.to_ascii_lowercase()) else { continue };
+        // Without the other's columns it means its primary key.
+        let theirs: &[String] = if of.iter().all(|r| r.3.is_some()) {
+            &[]
+        } else {
+            match primary.entry(to.as_str()) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(all(c, "select name from pragma_table_xinfo(?1, ?2) where pk > 0 order by pk", &[to, &schema], |r| r.get::<_, String>(0))?),
+            }
+        };
+        let to_columns: Vec<&str> = of.iter().enumerate().map(|(i, r)| r.3.as_deref().or_else(|| theirs.get(i).map(String::as_str)).unwrap_or_default()).collect();
+        text += schema.len() + to.len() + of.iter().map(|r| r.2.len()).sum::<usize>() + to_columns.iter().map(|t| t.len()).sum::<usize>();
+        // A record is whole without the rest.
+        if text > MAX_KEY_TEXT {
+            break;
+        }
+        links.push(KeyLink {
+            columns: of.iter().map(|r| r.2.clone()).collect(),
+            schema: schema.into(),
+            name: to.clone(),
+            kind: Kind::Table,
+            to_columns: to_columns.into_iter().map(String::from).collect(),
+        });
+    }
+    Ok(Keys { key, links })
+}
+
 /// A foreign key stays in its schema, and SQLite keeps no name for it.
 fn relations(c: &Connection, schema: &str, name: Option<&str>) -> Result<Relations, DbError> {
     let tables = all(c, "select l.name from pragma_table_list l where l.schema = ?1 and l.type = 'table' and l.name not like 'sqlite\\_%' escape '\\' order by l.name", &[&schema], |r| r.get::<_, String>(0))?;
@@ -305,6 +352,7 @@ fn relations(c: &Connection, schema: &str, name: Option<&str>) -> Result<Relatio
     let made = shown.iter().map(|t| table(c, schema, &tables[*t])).collect::<Result<Vec<_>, _>>()?;
     let mut links = Vec::new();
     let mut unique_in: HashMap<usize, UniqueColumns> = HashMap::new();
+    let mut text = 0;
     for k in keys {
         let (Some(&from), Some(&to)) = (place.get(&k.from), place.get(&k.to)) else { continue };
         let is = |a: &str| k.columns.iter().any(|b| a.eq_ignore_ascii_case(b));
@@ -318,6 +366,10 @@ fn relations(c: &Connection, schema: &str, name: Option<&str>) -> Result<Relatio
             unique = k.columns.iter().filter_map(|c| indexes.get(&c.to_ascii_lowercase())).flatten().any(|rest| rest.iter().all(|c| is(c)));
         }
         let optional = made[from].columns.iter().any(|c| c.nullable && is(&c.name));
+        text += k.there.iter().enumerate().map(|(i, t)| t.as_ref().or_else(|| made[to].key.get(i)).map_or(0, String::len)).sum::<usize>();
+        if text > MAX_KEY_TEXT {
+            return Err(DbError::other("the foreign keys here are too many, or their names too long, to be drawn"));
+        }
         let to_columns = k.there.iter().enumerate().map(|(i, t)| t.clone().or_else(|| made[to].key.get(i).cloned()).unwrap_or_default()).collect();
         links.push(Link { name: String::new(), from, to, from_columns: k.columns, to_columns, unique, optional });
     }
@@ -389,6 +441,11 @@ impl Sqlite {
     pub async fn structure(&self, schema: &str, name: &str) -> Result<Structure, DbError> {
         let (schema, name) = (schema.to_string(), name.to_string());
         self.on(move |c| structure(c, &schema, &name)).await
+    }
+
+    pub async fn keys(&self, schema: &str, name: &str) -> Result<Keys, DbError> {
+        let (schema, name) = (schema.to_string(), name.to_string());
+        self.on(move |c| keys(c, &schema, &name)).await
     }
 
     pub async fn relations(&self, schema: &str, name: Option<&str>) -> Result<Relations, DbError> {

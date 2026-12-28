@@ -55,7 +55,8 @@
     beginDrag(e, { kind: node.isDir ? 'folder' : 'file', id: node.path, label: node.name, data: { dir: node.isDir } });
   }
 
-  const indent = $derived(depth * 6);
+  /** The grid of the sidebar (theme-kit .tk-side-list): 12 px a level, the first at its start. */
+  const level = $derived(depth - 1);
   const FileIcon  = $derived(kindIcon(node.file?.file_kind));
   const DirIcon   = $derived(expanded ? FolderOpen : Folder);
   const isEmpty   = $derived(!node.isDir && (node.file?.size ?? 1) === 0);
@@ -116,7 +117,7 @@
   <button
     class="snippet-row"
     class:snippet-selected={selected}
-    style="padding-left: {indent + 24}px"
+    style="padding-left: {41 + level * 12}px"
     onclick={() => onSelect(node.path, hit.source === 'Fts' ? hit.line : null)}
     tabindex="-1"
   >
@@ -133,7 +134,7 @@
   <button
     class="tree-row dir-row tk-side-row"
     class:hidden-entry={node.hidden}
-    style="padding-left: {indent + 6}px"
+    style:--tk-depth={level}
     onpointerdown={press}
     onclick={() => toggle(node.path)}
     oncontextmenu={openCtx}
@@ -154,7 +155,7 @@
     data-path={node.path}
     class:selected
     class:tk-selected={selected}
-    style="padding-left: {indent + 6}px"
+    style:--tk-depth={level}
     onpointerdown={press}
     onclick={() => onSelect(node.path)}
     oncontextmenu={openCtx}

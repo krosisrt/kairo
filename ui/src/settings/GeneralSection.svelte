@@ -80,169 +80,9 @@
 </script>
 
 <div class="tab-content">
-  <!-- ── Sidebar ─────────────────────────────────────────── -->
-  <section>
-    <h3 class="section-title">Sidebar</h3>
-    <div class="section-body">
-
-      <div class="setting-row">
-        <span class="setting-label">Min width</span>
-        <div class="input-row">
-          <input type="number"
-            class="num-input"
-            min={SIDEBAR_WIDTH.min} max={SIDEBAR_WIDTH.max} step="1"
-            bind:value={draft.sidebarMinWidth}
-            onchange={widths}
-          />
-          <span class="unit">px</span>
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <span class="setting-label">Default width</span>
-        <div class="input-row">
-          <input type="number"
-            class="num-input"
-            min={draft.sidebarMinWidth} max={draft.sidebarMaxWidth} step="1"
-            bind:value={draft.sidebarDefaultWidth}
-            onchange={widths}
-          />
-          <span class="unit">px</span>
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <span class="setting-label">Max width</span>
-        <div class="input-row">
-          <input type="number"
-            class="num-input"
-            min={SIDEBAR_WIDTH.min} max={SIDEBAR_WIDTH.max} step="1"
-            bind:value={draft.sidebarMaxWidth}
-            onchange={widths}
-          />
-          <span class="unit">px</span>
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <span class="setting-label">Sort by</span>
-        <div class="input-row">
-          <select class="select-input" bind:value={draft.treeSort}>
-            <option value="name">Name</option>
-            <option value="type">Type (extension)</option>
-            <option value="size">Size</option>
-            <option value="modified">Date modified</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <span class="setting-label">Order</span>
-        <div class="input-row">
-          <select class="select-input" bind:value={draft.treeSortDir}>
-            <option value="asc">↑ Ascending</option>
-            <option value="desc">↓ Descending</option>
-          </select>
-        </div>
-      </div>
-
-    </div>
-  </section>
-
-  <!-- ── Recent (OCU-62) ────────────────────────────────── -->
-  <section>
-    <h3 class="section-title">Recent files</h3>
-    <div class="section-body">
-
-      <div class="setting-row">
-        <span class="setting-label">Show in the sidebar</span>
-        <Checkbox bind:checked={draft.showRecent} label="Show recent files in the sidebar" />
-      </div>
-
-      {#if draft.showRecent}
-        <div class="setting-row">
-          <span class="setting-label">Files listed</span>
-          <div class="input-row">
-            <select class="select-input" bind:value={draft.recentCount}>
-              {#each RECENT_COUNTS as n (n)}<option value={n}>{n}</option>{/each}
-            </select>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <span class="setting-label">Include git repositories</span>
-          <Checkbox bind:checked={draft.recentRepos} label="Include files in git repositories" />
-        </div>
-
-        <div class="setting-row span-full">
-          <span class="setting-label">Folders</span>
-          <div class="template-wrap">
-            <div class="folder-chips">
-              {#each draft.recentFolders as folder (folder)}
-                <span class="folder-chip" title={folder}>
-                  <span class="folder-path">{folder}</span>
-                  <button
-                    class="folder-x"
-                    title="Remove"
-                    aria-label="Remove {folder}"
-                    onclick={() => (draft.recentFolders = draft.recentFolders.filter((f) => f !== folder))}
-                  >&times;</button>
-                </span>
-              {/each}
-              <button class="browse-btn" onclick={addRecentFolder}>Add folder…</button>
-            </div>
-            <p class="token-hint">
-              {#if notIndexed.length}
-                Nothing indexed in {notIndexed.join(', ')}: add it in Paths &amp; files.
-              {:else}
-                The newest files by creation date, of the indexed types.
-              {/if}
-            </p>
-          </div>
-        </div>
-      {/if}
-
-    </div>
-  </section>
-
-  <!-- ── Document ────────────────────────────────────────── -->
-  <section>
-    <h3 class="section-title">Document</h3>
-    <div class="section-body">
-
-      <div class="setting-row">
-        <span class="setting-label">Toolbar position</span>
-        <div class="input-row">
-          <select class="select-input" bind:value={draft.toolbarPosition}>
-            <option value="top">Top</option>
-            <option value="bottom">Bottom</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="setting-cell">
-        <div class="setting-row">
-          <span class="setting-label">Collapse toolbar at</span>
-          <div class="input-row">
-            <input type="number"
-              class="num-input"
-              min="5" max="100" step="5"
-              bind:value={draft.toolbarCollapseThreshold}
-            />
-            <span class="unit">%</span>
-          </div>
-        </div>
-        <p class="token-hint">
-          Share of the header the toolbar may take before it folds into <strong>⋯</strong>.
-        </p>
-      </div>
-
-    </div>
-  </section>
-
   <!-- ── Content view ───────────────────────────────────── -->
   <section>
-    <h3 class="section-title">Content</h3>
+    <h3 class="section-title">Text and saving</h3>
     <div class="section-body">
 
       <div class="setting-row">
@@ -334,6 +174,195 @@
     </div>
   </section>
 
+  <!-- ── Sidebar ─────────────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">Sidebar</h3>
+    <div class="section-body">
+
+      <div class="setting-row">
+        <span class="setting-label">Sort by</span>
+        <div class="input-row">
+          <select class="select-input" bind:value={draft.treeSort}>
+            <option value="name">Name</option>
+            <option value="type">Type (extension)</option>
+            <option value="size">Size</option>
+            <option value="modified">Date modified</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Order</span>
+        <div class="input-row">
+          <select class="select-input" bind:value={draft.treeSortDir}>
+            <option value="asc">↑ Ascending</option>
+            <option value="desc">↓ Descending</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Default width</span>
+        <div class="input-row">
+          <input type="number"
+            class="num-input"
+            min={draft.sidebarMinWidth} max={draft.sidebarMaxWidth} step="1"
+            bind:value={draft.sidebarDefaultWidth}
+            onchange={widths}
+          />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Min width</span>
+        <div class="input-row">
+          <input type="number"
+            class="num-input"
+            min={SIDEBAR_WIDTH.min} max={SIDEBAR_WIDTH.max} step="1"
+            bind:value={draft.sidebarMinWidth}
+            onchange={widths}
+          />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Max width</span>
+        <div class="input-row">
+          <input type="number"
+            class="num-input"
+            min={SIDEBAR_WIDTH.min} max={SIDEBAR_WIDTH.max} step="1"
+            bind:value={draft.sidebarMaxWidth}
+            onchange={widths}
+          />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ── Recent (OCU-62) ────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">Recent files</h3>
+    <div class="section-body">
+
+      <div class="setting-row">
+        <span class="setting-label">Show in the sidebar</span>
+        <Checkbox bind:checked={draft.showRecent} label="Show recent files in the sidebar" />
+      </div>
+
+      {#if draft.showRecent}
+        <div class="setting-row">
+          <span class="setting-label">Files listed</span>
+          <div class="input-row">
+            <select class="select-input" bind:value={draft.recentCount}>
+              {#each RECENT_COUNTS as n (n)}<option value={n}>{n}</option>{/each}
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">Include git repositories</span>
+          <Checkbox bind:checked={draft.recentRepos} label="Include files in git repositories" />
+        </div>
+
+        <div class="setting-row span-full">
+          <span class="setting-label">Folders</span>
+          <div class="template-wrap">
+            <div class="folder-chips">
+              {#each draft.recentFolders as folder (folder)}
+                <span class="folder-chip" title={folder}>
+                  <span class="folder-path">{folder}</span>
+                  <button
+                    class="folder-x"
+                    title="Remove"
+                    aria-label="Remove {folder}"
+                    onclick={() => (draft.recentFolders = draft.recentFolders.filter((f) => f !== folder))}
+                  >&times;</button>
+                </span>
+              {/each}
+              <button class="browse-btn" onclick={addRecentFolder}>Add folder…</button>
+            </div>
+            <p class="token-hint">
+              {#if notIndexed.length}
+                Nothing indexed in {notIndexed.join(', ')}: add it in Files.
+              {:else}
+                The newest files by creation date, of the indexed types.
+              {/if}
+            </p>
+          </div>
+        </div>
+      {/if}
+
+    </div>
+  </section>
+
+  <!-- ── Toolbar ────────────────────────────────────────── -->
+  <section>
+    <h3 class="section-title">Toolbar</h3>
+    <div class="section-body">
+
+      <div class="setting-row">
+        <span class="setting-label">Toolbar position</span>
+        <div class="input-row">
+          <select class="select-input" bind:value={draft.toolbarPosition}>
+            <option value="top">Top</option>
+            <option value="bottom">Bottom</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="setting-cell">
+        <div class="setting-row">
+          <span class="setting-label">Collapse toolbar at</span>
+          <div class="input-row">
+            <input type="number"
+              class="num-input"
+              min="5" max="100" step="5"
+              bind:value={draft.toolbarCollapseThreshold}
+            />
+            <span class="unit">%</span>
+          </div>
+        </div>
+        <p class="token-hint">
+          Share of the header the toolbar may take before it folds into <strong>⋯</strong>.
+        </p>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ── Updates (OCU-56) ───────────────────────────────── -->
+  {#if config && isMac}
+    <section>
+      <h3 class="section-title">Updates</h3>
+      <div class="section-body">
+
+        <div class="setting-cell">
+          <div class="setting-row">
+            <span class="setting-label">Check for updates automatically</span>
+            <Checkbox bind:checked={config.check_updates} label="Check for updates automatically" />
+          </div>
+          <p class="token-hint">
+            Kairo looks for a new version when it starts and once a day, and asks before installing it.
+          </p>
+        </div>
+
+      </div>
+    </section>
+  {:else if system?.managed}
+    <section>
+      <h3 class="section-title">Updates</h3>
+      <div class="section-body">
+        <div class="setting-cell">
+          <p class="token-hint">{system.update ? `Kairo ${system.update.version} is ready: it installs within a few minutes of closing Kairo.` : 'New versions install by themselves, while Kairo is closed. The title bar says when one is waiting.'}</p>
+        </div>
+      </div>
+    </section>
+  {/if}
+
   <!-- ── Command line ───────────────────────────────────── -->
   {#if command}
     <section>
@@ -368,35 +397,6 @@
       </div>
     </section>
   {/if}
-
-  <!-- ── Updates (OCU-56) ───────────────────────────────── -->
-  {#if config && isMac}
-    <section>
-      <h3 class="section-title">Updates</h3>
-      <div class="section-body">
-
-        <div class="setting-cell">
-          <div class="setting-row">
-            <span class="setting-label">Check for updates automatically</span>
-            <Checkbox bind:checked={config.check_updates} label="Check for updates automatically" />
-          </div>
-          <p class="token-hint">
-            Kairo looks for a new version when it starts and once a day, and asks before installing it.
-          </p>
-        </div>
-
-      </div>
-    </section>
-  {:else if system?.managed}
-    <section>
-      <h3 class="section-title">Updates</h3>
-      <div class="section-body">
-        <div class="setting-cell">
-          <p class="token-hint">{system.update ? `Kairo ${system.update.version} is ready: it installs within a few minutes of closing Kairo.` : 'New versions install by themselves, while Kairo is closed. The title bar says when one is waiting.'}</p>
-        </div>
-      </div>
-    </section>
-  {/if}
 </div>
 
 <style>
@@ -426,15 +426,14 @@
     border-bottom: 1px solid var(--border-divider);
   }
 
-  /* Same column model as About > Keyboard shortcuts: fluid auto-fill tracks
-     (three in the fixed-size settings window). Each setting occupies one track;
+  /* Two columns, as every page of settings. Each setting occupies one track;
      only the path and name-template rows (.span-full) take the whole width.
      Cells align to the top of their grid row: a setting with a caption under it
      makes the row taller, and its neighbours without one must stay level with
      its control, not drift to the row's middle. */
   .section-body {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-flow: row dense;
     gap: 10px 24px;
     align-items: start;

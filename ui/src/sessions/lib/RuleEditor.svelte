@@ -270,7 +270,7 @@
 
 <div class="editor">
   <aside class="sets">
-    <h3>Rule sets</h3>
+    <h3 class="tk-settings-h">Rule sets</h3>
     {#each sets as s (s.name)}
       <button class="set" class:on={s.name === selected} onclick={() => pick(s.name)}>
         <span>{s.name}</span><span class="origin origin-{s.origin}">{originLabel[s.origin]}</span>
@@ -424,7 +424,7 @@
 
   <section class="preview">
     <div class="head">
-      <h3>Preview</h3>
+      <h3 class="tk-settings-h">Preview</h3>
       <div class="head-buttons">
         <button class:on={source === 'sample'} onclick={() => (source = 'sample')}>Sample text</button>
         <button class:on={source === 'tab'} onclick={showTab} title="Reads them again">This tab, last 200 lines</button>
@@ -455,20 +455,17 @@
     border-right: 1px solid var(--border-divider);
     padding-right: 12px;
   }
-  h3 {
-    margin: 0 0 8px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-tertiary);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .head h3 {
+  .rules .head h3 {
     margin: 0;
-    text-transform: none;
     font-size: 14px;
+    font-weight: 600;
     color: var(--text-primary);
-    letter-spacing: 0;
+  }
+  /* The rule above it is the preview's own. */
+  .preview .head h3 {
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
   /* theme-kit §4c: 22 px in pages, on the field surface; the primary one in the accent. */
   button {
@@ -521,6 +518,7 @@
     color: var(--group-staging);
   }
   .hint {
+    margin: 10px 0 0;
     font-size: 11px;
     color: var(--text-tertiary);
     line-height: 1.45;
@@ -554,7 +552,7 @@
     position: sticky;
     top: 0;
     z-index: 1;
-    padding: 2px 0 6px;
+    padding: 0 0 6px;
     background: var(--bg-app);
   }
   .head {

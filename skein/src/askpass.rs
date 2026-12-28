@@ -132,6 +132,18 @@ pub fn remember_as(alias: &str, named: Option<&str>, kind: Kind) -> String {
     }
 }
 
+/// `name`, or with a number after it when another host's login is kept under it: a renamed host still names
+/// what it had, and two names can be written alike (`a:b`, `a-b`). One password would go to both servers.
+pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut free = name.to_string();
+    let mut n = 1;
+    while taken(&free) {
+        n += 1;
+        free = format!("{name}-{n}");
+    }
+    free
+}
+
 /// The rule (DESIGN §8): a password or passphrase prompt is answered from the keychain once per
 /// connection when the host has a stored secret for it (`has_secret`: with [`is_the_hosts`] and
 /// [`suits`]; `used`: it was sent already, so a second prompt means it was wrong); host keys,
@@ -276,6 +288,14 @@ mod tests {
         assert_eq!(kept_as("web1", Some("login-web1"), Kind::Passphrase, none).as_deref(), Some("login-web1"));
         assert_eq!(kept_as("web1", Some("key-web1"), Kind::Password, with_key), None);
         assert_eq!(kept_as("web1", None, Kind::Password, none), None);
+    }
+
+    #[test]
+    fn a_new_host_of_a_renamed_ones_name_keeps_its_password_apart() {
+        let s = crate::settings::Settings::parse("[host.shop]\nlogin_secret = \"login-web\"\n[group.lab]\nlogin_secret = \"login-web-2\"\n[host.nas]\nlogin_secret = \"login-nas\"\n").unwrap();
+        let name = |alias: &str| free_name(&remember_as(alias, None, Kind::Password), |n| s.names_login_elsewhere(alias, n));
+        assert_eq!((name("web").as_str(), name("nas").as_str(), name("new").as_str()), ("login-web-3", "login-nas", "login-new"));
+        assert_eq!(name("a:b"), "login-a-b");
     }
 
     #[test]

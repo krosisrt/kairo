@@ -8,9 +8,8 @@
   import { isView, kindText, objectText, pageText, type DbObject, type Named, type Page, type Start, type Structure } from './browse';
   import { asDbError, errorText, leftOut, took, type DbError } from './databases';
   import Icon from './Icon.svelte';
-  import { factsOf, type Facts } from './record';
+  import { factsOf, type Facts, type Keys } from './record';
   import RecordRows from './RecordRows.svelte';
-  import type { Relations } from './relations';
 
   let {
     object,
@@ -128,9 +127,9 @@
     if (!record || view !== 'rows' || !shown || busy || !connected || !page || reading || facts?.of === o) return;
     facts = { of: o, are: null };
     if (isView(o.kind) || o.partition) return;
-    ask<Relations>('db_relations', { schema: o.schema, name: o.name }).then(
+    ask<Keys>('db_keys', { schema: o.schema, name: o.name }).then(
       (r) => {
-        if (object === o) facts = { of: o, are: factsOf(r, o, dialect) };
+        if (object === o) facts = { of: o, are: factsOf(r, dialect) };
       },
       // The record is whole without them.
       () => {},

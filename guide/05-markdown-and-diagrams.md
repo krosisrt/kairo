@@ -2,7 +2,7 @@
 title: "Markdown and diagrams"
 description: "The preview of a note, what it can show, diagrams, slides, and an HTML file to give away"
 order: 5
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: markdown.overview -->

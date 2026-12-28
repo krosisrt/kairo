@@ -54,6 +54,7 @@ export interface MenuState {
   showHidden: boolean;
   /** A terminal is in front: the menu shows the keys that work in it. */
   terminal?: boolean;
+  database?: boolean;
 }
 
 export function appMenu(state: MenuState, run: (id: string) => void): MenuGroup[] {
@@ -66,7 +67,7 @@ export function appMenu(state: MenuState, run: (id: string) => void): MenuGroup[
       label,
       keys: keysOf(id, 'linux', state.terminal ? 'terminal' : 'editor'),
       // Find works without a document too: it goes to the header's search field.
-      disabled: (!!c?.editor && !state.editor && id !== 'findReplace') || (!!c?.terminal && !state.terminal),
+      disabled: (!!c?.editor && !state.editor && id !== 'findReplace') || (!!c?.terminal && !state.terminal && !(c.database && state.database)),
       checked: id === 'showHidden' ? state.showHidden : undefined,
       run: () => run(id),
     };

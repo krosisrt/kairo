@@ -96,8 +96,7 @@
   {:else if page === 'connections'}
     {#if lookError}<p role="alert">What Skein left here could not be read: {lookError}</p>{/if}
     {#if look && !look.taken}<SkeinImport {look} onlook={lookForSkein} ontaken={() => void connections?.load()} />{/if}
-    <SshConfigPanel bind:this={connections} />
-    <SessionsPanel part="files" />
+    <SshConfigPanel bind:this={connections}><SessionsPanel part="files" /></SshConfigPanel>
     {#if look?.taken}<SkeinImport {look} onlook={lookForSkein} ontaken={() => void connections?.load()} />{/if}
   {:else if page === 'secrets'}
     <SecretsPanel />
@@ -131,7 +130,7 @@
   .page {
     flex: 1;
     min-height: 0;
-    padding: 12px 20px 20px;
+    padding: 14px 20px 20px;
     overflow: auto;
     box-sizing: border-box;
   }

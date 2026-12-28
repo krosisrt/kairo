@@ -242,65 +242,9 @@
 </script>
 
 <div class="tab-content">
-  <section>
-    <h3 class="section-title">Indexed file types</h3>
-    <div class="section-body">
-      <p class="hint">
-        Only files with these extensions are indexed, searched, and shown in the tree.
-        Changing this list rebuilds the index.
-      </p>
-
-      {#if draft}
-        <div class="chips">
-          {#each draft.allowed_extensions as ext (ext)}
-            <span class="chip">
-              <span class="chip-label">.{ext}</span>
-              <button class="chip-x" title="Remove" onclick={() => removeExt(ext)}>&times;</button>
-            </span>
-          {/each}
-          {#if draft.allowed_extensions.length === 0}
-            <span class="empty-note">No extensions — nothing will be indexed.</span>
-          {/if}
-        </div>
-
-        <div class="add-row">
-          <input
-            type="text"
-            class="text-input"
-            placeholder="Add extension (e.g. rs, toml) — Enter to add"
-            bind:value={newExt}
-            onkeydown={onKeydown}
-          />
-          <button class="add-btn" onclick={addExt}>Add</button>
-        </div>
-
-        <div class="setting-row toggle-row">
-          <span class="setting-label wide">Index files with no extension</span>
-          <Checkbox bind:checked={draft.index_extensionless} label="Index files with no extension" />
-        </div>
-        <p class="hint sub">
-          Includes files like <code>Makefile</code>, <code>Dockerfile</code>, <code>LICENSE</code>.
-        </p>
-
-        <div class="setting-row toggle-row">
-          <span class="setting-label wide">Show hidden files</span>
-          <Checkbox bind:checked={draft.show_hidden} label="Show hidden files" />
-        </div>
-        <p class="hint sub">
-          Files and folders whose name starts with a dot, like <code>.github</code> or
-          <code>.gitignore</code>, shown dimmed. <code>.env</code> files,
-          like private keys, are listed by name only:
-          their contents are never stored in the index or searched. Also View › Show Hidden Files ({keyLabel('showHidden')}).
-        </p>
-      {:else}
-        <p class="hint">Loading…</p>
-      {/if}
-    </div>
-  </section>
-
   <!-- ── Indexed paths ─────────────────────────────────────── -->
   <section>
-    <h3 class="section-title">Indexed paths</h3>
+    <h3 class="section-title">Indexed folders</h3>
     <div class="section-body">
       <p class="hint">
         Folders scanned for content. Drag to reorder — the sidebar follows immediately.
@@ -356,17 +300,59 @@
     </div>
   </section>
 
-  <!-- ── What takes the space ──────────────────────────────── -->
-  <section bind:this={usageSection}>
-    <h3 class="section-title">Index usage</h3>
+  <section>
+    <h3 class="section-title">File types</h3>
     <div class="section-body">
-      <p class="hint">What takes the space in the index. Exclude what you never search: build output, test results, copies.</p>
-      <IndexUsage
-        roots={folders.map((f) => f.path)}
-        folder={place?.folder}
-        bind:loaded={usageLoaded}
-        onexclude={(pattern) => addIgnore([pattern]).catch(() => {})}
-      />
+      <p class="hint">
+        Only files with these extensions are indexed, searched, and shown in the tree.
+        Changing this list rebuilds the index.
+      </p>
+
+      {#if draft}
+        <div class="chips">
+          {#each draft.allowed_extensions as ext (ext)}
+            <span class="chip">
+              <span class="chip-label">.{ext}</span>
+              <button class="chip-x" title="Remove" onclick={() => removeExt(ext)}>&times;</button>
+            </span>
+          {/each}
+          {#if draft.allowed_extensions.length === 0}
+            <span class="empty-note">No extensions — nothing will be indexed.</span>
+          {/if}
+        </div>
+
+        <div class="add-row">
+          <input
+            type="text"
+            class="text-input"
+            placeholder="Add extension (e.g. rs, toml) — Enter to add"
+            bind:value={newExt}
+            onkeydown={onKeydown}
+          />
+          <button class="add-btn" onclick={addExt}>Add</button>
+        </div>
+
+        <div class="setting-row toggle-row">
+          <span class="setting-label wide">Index files with no extension</span>
+          <Checkbox bind:checked={draft.index_extensionless} label="Index files with no extension" />
+        </div>
+        <p class="hint sub">
+          Includes files like <code>Makefile</code>, <code>Dockerfile</code>, <code>LICENSE</code>.
+        </p>
+
+        <div class="setting-row toggle-row">
+          <span class="setting-label wide">Show hidden files</span>
+          <Checkbox bind:checked={draft.show_hidden} label="Show hidden files" />
+        </div>
+        <p class="hint sub">
+          Files and folders whose name starts with a dot, like <code>.github</code> or
+          <code>.gitignore</code>, shown dimmed. <code>.env</code> files,
+          like private keys, are listed by name only:
+          their contents are never stored in the index or searched. Also View › Show Hidden Files ({keyLabel('showHidden')}).
+        </p>
+      {:else}
+        <p class="hint">Loading…</p>
+      {/if}
     </div>
   </section>
 
@@ -435,10 +421,24 @@
         {#if ignoreError}
           <p class="path-error">{ignoreError}</p>
         {:else}
-          <!-- Always there: it is the page's last line, and would show below the fold. -->
+          <!-- Always there, so nothing below moves while one types. -->
           <p class="hint status" role="status">{preview}</p>
         {/if}
       {/if}
+    </div>
+  </section>
+
+  <!-- ── What takes the space ──────────────────────────────── -->
+  <section bind:this={usageSection}>
+    <h3 class="section-title">Index usage</h3>
+    <div class="section-body">
+      <p class="hint">What takes the space in the index. Exclude what you never search: build output, test results, copies.</p>
+      <IndexUsage
+        roots={folders.map((f) => f.path)}
+        folder={place?.folder}
+        bind:loaded={usageLoaded}
+        onexclude={(pattern) => addIgnore([pattern]).catch(() => {})}
+      />
     </div>
   </section>
 </div>

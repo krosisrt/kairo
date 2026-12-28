@@ -2,7 +2,7 @@
 title: "Running commands"
 description: "Run a command from a note, choose where it runs, and use Kairo from other programs"
 order: 13
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: commands.overview -->
@@ -106,7 +106,8 @@ It depends on where the text comes from and where it goes:
 
 For a host, **Don't ask again for** `web1` in the question turns it off:
 
-- This counts for that host only. From then on, notes and other programs can run text there without a question.
+- This counts for that host only. From then on, notes and other programs can run text there without a question. It goes along when you
+  rename the host, and ends when you remove it.
 - A question about several lines from a note comes in any case, until you turn that one off.
 - To have the question back, open **Details and Settings…** of the host and turn on **Ask before another app runs text here (kairo run)**.
 

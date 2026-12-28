@@ -281,7 +281,10 @@ async fn connect_ftp(app: &AppHandle, window: &str, host: &str, p: &FtpParams, i
         match Ftp::connect(p, &pw, pin.as_deref()).await {
             Ok(f) => {
                 if let (Some((pw, true)), Some(i)) = (&password, id) {
-                    let name = format!("ftp-{}", skein::logging::safe_name(host));
+                    // The one it has, or one that no other host's password is under (a renamed host keeps its own).
+                    let others = hosts.with_store(|s| s.credentials("password")).unwrap_or_default();
+                    let taken = |n: &str| others.iter().any(|(h, kept)| h != host && kept == n);
+                    let name = cred("password").filter(|n| !taken(n)).unwrap_or_else(|| skein::askpass::free_name(&format!("ftp-{}", skein::logging::safe_name(host)), taken));
                     match Keychain.set(&name, pw) {
                         Ok(()) => {
                             let _ = hosts.with_store(|s| s.set_credential(i, "password", Some(&name)));

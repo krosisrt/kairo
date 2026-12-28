@@ -2,7 +2,7 @@
 title: "How Kairo works"
 description: "Folders and the index, tabs, hosts and sessions, and where Kairo keeps things"
 order: 1
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: concepts.overview -->
@@ -27,13 +27,13 @@ Kairo reads the folders you add and keeps a copy of their text in an index. That
 ### Which files are in it
 
 Kairo lists the types it knows: text, Markdown, logs, JSON, YAML, CSV, configuration files, Excel files, SQLite databases, and PlantUML and
-Mermaid diagrams. You can add other types in **Settings** › **Paths & files**.
+Mermaid diagrams. You can add other types in **Settings** › **Files**.
 
 These are left out:
 
 - Folders that programs fill by themselves, such as `.git`, `node_modules`, `build` and `target`.
 - Hidden files, until you turn on **Show hidden files**.
-- What an `.ignore` file lists, and what you exclude in **Settings** › **Paths & files**. A `.gitignore` file has no say.
+- What an `.ignore` file lists, and what you exclude in **Settings** › **Files**. A `.gitignore` file has no say.
 
 Some files are listed, but their text is not in the index:
 

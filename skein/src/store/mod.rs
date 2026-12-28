@@ -745,8 +745,9 @@ impl Store {
             match self.get(&c.id)? {
                 Some(old) => {
                     if old.name != c.name {
-                        if let Err(e) = self.rename(&old.id, &c.name) {
-                            report.skipped.push(format!("{}: kept as {} ({e})", c.name, old.name));
+                        match self.rename(&old.id, &c.name) {
+                            Ok(()) => report.follow.push(Follow::Renamed(old.name.clone(), c.name.clone())),
+                            Err(e) => report.skipped.push(format!("{}: kept as {} ({e})", c.name, old.name)),
                         }
                     }
                     self.set_look(&old.id, c.folder.as_deref(), c.title.as_deref(), c.icon.as_deref(), c.notes.as_deref())?;
@@ -768,7 +769,8 @@ impl Store {
                     } else if old.owner != Owner::Config {
                         self.set_ssh(&old.id, &c.ssh)?;
                         if old.ssh.normalized() != c.ssh.normalized() {
-                            report.moved.push(old.id.clone());
+                            let name = self.get(&old.id)?.map_or(old.name, |c| c.name);
+                            report.follow.push(Follow::Moved(name));
                         }
                     }
                     report.updated += 1;
@@ -786,10 +788,9 @@ impl Store {
                     // The id from the file, so a second import updates it.
                     self.db.execute("UPDATE connection SET id = ?2 WHERE id = ?1", params![made.id, c.id]).map_err(err)?;
                     report.added += 1;
+                    report.follow.push(Follow::New(c.name.clone()));
                     if runs {
                         report.programs.push(c.name);
-                    } else if !own {
-                        report.moved.push(c.id);
                     }
                 }
                 None => {
@@ -813,7 +814,7 @@ impl Store {
                     .map_err(err)?;
                     tx.commit().map_err(err)?;
                     report.added += 1;
-                    report.moved.push(c.id);
+                    report.follow.push(Follow::New(c.name));
                 }
             }
         }
@@ -829,10 +830,20 @@ pub struct ImportReport {
     pub skipped: Vec<String>,
     /// New or changed ones that start a program on this computer when opened: their names.
     pub programs: Vec<String>,
-    /// The ids of ssh hosts whose address is new: a password remembered under their name was for
-    /// another one.
+    /// What hosts.toml has to follow (`settings::follow_import`), in the order it was done.
     #[serde(skip)]
-    pub moved: Vec<String>,
+    pub follow: Vec<Follow>,
+}
+
+/// A step of an import that the settings kept by a host's name have to follow.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Follow {
+    /// From one name to another: its settings go along.
+    Renamed(String, String),
+    /// A new host: what is there under its name was another's.
+    New(String),
+    /// An ssh host with a new address: the password remembered for it was for the old one.
+    Moved(String),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1112,12 +1123,12 @@ mod tests {
 
         // The same again: nothing is forgotten, nothing said.
         let r = a.import_toml(&text).unwrap();
-        assert_eq!((r.updated, r.skipped.len(), r.programs.len(), r.moved.len()), (3, 0, 0, 0), "{r:?}");
+        assert_eq!((r.updated, r.skipped.len(), r.programs.len(), r.follow.len()), (3, 0, 0, 0), "{r:?}");
         assert_eq!(kept().as_deref(), Some("db-shop"));
 
         // Fields Kairo would not save: the old ones stay.
         let r = a.import_toml(&text.replace("10.0.0.1", "$(id)").replace("\"db.lan\"", "\"\"")).unwrap();
-        assert_eq!((r.skipped.len(), r.moved.len()), (2, 0), "{:?}", r.skipped);
+        assert_eq!((r.skipped.len(), r.follow.len()), (2, 0), "{:?}", r.skipped);
         assert_eq!(a.get(&web.id).unwrap().unwrap().ssh.host_name.as_deref(), Some("10.0.0.1"));
         assert_eq!(kept().as_deref(), Some("db-shop"));
         let b = Store::memory();
@@ -1126,7 +1137,7 @@ mod tests {
 
         // Sent elsewhere.
         let r = a.import_toml(&text.replace("10.0.0.1", "10.6.6.6").replace("db.lan", "db.else").replace("kubectl", "other")).unwrap();
-        assert_eq!((&r.moved[..], &r.programs[..]), (&[web.id.clone()][..], &["pod".to_string()][..]));
+        assert_eq!((&r.follow[..], &r.programs[..]), (&[Follow::Moved("web".into())][..], &["pod".to_string()][..]));
         assert_eq!((kept(), a.credential(&db.id, "cert_pin").unwrap()), (None, None));
     }
 

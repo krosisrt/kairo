@@ -243,7 +243,17 @@ fn answer(app: &AppHandle, req: Request) -> Option<String> {
     note(if reply.is_some() { "answered in Kairo's dialog" } else { "no answer (cancelled, or the dialog timed out)" });
     let reply = reply?;
     if reply.remember && remember {
-        let name = askpass::remember_as(&alias, named.as_deref(), req.kind);
+        let mut name = askpass::remember_as(&alias, named.as_deref(), req.kind);
+        // A name of its own for a password; a passphrase goes to no server, and is looked for by its name.
+        if named.is_none() && req.kind == Kind::Password {
+            match app.state::<crate::hosts::Hosts>().settings() {
+                Ok(s) => name = askpass::free_name(&name, |n| s.names_login_elsewhere(&alias, n)),
+                Err(e) => {
+                    eprintln!("skein: {alias}'s password is not kept: hosts.toml: {e}");
+                    return Some(reply.answer);
+                }
+            }
+        }
         match Keychain.set(&name, &reply.answer) {
             // A passphrase kept beside a password is found by its name.
             Ok(()) if named.as_deref().is_some_and(|n| n != name) => {}

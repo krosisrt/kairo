@@ -161,6 +161,7 @@
 
   /** Every row is 22 px, as the family's sidebar rows (theme-kit STYLE.md, Sidebar). */
   const ROW_H = 22;
+  const TIMES = 'Logs only: entries from / until these times (by the YYYY-MM-DD HH:MM in each line). Other files are left out when either is set.';
   let scrollTop = $state(0);
   let viewH = $state(400);
   let scroller: HTMLDivElement | undefined = $state();
@@ -630,10 +631,11 @@
       onkeydown={onFieldKeydown}
     />
 
+    <!-- Labels in one column, fields in the next (theme-kit STYLE.md "Sidebar"). -->
     <div class="opts">
       <label class="opt" title="Code, comments and strings are told apart in the languages Kairo parses (and Markdown: code blocks vs. text). Other files are left out when this is set.">
-        In
-        <select bind:value={findView.syntax} aria-label="Where in a file">
+        <span>In</span>
+        <select class="wide" bind:value={findView.syntax} aria-label="Where in a file">
           <option value="anywhere">Anywhere</option>
           <option value="code">Code</option>
           <option value="comments">Comments &amp; text</option>
@@ -641,7 +643,7 @@
         </select>
       </label>
       <label class="opt" title="Logs only (.log, rotated .log.N, .out): lines at this level or above. A stack trace's lines go with their entry. Other files are left out when this is set.">
-        Level
+        <span>Level</span>
         <select bind:value={findView.logLevel} aria-label="Log level">
           <option value="any">Any</option>
           <option value="error">Error</option>
@@ -650,40 +652,42 @@
           <option value="debug">Debug+</option>
         </select>
       </label>
-      <label class="opt" title="Context lines shown around each match">
-        Context
+      <label class="opt second" title="Context lines shown around each match">
+        <span>Context</span>
         <select bind:value={findView.contextLines} aria-label="Context lines">
           {#each [0, 1, 2, 3, 4, 5] as n (n)}<option value={n}>{n}</option>{/each}
         </select>
       </label>
-      {#if findView.scope === 'indexed'}
-        <label class="opt" title="Read large files whole, not only their last part (slower)">
-          <input type="checkbox" bind:checked={findView.fullLogScan} />
-          Whole files
-        </label>
-      {:else if findView.scope === 'folder'}
-        <label class="opt" title="Leave out what .gitignore and .ignore files list">
-          <input type="checkbox" checked={!findView.noIgnore} onchange={(e) => (findView.noIgnore = !(e.currentTarget as HTMLInputElement).checked)} />
-          .gitignore
-        </label>
-        <label class="opt" title="Search hidden files and folders too">
-          <input type="checkbox" bind:checked={findView.hidden} />
-          Hidden
-        </label>
+      {#if findView.scope === 'folder'}
         <label class="opt" title="Skip files larger than this">
-          Max
-          <select bind:value={findView.maxFileMb} aria-label="Largest file searched">
+          <span>Max</span>
+          <select class="wide" bind:value={findView.maxFileMb} aria-label="Largest file searched">
             {#each [10, 100, 500, 2000] as mb (mb)}<option value={mb}>{mb >= 1000 ? `${mb / 1000} GB` : `${mb} MB`}</option>{/each}
           </select>
         </label>
       {/if}
-    </div>
-    <div class="opts" title="Logs only: entries from / until these times (by the YYYY-MM-DD HH:MM in each line). Other files are left out when either is set.">
-      <label class="opt">From <input type="datetime-local" class="when" bind:value={findView.logSince} aria-label="Log entries from" /></label>
-      <label class="opt">to <input type="datetime-local" class="when" bind:value={findView.logUntil} aria-label="Log entries until" /></label>
+      <label class="opt" title={TIMES}><span>From</span><input type="datetime-local" class="when wide" bind:value={findView.logSince} aria-label="Log entries from" /></label>
+      <label class="opt" title={TIMES}><span>To</span><input type="datetime-local" class="when wide" bind:value={findView.logUntil} aria-label="Log entries until" /></label>
       {#if findView.logSince || findView.logUntil}
-        <button class="link quiet" onclick={() => { findView.logSince = ''; findView.logUntil = ''; }}>Clear</button>
+        <button class="link quiet clear" onclick={() => { findView.logSince = ''; findView.logUntil = ''; }}>Clear</button>
       {/if}
+      <div class="checks">
+        {#if findView.scope === 'indexed'}
+          <label class="check" title="Read large files whole, not only their last part (slower)">
+            <input type="checkbox" bind:checked={findView.fullLogScan} />
+            Whole files
+          </label>
+        {:else if findView.scope === 'folder'}
+          <label class="check" title="Leave out what .gitignore and .ignore files list">
+            <input type="checkbox" checked={!findView.noIgnore} onchange={(e) => (findView.noIgnore = !(e.currentTarget as HTMLInputElement).checked)} />
+            .gitignore
+          </label>
+          <label class="check" title="Search hidden files and folders too">
+            <input type="checkbox" bind:checked={findView.hidden} />
+            Hidden
+          </label>
+        {/if}
+      </div>
     </div>
   </div>
 
@@ -768,7 +772,7 @@
   {/if}
 
   <div
-    class="results tk-scroll"
+    class="results tk-scroll tk-side-list"
     bind:this={scroller}
     bind:clientHeight={viewH}
     onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
@@ -871,6 +875,7 @@
 
 <style>
   .fv {
+    container-type: inline-size;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -879,23 +884,25 @@
   .fields {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     padding: 8px 10px;
     border-bottom: 1px solid var(--border-divider);
   }
   .line { display: flex; align-items: center; gap: 4px; }
   .field {
+    height: 22px;
     background: var(--bg-code);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     padding-right: 3px;
   }
   .field:focus-within { border-color: var(--accent, #007aff); }
-  .field .input { border: none; background: none; }
+  .field .input { height: 100%; border: none; background: none; }
   .input {
     flex: 1;
     min-width: 0;
     width: 100%;
+    height: 22px;
     background: var(--bg-code);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
@@ -903,7 +910,7 @@
     color: var(--text-primary);
     font-size: var(--font-size-xs);
     font-family: var(--font-system);
-    padding: 3px 7px;
+    padding: 0 7px;
   }
   .input:focus { border-color: var(--accent, #007aff); }
   .field .input:focus { border-color: transparent; }
@@ -912,9 +919,10 @@
 
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip {
+    height: 22px;
     font-size: 11px;
-    padding: 1px 8px;
-    border-radius: 10px;
+    padding: 0 8px;
+    border-radius: 11px;
     border: 1px solid var(--border-subtle);
     background: none;
     color: var(--text-secondary);
@@ -923,20 +931,37 @@
   .chip:hover { color: var(--text-primary); }
   .chip.on { background: var(--accent, #007aff); border-color: var(--accent, #007aff); color: #fff; }
 
-  .opts { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
-  .opt {
-    display: inline-flex;
+  .fields > .input { flex: none; }
+  .opts {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto 44px;
+    gap: 6px;
     align-items: center;
-    gap: 4px;
     font-size: 11px;
     color: var(--text-secondary);
   }
+  .opt { display: contents; }
+  .opt > span { grid-column: 1; }
+  .opt.second > span { grid-column: 3; }
+  .opts .wide, .checks, .clear { grid-column: 2 / -1; }
+  .opts .clear { justify-self: start; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+  .check { display: inline-flex; align-items: center; gap: 6px; }
+  .checks:not(:has(.check)) { display: none; }
   .opt select {
+    width: 100%;
+    min-width: 0;
+    height: 22px;
     font-size: 11px;
     background: var(--bg-code);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
+  }
+  /* A narrow sidebar: Context has a line of its own. */
+  @container (max-width: 219px) {
+    .opt.second > span { grid-column: 1; }
+    .opt select { grid-column: 2 / -1; }
   }
 
   /* theme-kit's progress bar, sliding while a Find runs (0.8.5 .tk-indeterminate, OCU-51), 2 px
@@ -947,7 +972,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 6px 2px 12px;
+    padding: 2px 6px 2px 10px;
     min-height: 26px;
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
@@ -956,9 +981,10 @@
   .summary.error .summary-text { color: var(--red, #ff3b30); }
   .summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .actions { display: inline-flex; gap: 1px; }
-  .note { padding: 4px 12px; font-size: 11px; color: var(--text-secondary); border-bottom: 1px solid var(--border-divider); }
+  .note { padding: 4px 10px; font-size: 11px; color: var(--text-secondary); border-bottom: 1px solid var(--border-divider); }
 
-  .twisty { width: 18px; height: 22px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+  /* In the margin, where the lists have their chevrons; the field starts at 22 px as their icons do. */
+  .twisty { width: 16px; margin: 0 -2px 0 -6px; height: 22px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
   .grow { flex: 1; min-width: 0; }
   .ab {
     min-width: 21px;
@@ -981,11 +1007,12 @@
   .recipes {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     padding: 8px 10px;
     border-bottom: 1px solid var(--border-divider);
   }
   .recipes select {
+    height: 22px;
     font-size: 11px;
     background: var(--bg-code);
     color: var(--text-primary);
@@ -993,19 +1020,21 @@
     border-radius: 3px;
     min-width: 0;
   }
-  .recipe-text { font-family: var(--font-mono); font-size: 11px; resize: vertical; min-height: 64px; }
+  .recipe-text { height: auto; padding: 3px 7px; font-family: var(--font-mono); font-size: 11px; resize: vertical; min-height: 64px; }
   .recipe-errors { font-size: 11px; color: var(--red, #ff3b30); }
   .hint { font-size: 11px; color: var(--text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hidden-file { display: none; }
   .link:disabled { opacity: 0.4; cursor: default; }
   .when {
+    width: 100%;
+    min-width: 0;
+    height: 22px;
     font-size: 11px;
     background: var(--bg-code);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
-    border-radius: 3px;
-    padding: 0 3px;
-    max-width: 150px;
+    border-radius: var(--radius-sm);
+    padding: 0 7px;
   }
   .folder { gap: 6px; font-size: 11px; color: var(--text-secondary); }
   .folder-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
@@ -1065,19 +1094,20 @@
   .line-input:focus { border-color: var(--accent, #007aff); background: var(--bg-code); }
   .row.hit.edit.changed .line-input { background: rgba(255, 149, 0, 0.14); }
 
-  .results { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .results { flex: 1; min-height: 0; padding: 6px 0; overflow-y: auto; overflow-x: hidden; }
   .spacer { position: relative; }
   .window { position: absolute; left: 0; right: 0; top: 0; }
 
   /* 22 px rows (ROW_H), 4 px in from the edges, as the family's sidebar rows; the clickable ones
-     are .tk-side-row (hover, radius). The indent of a hit under its file is Kairo's own. */
+     are .tk-side-row (hover, radius), on the grid of .tk-side-list: a file's name and the line
+     numbers under it start where the other lists have their icons. */
   .row {
     height: 22px;
     display: flex;
     align-items: center;
     gap: 6px;
     margin: 0 4px;
-    padding: 0 8px 0 22px;
+    padding: 0 8px 0 18px;
     border: none;
     border-radius: var(--radius-sm);
     background: none;
@@ -1090,7 +1120,7 @@
     box-sizing: border-box;
   }
   button.row { cursor: pointer; }
-  .row.file { padding-left: 6px; font-weight: 500; }
+  .row.file { font-weight: 500; }
   .name { flex-shrink: 0; }
   .dir { color: var(--text-secondary); font-weight: 400; font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .count { margin-left: auto; }

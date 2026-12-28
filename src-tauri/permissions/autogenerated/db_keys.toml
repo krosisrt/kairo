@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-db-keys"
+description = "Enables the db_keys command without any pre-configured scope."
+commands.allow = ["db_keys"]
+
+[[permission]]
+identifier = "deny-db-keys"
+description = "Denies the db_keys command without any pre-configured scope."
+commands.deny = ["db_keys"]

@@ -4,10 +4,13 @@
    * SSH config): the ssh config, always read and followed; writing it (D6, off by default); and
    * Skein's own store, skein.db (DESIGN D10): its file, backups, Export… and Import….
    */
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { SettingRow, SettingsSection } from '@krosis/theme-kit/svelte';
   import { hosts } from './hosts.svelte';
+
+  /** What stands between the ssh config and Kairo's own list: the files of a host. */
+  let { children }: { children?: Snippet } = $props();
 
   interface StoreInfo {
     path: string;
@@ -109,21 +112,26 @@
     <SettingRow label="Let Kairo add and edit hosts in ~/.ssh/config" for="c-writes" hint="Off by default. When on, a new host can be kept in Kairo and ~/.ssh/config, so ssh <name> works in any terminal.">
       <input id="c-writes" type="checkbox" checked={status?.enabled ?? false} disabled={!status} onchange={(e) => set(e.currentTarget.checked)} />
     </SettingRow>
-    <ul class="facts">
-      <li>
-        New hosts go into their own file{status ? `, ${status.skeinFile}` : ''}. The first time, one line is added at the top of
-        <code>~/.ssh/config</code>: <code>Include config.d/skein.conf</code>.
-      </li>
-      <li>Editing a host changes only its block's lines; comments, order and spacing stay. A block edited by hand in Kairo's file is asked about, never overwritten.</li>
-      <li>
-        Every write shows the exact change first, keeps the file's permissions, backs it up{status ? ` in ${status.backups}` : ''}
-        (the last 10 per file) and is checked with <code>ssh -G</code>; if the check fails, nothing is changed.
-      </li>
-      <li>Never written: <code>Host *</code> and other patterns, <code>Match</code> blocks, files outside <code>~/.ssh</code>.</li>
-    </ul>
+    <details>
+      <summary>What Kairo writes, and what it never touches</summary>
+      <ul class="facts">
+        <li>
+          New hosts go into their own file{status ? `, ${status.skeinFile}` : ''}. The first time, one line is added at the top of
+          <code>~/.ssh/config</code>: <code>Include config.d/skein.conf</code>.
+        </li>
+        <li>Editing a host changes only its block's lines; comments, order and spacing stay. A block edited by hand in Kairo's file is asked about, never overwritten.</li>
+        <li>
+          Every write shows the exact change first, keeps the file's permissions, backs it up{status ? ` in ${status.backups}` : ''}
+          (the last 10 per file) and is checked with <code>ssh -G</code>; if the check fails, nothing is changed.
+        </li>
+        <li>Never written: <code>Host *</code> and other patterns, <code>Match</code> blocks, files outside <code>~/.ssh</code>.</li>
+      </ul>
+    </details>
   </SettingsSection>
 
-  <SettingsSection title="Kairo's connections" columns={1}>
+  {@render children?.()}
+
+  <SettingsSection title="Kairo's list of hosts" columns={1}>
     {#if store}
       <SettingRow label="Store" hint="Kairo's own list of hosts: what it adds to the config's (folders, history) and the hosts kept in Kairo only.">
         <span class="value" title={store.path}>{store.connections} {store.connections === 1 ? 'host' : 'hosts'}, {store.skeinOnly} in Kairo only · {size(store.bytes)}</span>
@@ -143,8 +151,15 @@
 </div>
 
 <style>
+  summary {
+    width: fit-content;
+    cursor: pointer;
+    color: var(--text-secondary);
+  }
+  summary:hover {
+    color: var(--text-primary);
+  }
   .panel {
-    max-width: 680px;
     font-size: 12px;
     color: var(--text-secondary);
     line-height: 1.55;

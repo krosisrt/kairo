@@ -2,7 +2,7 @@
 title: "Regex engines"
 description: "The engines of the Regex Checker: what each one is, and what each one accepts"
 order: 105
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: reference.regex -->

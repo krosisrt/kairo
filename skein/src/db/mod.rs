@@ -18,7 +18,7 @@ pub mod secrets;
 pub mod postgres;
 pub mod sqlite;
 
-use browse::{Ask, Names, Objects, Page, Relations, Schema, Structure};
+use browse::{Ask, Keys, Names, Objects, Page, Relations, Schema, Structure};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -253,6 +253,14 @@ impl Database {
         match self {
             Database::Postgres(p) => p.structure(schema, name).await,
             Database::Sqlite(s) => s.structure(schema, name).await,
+        }
+    }
+
+    /// A table's primary key, and where its own foreign keys lead.
+    pub async fn keys(&self, schema: &str, name: &str) -> Result<Keys, DbError> {
+        match self {
+            Database::Postgres(p) => p.keys(schema, name).await,
+            Database::Sqlite(s) => s.keys(schema, name).await,
         }
     }
 

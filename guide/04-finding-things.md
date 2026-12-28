@@ -2,7 +2,7 @@
 title: "Finding things"
 description: "The search field and its prefixes, Find in many files, and replacing with a way back"
 order: 4
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: search.overview -->
@@ -128,7 +128,7 @@ commas.
 **Narrow it down:**
 
 - **In** finds text only in code, in comments and text, or in strings. It works for the languages Kairo knows.
-- **Level** takes only log lines of that level or above: **Error**, **Warn+**, **Info+** or **Debug+**. **From** and **to** take only log
+- **Level** takes only log lines of that level or above: **Error**, **Warn+**, **Info+** or **Debug+**. **From** and **To** take only log
   entries between two times.
 - **Context** shows up to five lines around each match.
 

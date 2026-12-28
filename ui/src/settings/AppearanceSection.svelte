@@ -33,6 +33,7 @@
     Range,
     SchemeSelect,
     Segmented,
+    SettingRow,
     Tabs,
     TextPicks,
     YourSchemes,
@@ -86,9 +87,9 @@
 
   const TABS = [
     { id: 'interface', label: 'Interface' },
+    { id: 'fonts', label: 'Fonts' },
     { id: 'colours', label: 'Colours' },
     { id: 'palette', label: 'Palette' },
-    { id: 'fonts', label: 'Fonts' },
     { id: 'themes', label: 'Themes' },
   ];
   let tab = $state('interface');
@@ -312,48 +313,47 @@
           material={hasMaterial}
           onchange={change}
         />
-        <p class="hint under">
-          System follows the computer’s own light or dark. The accent marks the active pane, toolbar buttons, drop targets and
-          selection rings. The notes follow the interface too, unless Colours sets one scheme for
-          every interface.
-        </p>
-        <!-- One place for opacity (owner, 2026-12-13): the notes' beside the window's. -->
         <div class="cols">
-          <section>
-            <h4>Notes opacity</h4>
-            <label class="check">
+          <!-- One place for opacity (owner, 2026-12-13): the notes' under the window's. -->
+          <div class="rows">
+            <SettingRow label="Notes as opaque as the window" for="notes-follow">
               <input
+                id="notes-follow"
                 type="checkbox"
                 checked={followsWindow}
                 disabled={!seeThrough}
                 onchange={(e) => setFollowsWindow(e.currentTarget.checked)}
               />
-              Same as the window
-            </label>
-            <Range
+            </SettingRow>
+            <SettingRow
               label="Notes opacity"
-              step={OPACITY_STEP}
-              value={notesOpacity}
-              disabled={!seeThrough || followsWindow}
-              format={(v) => `${v} %`}
-              onchange={(v) => (draft.notesColors.opacity = v)}
-            />
-            <p class="hint">
-              {#if !hasMaterial}
-                This system has no window transparency.
-              {:else if !seeThrough}
-                Opaque while the appearance differs from the system.
-              {:else}
-                How much of the desktop shows through the editor and the preview; the window’s is
-                above.
-              {/if}
-            </p>
-          </section>
+              for="notes-opacity"
+              hint={!hasMaterial
+                ? 'This system has no window transparency.'
+                : !seeThrough
+                  ? 'Opaque while the appearance differs from the system.'
+                  : 'How much of the desktop shows through the editor and the preview.'}
+            >
+              <Range
+                id="notes-opacity"
+                label="Notes opacity"
+                step={OPACITY_STEP}
+                value={notesOpacity}
+                disabled={!seeThrough || followsWindow}
+                format={(v) => `${v} %`}
+                onchange={(v) => (draft.notesColors.opacity = v)}
+              />
+            </SettingRow>
+          </div>
+          <p class="hint">
+            System follows the computer’s own light or dark. The accent marks the active pane, toolbar buttons, drop targets and
+            selection rings. The notes follow the interface too, unless Colours sets one scheme for every interface.
+          </p>
         </div>
       {:else if id === 'colours'}
         <div class="cols">
           <section>
-            <h3>Scheme</h3>
+            <h3 class="tk-settings-h">Scheme</h3>
             <Segmented
               label="Notes colours"
               value={colours.follow}
@@ -456,7 +456,7 @@
             <p class="hint">A diagram that names its own theme keeps it.</p>
           </section>
           <section>
-            <h3>Adjust <span class="sub">{scheme.name}, {SLOT_LABEL[slot]}</span></h3>
+            <h3 class="tk-settings-h">Adjust <span class="sub">{scheme.name}, {SLOT_LABEL[slot]}</span></h3>
             <div class="colour-row">
               <label for="colour-background">Background</label>
               <ColourField
@@ -526,7 +526,7 @@
       {:else if id === 'palette'}
         <div class="cols">
           <section>
-            <h3>Colours 0–15 <span class="sub">{scheme.name}</span></h3>
+            <h3 class="tk-settings-h">Colours 0–15 <span class="sub">{scheme.name}</span></h3>
             <AnsiGrid colours={scheme.ansi} overridden={Object.keys(overrides.ansi ?? {}) as AnsiName[]} onchange={setAnsi} />
             {#if Object.keys(overrides.ansi ?? {}).length}
               <button type="button" class="link" onclick={resetAnsi}>Reset 0–15 to the scheme</button>
@@ -541,7 +541,7 @@
 
           </section>
           <section>
-            <h3>Colours 16–255</h3>
+            <h3 class="tk-settings-h">Colours 16–255</h3>
             <Segmented
               label="Colours 16 to 255"
               value={colours.palette256 ?? 'standard'}
@@ -572,7 +572,7 @@
       {:else if id === 'fonts'}
         <div class="cols">
           <section>
-            <h3>Text font</h3>
+            <h3 class="tk-settings-h">Text font</h3>
             <FontPicker
               label="Text font"
               value={draft.notesFont}
@@ -607,7 +607,7 @@
             </p>
           </section>
           <section>
-            <h3>Sample</h3>
+            <h3 class="tk-settings-h">Sample</h3>
             <FontSample
               family={draft.notesFont}
               kind="text"
@@ -628,7 +628,7 @@
   .page {
     flex: 1;
     min-height: 0;
-    padding: 12px 20px 20px;
+    padding: 14px 20px 20px;
     overflow-y: auto;
     font-size: var(--font-size-md);
     /* theme-kit's components draw hex values and chips with these. */
@@ -644,7 +644,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 24px;
-    padding-top: 14px;
     font-size: 12px;
   }
   section {
@@ -653,14 +652,15 @@
     gap: 8px;
     min-width: 0;
   }
-  h3 {
-    margin: 0 0 2px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-primary);
+  /* theme-kit's heading; the column's own gap is part of the room under it. */
+  .cols h3 {
+    margin-bottom: 2px;
+  }
+  .cols h3:not(:first-child) {
+    margin-top: 14px;
   }
   h4 {
-    margin: 8px 0 0;
+    margin: 12px 0 0;
     font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
@@ -682,11 +682,6 @@
   }
   .field {
     margin-top: 4px;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
   }
   .looks {
     display: grid;
@@ -714,12 +709,10 @@
     line-height: 1.45;
     color: var(--text-tertiary);
   }
-  /* Under the Interface tab, as before. */
-  .hint.under {
-    margin-top: 14px;
-    font-size: var(--font-size-xs);
-    color: var(--text-secondary);
-    line-height: 1.5;
+  .rows {
+    display: grid;
+    gap: 14px;
+    align-content: start;
   }
   .warn {
     margin: 0;

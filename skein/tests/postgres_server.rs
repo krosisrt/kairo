@@ -276,6 +276,15 @@ async fn structure(c: &Postgres, server: &str) {
     assert!(c.structure("sales", "large").await.unwrap().query.unwrap().contains("JOIN sales.region"));
     assert!(c.structure("sales", "gone").await.unwrap_err().to_string().contains("sales.gone"));
 
+    // A table's own keys, not those that point to it.
+    let k = c.keys("sales", "Order Lines").await.unwrap();
+    assert_eq!(k.key, ["region_id", "id"], "{server}");
+    let links: Vec<_> = k.links.iter().map(|l| (l.columns.join(","), format!("{}.{}", l.schema, l.name), l.to_columns.join(","))).collect();
+    assert_eq!(links, [("region_id".to_string(), "sales.region".to_string(), "id".to_string())], "{server}");
+    let k = c.keys("sales", "region").await.unwrap();
+    assert_eq!((k.key.join(","), k.links.len()), ("id".into(), 0), "{server}");
+    assert_eq!(c.keys("sales", "gone").await.unwrap(), Default::default(), "{server}");
+
     // Relations: the schema's, then around one table.
     let r = c.relations("sales", None).await.unwrap();
     assert_eq!(r.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Order Lines", "region"], "{server}");
@@ -705,6 +714,18 @@ async fn thousands_of_tables() {
     assert_eq!(timed!("a table's structure", c.structure("many", "table_05000")).indexes.len(), 1);
     assert_eq!(timed!("a schema's relations", c.relations("many", None)).alone, 10_000);
     assert!(timed!("a table's relations", c.relations("many", Some("table_05000"))).tables.is_empty());
+    // Thousands that point to one (OCU-112): its rows wait for its own keys only.
+    admin.batch_execute("create table public.hub (id int primary key, owner int references public.orders)").await.unwrap();
+    for from in (0..5_000).step_by(1000) {
+        let sql = format!("do $$ begin for i in {from}..{} loop execute format('alter table many.table_%s add foreign key (id) references public.hub', lpad(i::text, 5, '0')); end loop; end $$", from + 999);
+        admin.batch_execute(&sql).await.unwrap();
+    }
+    admin.batch_execute("analyze pg_catalog.pg_constraint").await.unwrap();
+    let started = Instant::now();
+    assert_eq!(c.relations("public", Some("hub")).await.unwrap().found, 5_002);
+    println!("5,000 tables that point to one, all around it: {:?}", started.elapsed());
+    let keys = timed!("the keys of one that 5,000 point to", c.keys("public", "hub"));
+    assert_eq!((keys.key.join(","), keys.links.len(), keys.links[0].name.as_str()), ("id".into(), 1, "orders"));
     let ask = Ask { schema: "many".into(), name: "table_05000".into(), ..Ask::default() };
     assert_eq!(timed!("a table's rows", c.page(&ask, 500)).key, ["id"]);
     assert!(slow.is_empty(), "too slow: {slow:?}");

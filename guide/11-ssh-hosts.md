@@ -2,7 +2,7 @@
 title: "SSH hosts"
 description: "The host list and your ssh config, passwords, jump hosts, tunnels, and finding out why a connection fails"
 order: 11
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: hosts.overview -->
@@ -41,7 +41,8 @@ file.
 You can also make folders yourself: click **+**, then **New Folder…**, and use **Move to Folder** in the menu of a host. Kairo keeps these
 folders itself, and your ssh config does not change.
 
-Drag a folder by its name to put it before or after another one. **Hosts**, with the hosts in no folder, stays first.
+Click the name of a folder to fold it. It then shows how many hosts are in it. Drag it by its name to put it before or after another one.
+**Hosts**, with the hosts in no folder, stays first.
 
 To make production machines stand out, right-click their folder and choose **Folder Settings…**:
 
@@ -91,6 +92,16 @@ If you want Kairo to keep the password, change **Login prompts** before you conn
 Right-click the host and choose **Edit…**. For a host that Kairo keeps, **Details and Settings…** has **Remove…**. For what is in the ssh
 config, Kairo has to be allowed to write. You see each change to that file before it is made.
 
+**If you change the name,** what you set for the host goes along: also a password that Kairo keeps, and that text from other programs may
+run there without a question.
+
+**If you remove a host,** those two do not count any more. A new host with the same name asks for its password, and asks before it runs text.
+The colours and other settings of the old one stay, and the new one has them. A kept password stays in the keychain until you
+[delete it](11-ssh-hosts.md#hosts.passwords). Only that of a PostgreSQL host is deleted with it.
+
+These settings are in the file `hosts.toml`. If Kairo cannot read it, for example after a change by hand, it does not rename, remove or
+import hosts, and the message says what is wrong. Correct the file first.
+
 <!-- topic: hosts.ssh-config.write -->
 ### Let Kairo write to it
 
@@ -134,7 +145,8 @@ A password you keep:
 - is sent once for each connection. If the host refuses it, the dialog asks you.
 
 To forget one, open **Settings** › **Secrets** and click **Delete** beside its name. The password of `web1` is called `login-web1`, and
-the passphrase of its key `key-web1`.
+the passphrase of its key `key-web1`. A host that gets another name keeps its password under the old one. If you then make a new `web1`,
+its password is called `login-web1-2`.
 
 The question whether you trust the key of a new host is always yours to answer.
 

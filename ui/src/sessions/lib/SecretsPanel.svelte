@@ -89,7 +89,7 @@
     {#if message}<p class="ok">{message}</p>{/if}
     {#if error}<p class="error">{error}</p>{/if}
     {#if stored.length}
-      <h3>Stored</h3>
+      <h3 class="tk-settings-h">Stored</h3>
       <ul class="stored">
         {#each stored as s (s)}
           <li><code>{s}</code> <button type="button" aria-label="Delete {s}" onclick={() => remove(s)}>Delete</button></li>
@@ -98,7 +98,7 @@
     {/if}
   {/if}
 
-  <h3>Where secrets are used</h3>
+  <h3 class="tk-settings-h">Where secrets are used</h3>
   <ul class="hint">
     <li>
       <b>Login:</b> a host with <code>login_secret = "name"</code> in <code>hosts.toml</code> gets its password or key passphrase
@@ -106,16 +106,13 @@
     </li>
     <li>
       <b>Prompts in a dialog:</b> <code>prompts = "dialog"</code> shows ssh's prompts in Kairo's dialog, with “Remember in the
-      keychain” (stored as <code>login-&lt;host&gt;</code>, a passphrase as <code>key-&lt;host&gt;</code>).
+      keychain”. A password is stored as <code>login-&lt;host&gt;</code>, with a number after it if another host’s has that name; a passphrase as <code>key-&lt;host&gt;</code>.
     </li>
     <li><b>Macros:</b> <code>{'{{secret:name}}'}</code> sends a secret; the first time in each terminal it asks. Kairo neither shows nor logs it; if the program prints it, the screen and the log have it.</li>
   </ul>
 </div>
 
 <style>
-  .secrets {
-    max-width: 620px;
-  }
   form {
     display: flex;
     flex-direction: column;
@@ -162,13 +159,8 @@
   button:disabled {
     opacity: 0.5;
   }
-  h3 {
-    margin: 24px 0 8px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-tertiary);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+  .secrets h3 {
+    margin-top: 20px;
   }
   .stored {
     margin: 0;

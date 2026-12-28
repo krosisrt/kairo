@@ -166,6 +166,9 @@ pub fn take(from: &Source, to: &Target, hosts: &Hosts, what: Take) -> Result<Rep
             if what.hosts {
                 let taken = hosts.take_from(theirs)?;
                 others = taken.left;
+                // What Skein still says of a host it had no more is not said of ours of that name.
+                let had: HashSet<String> = theirs.list()?.into_iter().map(|c| c.name).collect();
+                others.extend(hosts.list()?.into_iter().map(|c| c.name).filter(|n| !had.contains(n)));
                 out.hosts = Some(taken.part);
             } else {
                 for c in theirs.list()? {

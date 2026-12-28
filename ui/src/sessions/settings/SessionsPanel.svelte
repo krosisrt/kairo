@@ -91,17 +91,11 @@
   const secs = (raw: string) => Math.max(0, Math.round(Number(raw) || 0));
 </script>
 
-<div class="general">
+<div>
   {#if error}<p class="error">{error}</p>{/if}
 
   {#if part === 'sessions'}
   <SettingsSection title="Sessions">
-    <SettingRow label="Log every session" for="g-log" hint="What the screen shows, kept 90 days and 5 GB at most. Keys are not logged, but a password typed where you can see it is. A host can be left unlogged.">
-      <input id="g-log" type="checkbox" checked={values.log !== false} onchange={(e) => void set('log', e.currentTarget.checked)} />
-    </SettingRow>
-    <SettingRow label="Ask before a paste of several lines" for="g-paste">
-      <input id="g-paste" type="checkbox" checked={values.confirm_paste !== false} onchange={(e) => void set('confirm_paste', e.currentTarget.checked)} />
-    </SettingRow>
     <SettingRow label="Reconnect when the connection drops" for="g-reconnect">
       <input
         id="g-reconnect"
@@ -109,6 +103,9 @@
         checked={values.reconnect === 'auto'}
         onchange={(e) => void set('reconnect', e.currentTarget.checked ? 'auto' : 'manual')}
       />
+    </SettingRow>
+    <SettingRow label="Ask before a paste of several lines" for="g-paste">
+      <input id="g-paste" type="checkbox" checked={values.confirm_paste !== false} onchange={(e) => void set('confirm_paste', e.currentTarget.checked)} />
     </SettingRow>
     <SettingRow label="Keep-alive" for="g-keepalive" hint="Seconds between keep-alive messages; 0 leaves it to the ssh config.">
       <input
@@ -130,6 +127,9 @@
         <option value="dialog">In Kairo's dialog</option>
       </select>
     </SettingRow>
+    <SettingRow label="Log every session" for="g-log" wide hint="What the screen shows, kept 90 days and 5 GB at most. Keys are not logged, but a password typed where you can see it is. A host can be left unlogged.">
+      <input id="g-log" type="checkbox" checked={values.log !== false} onchange={(e) => void set('log', e.currentTarget.checked)} />
+    </SettingRow>
   </SettingsSection>
 
   <SettingsSection title="When a command ends in the background">
@@ -140,7 +140,7 @@
         <option value="off">Nothing</option>
       </select>
     </SettingRow>
-    <SettingRow label="Only commands longer than" for="g-after" hint="Seconds.">
+    <SettingRow label="Only commands longer than" for="g-after">
       <input
         id="g-after"
         class="num"
@@ -150,6 +150,7 @@
         value={num('notice_after_s', 15)}
         onchange={(e) => void set('notice_after_s', secs(e.currentTarget.value))}
       />
+      <span class="unit">s</span>
     </SettingRow>
     <SettingRow label="Quiet for" for="g-quiet" hint="Seconds without output before a running command gets a notice; 0: never.">
       <input
@@ -162,7 +163,7 @@
         onchange={(e) => void set('notice_quiet_s', secs(e.currentTarget.value))}
       />
     </SettingRow>
-    <SettingRow label="Prompt" for="g-prompt" wide hint="How a prompt ends, for shells that do not report their commands (a regular expression); empty: $ # % > ❯ ➜ or a lone ~ at the end of the line, and oh-my-zsh’s default prompt.">
+    <SettingRow label="Prompt" for="g-prompt" wide stacked hint="How a prompt ends, for shells that do not report their commands (a regular expression); empty: $ # % > ❯ ➜ or a lone ~ at the end of the line, and oh-my-zsh’s default prompt.">
       <input
         id="g-prompt"
         class="mono"
@@ -176,7 +177,7 @@
   </SettingsSection>
 
   {:else}
-  <SettingsSection title="Files of a host">
+  <SettingsSection title="Files of a host" columns={1}>
     <SettingRow label="Downloads go to" wide hint="Download and a double-click in the Files panel save here; Download To… asks each time.">
       <div class="folder">
         <span class="path" class:missing={downloads?.missing} title={downloads?.path ?? ''}
@@ -206,8 +207,9 @@
 </div>
 
 <style>
-  .general {
-    max-width: 760px;
+  .unit {
+    font-size: 12px;
+    color: var(--text-secondary);
   }
   .error {
     color: var(--danger);

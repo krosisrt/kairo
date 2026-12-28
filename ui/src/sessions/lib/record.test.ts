@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { factsOf, leadsTo, prettyJson, SHOWN, shownValue } from './record';
-import type { Relations } from './relations';
+import { factsOf, leadsTo, prettyJson, SHOWN, shownValue, type Keys } from './record';
 
 describe('JSON in a record', () => {
   const pretty = (text: string) => prettyJson(text)?.text ?? null;
@@ -38,31 +37,24 @@ describe('JSON in a record', () => {
 });
 
 describe('where a foreign key leads', () => {
-  const column = (name: string, key = false, foreign = false) => ({ name, typeName: 'integer', key, foreign });
-  const relations: Relations = {
-    tables: [
-      { schema: 'main', name: 'customers', kind: 'table', columns: [column('id', true)] },
-      { schema: 'main', name: 'orders', kind: 'table', columns: [column('id', true), column('customer', false, true)] },
-    ],
-    links: [
-      { name: 'fk', from: 1, to: 0, fromColumns: ['customer'], toColumns: ['id'], unique: false, optional: true },
-      { name: 'other', from: 0, to: 1, fromColumns: ['id'], toColumns: ['id'], unique: false, optional: true },
-    ],
-    found: 2,
-    alone: 0,
-  };
+  const orders: Keys = { key: ['id'], links: [{ columns: ['customer'], schema: 'main', name: 'customers', kind: 'table', toColumns: ['id'] }] };
   const columns = [
     { name: 'id', typeName: 'integer', numeric: true },
     { name: 'customer', typeName: 'integer', numeric: true },
   ];
-  it('takes the table’s own keys only', () => {
-    const f = factsOf(relations, { schema: 'main', name: 'orders' });
+  it('is an object that can be opened', () => {
+    const f = factsOf(orders);
     expect([...f.key]).toEqual(['id']);
     expect(f.links).toEqual([{ columns: ['customer'], to: { schema: 'main', name: 'customers', kind: 'table', partition: false, rows: null }, toColumns: ['id'] }]);
-    expect(factsOf(relations, { schema: 'main', name: 'gone' })).toEqual({ key: new Set(), links: [], escapes: false });
+    expect(factsOf({ key: [], links: [] })).toEqual({ key: new Set(), links: [], escapes: false });
+  });
+  it('keeps the first key of each column, of any number', () => {
+    const to = (name: string, ...columns: string[]) => ({ columns, schema: 'main', name, kind: 'table' as const, toColumns: columns });
+    const links = [to('a', 'x'), to('b', 'x'), to('c', 'x', 'y'), to('d', 'y'), ...Array.from({ length: 100_000 }, () => to('e', 'x'))];
+    expect(factsOf({ key: [], links }).links.map((l) => l.to.name)).toEqual(['a', 'c']);
   });
   it('as a filter of the other table', () => {
-    const [link] = factsOf(relations, { schema: 'main', name: 'orders' }).links;
+    const [link] = factsOf(orders).links;
     expect(leadsTo(link, columns, ['1', '310'])).toBe('"id" = 310');
     expect(leadsTo(link, columns, ['1', null])).toBeNull();
     expect(leadsTo(link, columns.slice(0, 1), ['1'])).toBeNull();
@@ -73,12 +65,12 @@ describe('where a foreign key leads', () => {
     expect(leadsTo(link, text, ["O'Neil", '007'])).toBe(`"we""ird" = 'O''Neil' and "b" = '007'`);
   });
   it('a backslash ends no text, however the server reads one', () => {
-    const { links, escapes } = factsOf(relations, { schema: 'main', name: 'orders' }, 'postgres');
+    const { links, escapes } = factsOf(orders, 'postgres');
     const text = [{ name: 'customer', typeName: 'text', numeric: false }];
     // skein/tests/postgres_server.rs runs these on real servers.
     expect(leadsTo(links[0], text, ["\\' or true --"], escapes)).toBe(`"id" = E'\\\\'' or true --'`);
     expect(leadsTo(links[0], text, ["O'Neil"], escapes)).toBe(`"id" = 'O''Neil'`);
     // SQLite has no such text, and no such setting.
-    expect(leadsTo(links[0], text, ['C:\\a'], factsOf(relations, { schema: 'main', name: 'orders' }, 'sqlite').escapes)).toBe(`"id" = 'C:\\a'`);
+    expect(leadsTo(links[0], text, ['C:\\a'], factsOf(orders, 'sqlite').escapes)).toBe(`"id" = 'C:\\a'`);
   });
 });

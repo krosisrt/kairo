@@ -1263,7 +1263,7 @@ ${body}
     if (!elsewhere.length) {
       const unindexed = await unindexedType(shownPath);
       return flash(unindexed
-        ? `No definition of “${word.text}” in this file, and ${unindexed} aren't indexed (Settings › Paths & files)`
+        ? `No definition of “${word.text}” in this file, and ${unindexed} aren't indexed (Settings › Files)`
         : `No definition found for “${word.text}”`);
     }
     const places = elsewhere.map((d) => ({ path: d.path, line: d.line, col: d.col, len: d.name.length }));

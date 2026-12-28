@@ -122,7 +122,7 @@
           {#if t.state === 'failed' && t.error}<p class="error">{t.error}</p>{/if}
           {#if t.state === 'reconnecting'}<p class="wait">{waitWords(t, now)}</p>{/if}
         {/each}
-        <button class="tk-side-row add" onclick={onadd}><Icon name="plus" size={12} /> New tunnel…</button>
+        <button class="tk-side-row add" onclick={onadd}><Icon name="plus" size={13} /> New tunnel…</button>
       </div>
     {/if}
   </section>
@@ -130,6 +130,7 @@
 
 <style>
   .tunnel {
+    position: relative;
     display: flex;
     align-items: center;
   }
@@ -138,7 +139,7 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     padding: 0;
     border: none;
     background: none;
@@ -175,6 +176,7 @@
     flex: none;
     width: 7px;
     height: 7px;
+    margin: 0 3px; /* in the icons' column, 13 px */
     border-radius: 50%;
     box-sizing: border-box;
     border: 1.5px solid var(--text-tertiary);
@@ -206,7 +208,14 @@
       animation: none;
     }
   }
+  /* It takes no room until it shows. */
+  .tunnel:hover .main,
+  .tunnel:has(.info:focus-visible) .main {
+    padding-right: 16px;
+  }
   .info {
+    position: absolute;
+    right: 2px;
     display: grid;
     place-items: center;
     width: 20px;
@@ -227,14 +236,14 @@
     background: var(--pane-tint, rgb(128 128 128 / 0.12));
   }
   .wait {
-    margin: 0 8px 4px 22px;
+    margin: 0 12px 4px 41px;
     font-size: 11px;
     line-height: 1.35;
     color: var(--text-secondary);
   }
   .error,
   .problem {
-    margin: 0 8px 4px 22px;
+    margin: 0 12px 4px 41px;
     font-size: 11px;
     line-height: 1.35;
     color: var(--danger);

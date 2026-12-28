@@ -844,11 +844,15 @@
     padding-right: 4px;
     border-right: 1px solid var(--border-divider);
   }
+  /* Two to make, and Import… as wide as both. */
   .list-actions {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 6px;
     margin-bottom: 8px;
+  }
+  .list-actions > :last-child {
+    grid-column: 1 / -1;
   }
   h3.tk-side-heading {
     margin: 6px 0 2px;

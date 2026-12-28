@@ -201,7 +201,7 @@
     class:tk-missing={missing}
     class:tk-selected={!isDir && path === selectedPath}
     data-pin={depth === 0 ? path : undefined}
-    style:padding-left="{8 + depth * 12}px"
+    style:--tk-depth={depth}
     title={missing ? `${path}: no longer there. Unpin it from its menu.` : path}
     aria-expanded={isDir ? isOpen : undefined}
     onpointerdown={(e) => press(e, path, depth === 0 ? 'pin' : isDir ? 'folder' : 'file', isDir)}
@@ -254,7 +254,7 @@
 
 <style>
   /* The heading folds the section: a button, reset by theme-kit (button.tk-side-heading, 0.7.0). */
-  .pinned-heading { padding-top: 4px; }
+  .pinned { margin-bottom: 8px; }
   .pin-row {
     /* A button, reset as the tree's rows are (FileNode .tree-row); its look is theme-kit's
        .tk-side-row, whose hover and selected backgrounds outrank this reset. It fills its row. */

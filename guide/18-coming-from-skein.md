@@ -2,7 +2,7 @@
 title: "Coming from Skein"
 description: "Bring over your hosts, macros and passwords, and find what has another place or key"
 order: 18
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: skein.overview -->
@@ -39,6 +39,7 @@ At the end Kairo says what it added and what it left out. **Import More…** let
 
 - **Skein's files are only read.** Skein works as before.
 - **What Kairo has already stays as it is.** The import adds, and never replaces.
+- **Settings that Skein still had for a host you removed there** are left out if Kairo has a host of that name.
 - **Open tabs, the layout and the histories** do not come along.
 - **Old logs** come along as they are, but Kairo deletes logs after 90 days.
 - **Writing to your ssh config** has to be allowed again. It is a switch on the same page.
@@ -60,7 +61,7 @@ macOS asks for each password separately, because it belongs to another app. Type
 | The number of sessions in the title bar | Click in the empty search field: it lists the open sessions |
 | Layouts and themes among the commands | Layouts are behind the arrow of the split button, themes in **Settings** |
 | **Open Logs in Kairo** | The text of a session opens in a tab of the same window |
-| The settings of the app | **Terminal**, **Connections**, **Library** and **Secrets** in **Settings** |
+| The settings of the app | **Connections**, **Terminal**, **Library** and **Secrets** in **Settings** |
 
 The commands `skein list` and `skein run` are `kairo list` and `kairo run`. The Linux package also gives the old names, so that programs
 which call them go on working.

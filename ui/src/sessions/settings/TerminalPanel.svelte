@@ -95,11 +95,11 @@
 
   const TABS = [
     { id: 'sessions', label: 'Sessions' },
+    { id: 'fonts', label: 'Fonts' },
     { id: 'colours', label: 'Colours' },
     { id: 'palette', label: 'Palette' },
-    { id: 'fonts', label: 'Fonts' },
     { id: 'window', label: 'Display' },
-    { id: 'highlighting', label: 'Highlighting' },
+    { id: 'highlighting', label: 'Rule sets' },
     // Themes last (owner, 2026-12-13, both apps: "weird that themes is the first tab").
     { id: 'themes', label: 'Themes' },
   ];
@@ -374,7 +374,7 @@
 
 <div class="appearance">
   {#if error}<p class="error">{error}</p>{/if}
-  <Tabs tabs={TABS} bind:selected={tab} label="Appearance">
+  <Tabs tabs={TABS} bind:selected={tab} label="Terminal">
     {#snippet panel(id)}
       {#if id === 'themes'}
         <ThemesTab current={currentTheme} custom={customSchemes.byId} onapply={applyTheme} />
@@ -386,7 +386,7 @@
       {:else if id === 'colours'}
         <div class="cols">
           <section>
-            <h3>Scheme</h3>
+            <h3 class="tk-settings-h">Scheme</h3>
             <Segmented
               label="Terminal colours"
               value={colours.follow}
@@ -428,7 +428,7 @@
             />
           </section>
           <section>
-            <h3>Adjust <span class="sub">{scheme.name}, {SLOT_LABEL[slot]}</span></h3>
+            <h3 class="tk-settings-h">Adjust <span class="sub">{scheme.name}, {SLOT_LABEL[slot]}</span></h3>
             <div class="colour-row">
               <label for="colour-background">Background</label>
               <ColourField
@@ -498,7 +498,7 @@
       {:else if id === 'palette'}
         <div class="cols">
           <section>
-            <h3>Colours 0–15 <span class="sub">{scheme.name}</span></h3>
+            <h3 class="tk-settings-h">Colours 0–15 <span class="sub">{scheme.name}</span></h3>
             <AnsiGrid colours={scheme.ansi} overridden={Object.keys(overrides.ansi ?? {}) as AnsiName[]} onchange={setAnsi} />
             {#if Object.keys(overrides.ansi ?? {}).length}
               <button type="button" class="link" onclick={resetAnsi}>Reset 0–15 to the scheme</button>
@@ -506,7 +506,7 @@
 
           </section>
           <section>
-            <h3>Colours 16–255</h3>
+            <h3 class="tk-settings-h">Colours 16–255</h3>
             <Segmented
               label="Colours 16 to 255"
               value={colours.palette256 ?? 'standard'}
@@ -539,7 +539,7 @@
       {:else if id === 'window'}
         <div class="cols">
           <section>
-            <h3>Opacity</h3>
+            <h3 class="tk-settings-h">Opacity</h3>
             <label class="check">
               <input type="checkbox" checked={followsWindow} disabled={!seeThrough} onchange={(e) => setFollowsWindow(e.currentTarget.checked)} />
               Same as the window
@@ -564,7 +564,7 @@
                 How much of the desktop shows through the terminal; the window's own is in Appearance.
               {/if}
             </p>
-            <h3>Inactive split</h3>
+            <h3 class="tk-settings-h">Inactive split</h3>
             <Range
               label="Dim inactive split"
               min={0}
@@ -580,7 +580,7 @@
             <p class="hint">How far a terminal fades while another pane has the keys.</p>
           </section>
           <section>
-            <h3>Folder tint</h3>
+            <h3 class="tk-settings-h">Folder tint</h3>
             <p class="hint">
               A folder's sessions can lean towards the folder's colour, so production looks different at a glance. Set it
               in the folder's settings, in the host list.
@@ -590,7 +590,7 @@
       {:else}
         <div class="cols">
           <section>
-            <h3>Terminal font</h3>
+            <h3 class="tk-settings-h">Terminal font</h3>
             <FontPicker
               label="Terminal font"
               value={font}
@@ -621,7 +621,7 @@
             <p class="hint">A host can set its own size, in its Details and Settings.</p>
           </section>
           <section>
-            <h3>Sample</h3>
+            <h3 class="tk-settings-h">Sample</h3>
             <FontSample family={font} kind="mono" {size} background={scheme.background} foreground={scheme.foreground} />
           </section>
         </div>
@@ -636,7 +636,7 @@
     --tk-fg: var(--text-primary);
     --tk-fg-2: var(--text-secondary);
     --tk-fg-3: var(--text-tertiary);
-    --tk-field: var(--bg-raised);
+    --tk-field: var(--bg-sidebar);
     --tk-line: var(--border-subtle);
     --tk-hover: var(--bg-item-hover);
     --tk-accent: var(--accent);
@@ -651,7 +651,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 24px;
-    padding-top: 14px;
   }
   section {
     display: flex;
@@ -659,14 +658,15 @@
     gap: 8px;
     min-width: 0;
   }
-  h3 {
-    margin: 0 0 2px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-primary);
+  /* theme-kit's heading; the column's own gap is part of the room under it. */
+  .cols h3 {
+    margin-bottom: 2px;
+  }
+  .cols h3:not(:first-child) {
+    margin-top: 14px;
   }
   h4 {
-    margin: 8px 0 0;
+    margin: 12px 0 0;
     font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
@@ -706,7 +706,7 @@
   .size {
     width: 72px;
     padding: 4px 6px;
-    background: var(--bg-raised);
+    background: var(--bg-sidebar);
     border: 1px solid var(--border-subtle);
     border-radius: 5px;
     color: var(--text-primary);

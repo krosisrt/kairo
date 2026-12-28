@@ -52,7 +52,7 @@ export async function renameSymbol(name: string, path: string, text: string): Pr
       { label: 'Cancel', value: 'cancel', cancel: true },
       { label: 'Rename', value: 'rename', primary: true },
     ],
-    `Only where “${name}” is code: not in comments or strings.${alone ? ` And only in this file: ${alone} aren't indexed (Settings › Paths & files).` : ''}\n\n${lines.join('\n\n')}`,
+    `Only where “${name}” is code: not in comments or strings.${alone ? ` And only in this file: ${alone} aren't indexed (Settings › Files).` : ''}\n\n${lines.join('\n\n')}`,
   );
   if (go !== 'rename') return;
   const done = await applyReplace(args);

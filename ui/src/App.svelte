@@ -642,7 +642,8 @@
 
   // ── Linux: no system frame or menu bar (OCU-65; lib/appMenu.ts) ─────────
   let hiddenShown = $state(false);
-  const menuGroups = $derived(isMac ? [] : appMenu({ editor: !!codeNav.active, showHidden: hiddenShown, terminal: hasSession(layout.activeTab?.session?.kind) }, runMenuItem));
+  const databaseInFront = $derived(layout.activeTab?.session?.kind === 'database');
+  const menuGroups = $derived(isMac ? [] : appMenu({ editor: !!codeNav.active, showHidden: hiddenShown, terminal: hasSession(layout.activeTab?.session?.kind), database: databaseInFront }, runMenuItem));
 
   async function windowAction(action: 'close' | 'minimize' | 'toggleMaximize' | 'fullscreen') {
     try {
@@ -1013,7 +1014,7 @@
     };
     for (const c of COMMANDS) {
       if (c.editor && !ed) continue;
-      if (c.terminal && !hasSession(layout.activeTab?.session?.kind)) continue;
+      if (c.terminal && !hasSession(layout.activeTab?.session?.kind) && !(c.database && databaseInFront)) continue;
       add(`cmd:${c.id}`, c.label, c.menu, keyLabel(c.id) || undefined, () => runCommand(c.id));
     }
     for (const c of sessions.ui?.commands() ?? []) {

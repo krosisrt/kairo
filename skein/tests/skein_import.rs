@@ -252,6 +252,21 @@ fn what_is_here_already_stays() {
     assert_eq!((after.icon, folder(&s, "web1").as_deref()), (None, Some("Mine now")));
 }
 
+/// Skein never took a deleted host's settings out of its file.
+#[test]
+fn what_skein_says_of_a_host_it_had_no_more_is_not_said_of_ours() {
+    let lab = Lab::new("1.2", false);
+    let file = lab.from.data.join("hosts.toml");
+    let stray = "\n[host.stray]\nlogin_secret = \"login-stray\"\nrun_without_asking = true\n\n[host.typed]\nlog = false\n";
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + stray).unwrap();
+    let s = lab.store(true);
+    s.insert_kind(&skein::store::NewConnection { name: "stray".into(), ..Default::default() }, "command", &serde_json::json!({ "program": "htop" })).unwrap();
+    let r = lab.take(&s, ALL);
+    assert_eq!(r.settings.unwrap().left, ["stray: its settings, as the host was not taken"]);
+    let set = Settings::parse(&lab.text("hosts.toml")).unwrap();
+    assert!(!set.hosts.contains_key("stray") && set.hosts.contains_key("typed"), "an address that was typed keeps its settings");
+}
+
 #[test]
 fn only_what_is_ticked() {
     let lab = Lab::new("1.2", false);

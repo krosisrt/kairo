@@ -2,7 +2,7 @@
 title: "Databases"
 description: "Look into SQLite files and PostgreSQL servers, see how tables point to each other, run and save queries, change data safely"
 order: 15
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: databases.overview -->
@@ -218,9 +218,10 @@ Click <i data-icon="save"></i> **Save as a query** or press <kbd data-key="save"
   the icon, the name or both.
 - **Run when chosen:** a click in the Library, its shortcut and its button run it at once, reading only.
 
-<i data-icon="library"></i> **Library** opens the list on the right. It has your saved queries, those for this database first, and your
-macros. A click puts a query in the editor. One with **Run when chosen** also runs, unless it has more than one statement: then you run
-each from the editor.
+<i data-icon="zap"></i> **Query bar** in the title bar shows or hides that bar in all databases. Until you click it, the bar is there once
+one of your queries is on it. <i data-icon="library"></i> **Library** at its right end, or the command **Library**, opens the list on the
+right: your saved queries, those for this database first, and your macros. A click puts a query in the editor. One with
+**Run when chosen** also runs, unless it has more than one statement: then you run each from the editor.
 
 If there is text in the editor, the query goes below it, after an empty line, with its name and description as a comment. Undo takes it out
 again. In the Library each query also has:

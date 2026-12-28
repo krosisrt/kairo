@@ -2,7 +2,7 @@
 title: "Code"
 description: "Move through source code, follow stack traces, rename a name everywhere, and compare two texts"
 order: 8
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: code.overview -->
@@ -16,7 +16,7 @@ without an ending counts as one of them if its first line names it, such as `#!/
 **Index files with no extension** on.
 
 > [!NOTE]
-> Kairo does not list source code at first. Add the kinds you use, such as `py`, in **Settings** › **Paths & files**. Without that,
+> Kairo does not list source code at first. Add the kinds you use, such as `py`, in **Settings** › **Files**. Without that,
 > definitions, references and renaming work only in the open file.
 
 Other kinds, such as JSON, YAML, SQL, HTML, CSS, TOML, Kotlin, C# and Swift, are coloured only.

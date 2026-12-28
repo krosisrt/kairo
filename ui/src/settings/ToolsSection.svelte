@@ -52,65 +52,29 @@
 
 <div class="tab-content">
   <section>
-    <h3 class="section-title">Value hints</h3>
-    <div class="section-body">
-      <div class="setting-row span-full">
-        <span class="setting-label">Show hints</span>
-        <div class="input-row left">
-          <select class="select-input" bind:value={draft.valueHints}>
-            <option value="off">Off</option>
-            <option value="logs">In log files</option>
-            <option value="everywhere">Everywhere</option>
-          </select>
-          <span class="caption">A small label after an epoch (its local time), a duration in ms (“1.84 s”) or a byte count (“1.4 MiB”). Not part of the text: it isn’t copied, searched or saved.</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section>
-    <h3 class="section-title">Regex Checker</h3>
+    <h3 class="section-title">Toolbar buttons</h3>
     <p class="intro">
-      {#if isMac}
-        Built in: JavaScript, Python, PCRE2, Rust and Go, PostgreSQL, macOS (ICU and grep) and Linux grep and sed
-        (close). Java and .NET come as small programs inside Kairo. Perl is the system’s own.
-      {:else}
-        Built in: JavaScript, Python, PCRE2, Rust and Go, PostgreSQL, Linux grep and sed, and macOS grep (close).
-        Java (20 or later), .NET (10 or later) and Perl are the system’s own, where installed.
-      {/if}
+      Tools chosen here get a button in the document toolbar. Every tool is also in the editor’s right-click menu
+      and in the Tools palette ({keyLabel('tools')}); {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ' or Ctrl+Alt-click'} inspects the value at the cursor.
+      {draft.pinnedTools.length}/{MAX_PINNED} chosen.
     </p>
-    <div class="langs">
-      {#if scanError}
-        <span class="caption err">Couldn’t look for them: {scanError}</span>
-      {:else if detected === null}
-        <span class="caption">Looking…</span>
-      {:else}
-        {#each detected as d (d.engine)}
-          <div class="lang">
-            <span class="dot" class:ok={d.found}></span>
-            <b>{LANG_NAMES[d.engine] ?? d.engine}</b>
-            <span class="caption">{d.found ? `${d.version ?? ''} · ${d.path}` : d.note}</span>
-            {#if d.note !== 'built in'}
+    <div class="groups">
+      {#each groups as g (g)}
+        <div class="group">
+          <div class="group-title">{g}</div>
+          {#each TOOLS.filter((t) => t.group === g) as t (t.id)}
+            <label class="tool">
               <input
-                class="path"
-                placeholder="Path (optional)"
-                value={draft.regexPaths?.[d.engine] ?? ''}
-                onchange={(e) => { setPath(d.engine, (e.currentTarget as HTMLInputElement).value); void rescan(); }}
+                type="checkbox"
+                checked={draft.pinnedTools.includes(t.id)}
+                disabled={!draft.pinnedTools.includes(t.id) && draft.pinnedTools.length >= MAX_PINNED}
+                onchange={(e) => setPinned(t.id, (e.currentTarget as HTMLInputElement).checked)}
               />
-            {/if}
-          </div>
-        {/each}
-      {/if}
-    </div>
-  </section>
-
-  <section>
-    <h3 class="section-title">Invisible characters</h3>
-    <div class="section-body">
-      <label class="tool">
-        <input type="checkbox" bind:checked={draft.showInvisibles} />
-        <span>Show spaces, tabs, line endings (↵ LF, ␍␊ CRLF, ␍ CR) and hidden characters (zero-width spaces, BOM, no-break spaces, control characters)</span>
-      </label>
+              <span>{t.title}</span>
+            </label>
+          {/each}
+        </div>
+      {/each}
     </div>
   </section>
 
@@ -161,29 +125,59 @@
   </section>
 
   <section>
-    <h3 class="section-title">Toolbar buttons</h3>
-    <p class="intro">
-      Tools chosen here get a button in the document toolbar. Every tool is also in the editor’s right-click menu
-      and in the Tools palette ({keyLabel('tools')}); {keyLabel('inspect')}{isMac ? ' or ⌥⌘-click' : ' or Ctrl+Alt-click'} inspects the value at the cursor.
-      {draft.pinnedTools.length}/{MAX_PINNED} chosen.
-    </p>
-    <div class="groups">
-      {#each groups as g (g)}
-        <div class="group">
-          <div class="group-title">{g}</div>
-          {#each TOOLS.filter((t) => t.group === g) as t (t.id)}
-            <label class="tool">
-              <input
-                type="checkbox"
-                checked={draft.pinnedTools.includes(t.id)}
-                disabled={!draft.pinnedTools.includes(t.id) && draft.pinnedTools.length >= MAX_PINNED}
-                onchange={(e) => setPinned(t.id, (e.currentTarget as HTMLInputElement).checked)}
-              />
-              <span>{t.title}</span>
-            </label>
-          {/each}
+    <h3 class="section-title">In the text</h3>
+    <div class="section-body">
+      <div class="setting-row span-full">
+        <span class="setting-label">Value hints</span>
+        <div class="input-row left">
+          <select class="select-input" bind:value={draft.valueHints}>
+            <option value="off">Off</option>
+            <option value="logs">In log files</option>
+            <option value="everywhere">Everywhere</option>
+          </select>
+          <span class="caption">A small label after an epoch (its local time), a duration in ms (“1.84 s”) or a byte count (“1.4 MiB”). Not part of the text: it isn’t copied, searched or saved.</span>
         </div>
-      {/each}
+      </div>
+      <label class="tool">
+        <input type="checkbox" bind:checked={draft.showInvisibles} />
+        <span>Show spaces, tabs, line endings (↵ LF, ␍␊ CRLF, ␍ CR) and hidden characters (zero-width spaces, BOM, no-break spaces, control characters)</span>
+      </label>
+    </div>
+  </section>
+
+  <section>
+    <h3 class="section-title">Regex Checker</h3>
+    <p class="intro">
+      {#if isMac}
+        Built in: JavaScript, Python, PCRE2, Rust and Go, PostgreSQL, macOS (ICU and grep) and Linux grep and sed
+        (close). Java and .NET come as small programs inside Kairo. Perl is the system’s own.
+      {:else}
+        Built in: JavaScript, Python, PCRE2, Rust and Go, PostgreSQL, Linux grep and sed, and macOS grep (close).
+        Java (20 or later), .NET (10 or later) and Perl are the system’s own, where installed.
+      {/if}
+    </p>
+    <div class="langs">
+      {#if scanError}
+        <span class="caption err">Couldn’t look for them: {scanError}</span>
+      {:else if detected === null}
+        <span class="caption">Looking…</span>
+      {:else}
+        {#each detected as d (d.engine)}
+          <div class="lang">
+            <span class="dot" class:ok={d.found}></span>
+            <b>{LANG_NAMES[d.engine] ?? d.engine}</b>
+            <span class="caption">{d.found ? `${d.version ?? ''} · ${d.path}` : d.note}</span>
+            {#if d.note !== 'built in'}
+              <input
+                class="path"
+                placeholder="Path (optional)"
+                value={draft.regexPaths?.[d.engine] ?? ''}
+                onchange={(e) => { setPath(d.engine, (e.currentTarget as HTMLInputElement).value); void rescan(); }}
+              />
+            {/if}
+          </div>
+        {/each}
+      {/if}
     </div>
   </section>
 </div>
@@ -214,7 +208,7 @@
     color: var(--text-primary);
     font-size: var(--font-size-sm);
   }
-  .caption, .intro { font-size: var(--font-size-xs); color: var(--text-secondary); line-height: 1.4; max-width: 60ch; margin: 0 0 8px; }
+  .caption, .intro { font-size: var(--font-size-xs); color: var(--text-secondary); line-height: 1.4; margin: 0 0 8px; }
   .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px 24px; }
   .group { display: flex; flex-direction: column; gap: 3px; }
   .group-title { font-size: var(--font-size-xs); font-weight: 600; color: var(--text-secondary); margin-bottom: 2px; }

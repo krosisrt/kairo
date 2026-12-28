@@ -165,6 +165,28 @@ pub struct Relations {
     pub alone: usize,
 }
 
+/// What a table's rows say beyond their columns: its primary key, and where its foreign keys lead.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Keys {
+    pub key: Vec<String>,
+    pub links: Vec<KeyLink>,
+}
+
+/// A foreign key of the table asked about: its columns, and the table and columns they point to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyLink {
+    pub columns: Vec<String>,
+    pub schema: String,
+    pub name: String,
+    pub kind: Kind,
+    pub to_columns: Vec<String>,
+}
+
+/// The names in the foreign keys of an answer, in bytes. A key may leave out the other table's columns, and
+/// a small SQLite file can have thousands of such keys to a table whose column has a name of a megabyte.
+pub(super) const MAX_KEY_TEXT: usize = 8 << 20;
+
 /// The tables to draw of those `links` join, and how many they are in all: `centre` first, then
 /// those with the most relations.
 pub(super) fn most_related<T: Copy + Eq + Hash>(links: &[(T, T)], centre: Option<T>) -> (Vec<T>, usize) {

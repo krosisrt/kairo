@@ -157,6 +157,7 @@
 </section>
 
 <style>
+  .recent { margin-bottom: 8px; }
   /* A button, reset as Pinned's rows are; its look is theme-kit's .tk-side-row. */
   .recent-row {
     border: none;
@@ -166,7 +167,6 @@
     cursor: pointer;
     width: -webkit-fill-available;
     gap: 6px;
-    padding-left: 8px;
   }
   .recent-icon { display: flex; align-items: center; flex-shrink: 0; }
   /* The name gives way last: the folder shrinks away first, the age never does. */

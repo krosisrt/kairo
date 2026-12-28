@@ -85,7 +85,7 @@ Each group has the name the list shows beside the command.
 | **Split with…** |  |  |  |
 | **Files of the Host** | <kbd>⌘⇧E</kbd> | <kbd>Ctrl+Shift+Alt+F</kbd> | A terminal in front |
 | **Library** | <kbd>⌘⇧S</kbd> | <kbd>Ctrl+Shift+Alt+S</kbd> |  |
-| **Macro Bar** |  |  | A terminal in front |
+| **Macro or Query Bar** |  |  | A terminal or a database in front |
 | **Broadcast Input** |  |  | A terminal in front |
 | **Session Logs** | <kbd>⌘⇧L</kbd> | <kbd>Ctrl+Shift+Alt+L</kbd> |  |
 

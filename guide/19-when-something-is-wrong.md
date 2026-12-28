@@ -2,7 +2,7 @@
 title: "When something is wrong"
 description: "A file that is not found, a document you cannot change, a host that does not answer, and a copy of your data"
 order: 19
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: help.overview -->
@@ -19,7 +19,7 @@ Go through these in order:
 
 1. **Is the folder in Kairo?** It has to be in the list under **Files**, or inside one that is. If not, click **+** at the bottom, then
    **Add Folder…**
-2. **Is the kind of file in the list?** Kairo lists only the types in **Settings** › **Paths & files**. Add the one you miss there.
+2. **Is the kind of file in the list?** Kairo lists only the types in **Settings** › **Files**. Add the one you miss there.
 3. **Is it hidden?** Turn on **Show hidden files** in the same place.
 4. **Is it left out?** An `.ignore` file, your own exclusions, and folders such as `node_modules` keep files out.
    [Which files are in it](01-concepts.md#concepts.index.files) has the whole list.

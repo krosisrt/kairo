@@ -651,7 +651,7 @@ export const SCHEMES_CHANGED = 'schemes-changed';
 export const onSchemesChanged = (handler: () => void): Promise<UnlistenFn> =>
   listen(SCHEMES_CHANGED, handler);
 
-/** Where Settings opens: a section, and in Paths & files a folder's size in the index. */
+/** Where Settings opens: a section, and in Files a folder's size in the index. */
 export interface SettingsPlace {
   section: string;
   /** Scroll to Index usage. */

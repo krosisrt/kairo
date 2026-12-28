@@ -2,7 +2,7 @@
 title: "The window"
 description: "The title bar, the sidebar, tabs, panes, and several windows"
 order: 3
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: window.overview -->
@@ -32,6 +32,8 @@ Others come and go with the tab in front:
 - <i data-icon="radio-tower"></i> **Broadcast: type in all the tabs** is there with a terminal in front, and stays while it is on. What you
   type then goes to the other terminals of the window too: [Type in several terminals at once](10-terminals.md#terminals.broadcast).
 - <i data-icon="zap"></i> **Macro bar** and <i data-icon="folder-open"></i> **The host’s files** are there with a terminal in front.
+- <i data-icon="zap"></i> **Query bar** is there with a database in front. It shows or hides the bar with your
+  [saved queries](15-databases.md#databases.queries).
 
 To move the window, drag an empty part of the title bar. Double-click there to make the window as large as it can be, and again to bring it
 back.
@@ -48,7 +50,7 @@ Small labels appear beside the buttons, only while there is a reason. Click one 
 | **tunnels 1/2** | Not every tunnel is up: one failed or is connecting again |
 | **1 missing** | An indexed folder, or a file you follow, is gone |
 | **2 logs updated** | Logs that you follow have new lines |
-| **Update 1.11.0** | A new version of Kairo |
+| **Update 1.12.0** | A new version of Kairo |
 | **3 unsaved** | Files with changes that are not saved |
 
 In a narrow window they get shorter, and then become one label with a number.
@@ -195,7 +197,7 @@ This guide opens in a tab beside your work. The tab has the pages on the left, w
   host's files, the Library. While a program such as `htop` or `vim` fills a terminal, the key goes to that program, so use the menu.
 - **Kairo Guide**, **Keyboard Shortcuts** and **What’s New** are in the same menu.
 - The search field (<kbd data-key="searchField">⌘K</kbd>) lists parts of the guide below files and commands.
-- **Settings** › **About** has links to the guide and to what is new.
+- **Settings** › **About** has links to the guide, to what is new and to the keys.
 
 ---
 

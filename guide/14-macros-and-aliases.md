@@ -2,7 +2,7 @@
 title: "Macros, aliases and secrets"
 description: "Keep the commands you often type, record them, send passwords from the keychain, and act on output"
 order: 14
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: macros.overview -->
@@ -24,7 +24,7 @@ Kairo comes with macros for common jobs, such as `disk`, `compose-logs` and `fai
   terminal first. A click runs one. The others are folded below, and do not run here. **Macros**, **Queries** and **Aliases** at the top
   show only one kind, and the field finds a macro by its name, its description, its keys, its hosts or what it types.
 - **The macro bar:** <i data-icon="zap"></i> **Macro bar** in the title bar shows a row of buttons under every terminal. You choose which
-  macros are on it. At first there are none.
+  macros are on it. At first there are none. <i data-icon="library"></i> **Library** at its right end opens the Library.
 - **The search field:** type the name of the macro and choose **Run macro**.
 - **A key** that you give the macro.
 
@@ -196,7 +196,7 @@ a paste or a command from the history, and in programs that fill the terminal. I
 <!-- topic: macros.triggers -->
 ## Triggers: act on what a terminal prints
 
-A highlight rule can do more than colour a text. In **Settings** › **Terminal** › **Highlighting**, open a set with **Copy to edit** or
+A highlight rule can do more than colour a text. In **Settings** › **Terminal** › **Rule sets**, open a set with **Copy to edit** or
 **Edit**. Each rule has a line **When it matches:**
 
 - **notify** shows a notification of the system, if you are not looking at that terminal.

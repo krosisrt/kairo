@@ -2,7 +2,7 @@
 title: "Make it yours"
 description: "Colours, fonts and themes, your own shortcuts, and the files that Kairo lists"
 order: 17
-reviewed: 1.10.0 e9889430
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: settings.overview -->
@@ -16,25 +16,26 @@ setting, with the value it has at first, is in [03-settings.md](appendices/03-se
 <!-- topic: settings.window -->
 ## The settings window
 
-Choose a page on the left. A change works at once, in all your windows: there is no button to confirm it. A few pages for terminals have a
-**Save** button where you write something longer, such as a macro.
+Choose a page on the left: first the ones for the whole app, then those for documents, then those for hosts and databases. A change works
+at once, in all your windows: there is no button to confirm it. A few pages for terminals have a **Save** button where you write something
+longer, such as a macro.
 
 | Page | What it is for |
 | --- | --- |
-| **General** | The sidebar, the toolbar of a document, new documents. On a Mac also the `kairo` command and updates |
+| **General** | The size of the text, saving, new documents, the sidebar. On a Mac also the `kairo` command and updates |
 | **Appearance** | Light or dark, colours, fonts and themes, for the window and your notes |
-| **Paths & files** | Your folders, and which files Kairo lists |
+| **Shortcuts** | Every key, and [how to change it](17-make-it-yours.md#settings.shortcuts) |
+| **Files** | Your folders, and which files Kairo lists |
 | **Highlighting** | Rules that colour text: [06-logs-and-highlighting.md](06-logs-and-highlighting.md#logs.rules) |
 | **Tools** | The tools for text, and where a selection runs: [09-tools.md](09-tools.md#tools.overview) |
-| **Shortcuts** | Every key |
-| **Terminal** | Sessions, and the look of the terminals: [10-terminals.md](10-terminals.md#terminals.look) |
 | **Connections** | Your ssh config and Kairo's own hosts: [11-ssh-hosts.md](11-ssh-hosts.md#hosts.ssh-config) |
+| **Terminal** | Sessions, and the look of the terminals: [10-terminals.md](10-terminals.md#terminals.look) |
 | **Library** | Macros, aliases and saved queries: [14-macros-and-aliases.md](14-macros-and-aliases.md#macros.overview) |
 | **Secrets** | Passwords for macros: [14-macros-and-aliases.md](14-macros-and-aliases.md#macros.secrets) |
-| **About** | The version, and a list of the keys |
+| **About** | The version, and links to this guide and to the keys |
 
 <kbd>F1</kbd>, or <i data-icon="circle-question-mark"></i> **Help**, opens the guide about the page that you are on. <kbd>Esc</kbd> closes
-the window, but not on the four pages from **Terminal** to **Secrets**.
+the window, but not on the four pages from **Connections** to **Secrets**.
 
 ---
 
@@ -71,7 +72,7 @@ In **Interface**:
 ### See the desktop through the window
 
 **Window opacity** says how much of your desktop shows through. **Notes opacity** does the same for your text. It follows the window until
-you take away the tick at **Same as the window**.
+you take away the tick at **Notes as opaque as the window**.
 
 If **Appearance** is not the same as that of your Mac, for example **Dark** on a light Mac, the window is always opaque.
 
@@ -111,7 +112,8 @@ If another action has the key, Kairo names it. **Use it anyway** takes the key f
 it another one yourself. Some keys cannot be taken, and Kairo says so.
 
 Once you change an action it has one key, also if it came with two. Keys without a button belong to the system or to the editor, and cannot
-be changed.
+be changed. The last part, **With the mouse, and in a search**, lists clicks with a key held and the keys of a search. They cannot be
+changed either.
 
 <!-- topic: settings.shortcuts.refused -->
 ### Keys that Kairo refuses
@@ -137,7 +139,7 @@ The keys Kairo starts with are in [01-shortcuts.md](appendices/01-shortcuts.md#r
 <!-- topic: settings.file-types -->
 ## Which files Kairo lists
 
-The sidebar and the search show only files of the types in **Settings** › **Paths & files**, under **Indexed file types**. Kairo starts with
+The sidebar and the search show only files of the types in **Settings** › **Files**, under **File types**. Kairo starts with
 notes, logs, tables, configuration files, diagrams and SQLite databases. The list, and what each type opens as, is in
 [04-file-types.md](appendices/04-file-types.md#reference.file-types).
 

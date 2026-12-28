@@ -6,7 +6,7 @@
 //! planner's estimates (`reltuples`): counting would read whole tables.
 
 use super::{DbError, Postgres};
-use crate::db::browse::{begins, full, in_filter, most_related, page_sql, Ask, Index, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
+use crate::db::browse::{begins, full, in_filter, most_related, page_sql, Ask, Index, KeyLink, Keys, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
 use futures_util::future::{try_join, try_join3};
 use std::collections::HashMap;
 use std::future::Future;
@@ -111,6 +111,20 @@ cross join lateral pg_catalog.unnest(i.indkey::pg_catalog.int2[]) with ordinalit
 join pg_catalog.pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.num
 where i.indrelid = pg_catalog.to_regclass($1) and i.indisprimary and i.indisvalid and k.pos <= i.indnkeyatts
 order by k.pos";
+
+/// A table's own foreign keys. `conrelid` has an index and `confrelid` has none: the keys that point to
+/// the table are not asked for, there may be thousands.
+const POINTS_TO: &str = "
+select n.nspname::pg_catalog.text, t.relname::pg_catalog.text, t.relkind::pg_catalog.text,
+  array(select a.attname::pg_catalog.text from pg_catalog.unnest(k.conkey) with ordinality x(num, pos)
+        join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = x.num order by x.pos),
+  array(select a.attname::pg_catalog.text from pg_catalog.unnest(k.confkey) with ordinality x(num, pos)
+        join pg_catalog.pg_attribute a on a.attrelid = k.confrelid and a.attnum = x.num order by x.pos)
+from pg_catalog.pg_constraint k
+join pg_catalog.pg_class t on t.oid = k.confrelid
+join pg_catalog.pg_namespace n on n.oid = t.relnamespace
+where k.conrelid = pg_catalog.to_regclass($1) and k.contype = 'f' and k.conparentid = 0
+order by k.conname, k.oid";
 
 const COLUMN_NAMES: &str = "
 select a.attname::pg_catalog.text, pg_catalog.quote_ident(a.attname), pg_catalog.format_type(a.atttypid, a.atttypmod)
@@ -267,6 +281,21 @@ impl Postgres {
         });
         let links = links.collect::<Result<_, DbError>>()?;
         Ok(Relations { tables, links, found, alone: get::<i64>(about, 1)?.max(0) as usize })
+    }
+
+    /// A table's primary key and its own foreign keys, in one trip.
+    pub async fn keys(&self, schema: &str, name: &str) -> Result<Keys, DbError> {
+        let of = full(schema, name);
+        let of = [of.as_str()];
+        let _turn = self.turn.lock().await;
+        let (key, links) = self.within(try_join(self.ask(KEY, &of), self.ask(POINTS_TO, &of))).await?;
+        Ok(Keys {
+            key: key.iter().map(|r| get(r, 0)).collect::<Result<_, DbError>>()?,
+            links: links
+                .iter()
+                .map(|r| Ok(KeyLink { schema: get(r, 0)?, name: get(r, 1)?, kind: kind(&get::<String>(r, 2)?), columns: get(r, 3)?, to_columns: get(r, 4)? }))
+                .collect::<Result<_, DbError>>()?,
+        })
     }
 
     /// The columns of a table's primary key, in its order.

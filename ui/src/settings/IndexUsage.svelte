@@ -115,7 +115,7 @@
 
     {#if view === 'folders' && way.length}
       <div class="way">
-        <button class="crumb" onclick={() => (parent = null)}>Indexed paths</button>
+        <button class="crumb" onclick={() => (parent = null)}>Indexed folders</button>
         {#each way as step, i (step.path)}
           <span aria-hidden="true">›</span>
           <button class="crumb" disabled={i === way.length - 1} onclick={() => (parent = step.path)}>{step.label}</button>
@@ -123,7 +123,7 @@
       </div>
     {/if}
 
-    <ul class="rows">
+    <ul class="rows" class:empty={!rows.length}>
       {#each rows as row (row.key)}
         {@const text = label(row)}
         {@const pattern = rowPattern(view, row, roots)}
@@ -177,7 +177,7 @@
       <p class="pattern"><code>{asking.pattern}</code></p>
       <p class="note">
         Takes {countOf(asking.row.files, 'file')} ({formatBytes(asking.row.bytes)}) out of the index, the
-        sidebar and the search. Nothing on disk is touched. To undo it, remove the pattern below.
+        sidebar and the search. Nothing on disk is touched. To undo it, remove the pattern under Excluded from the index.
       </p>
       <div class="tk-dialog-actions">
         <button class="tk-btn tk-dialog" onclick={() => (asking = null)}>Cancel</button>
@@ -208,6 +208,8 @@
     overflow-y: auto;
     list-style: none;
   }
+  /* Nothing to list: no hole for it. */
+  .rows.empty { height: auto; }
   .row { display: flex; align-items: center; gap: 12px; padding: 4px 2px; }
 
   .what {

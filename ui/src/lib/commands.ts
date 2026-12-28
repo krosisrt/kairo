@@ -13,6 +13,8 @@ export interface AppCommand {
   editor?: boolean;
   /** Needs a terminal in front. */
   terminal?: boolean;
+  /** With `terminal`: a database in front will do too. */
+  database?: boolean;
 }
 
 /** The Session menu's: they belong to the sessions' half, which is loaded for them. */
@@ -61,7 +63,7 @@ export const COMMANDS: AppCommand[] = [
   { id: 'splitWith', label: 'Split with…', menu: 'Session' },
   { id: 'hostFiles', label: 'Files of the Host', menu: 'Session', terminal: true },
   { id: 'macroList', label: 'Library', menu: 'Session' },
-  { id: 'macroBar', label: 'Macro Bar', menu: 'Session', terminal: true },
+  { id: 'macroBar', label: 'Macro or Query Bar', menu: 'Session', terminal: true, database: true },
   { id: 'broadcast', label: 'Broadcast Input', menu: 'Session', terminal: true },
   { id: 'sessionLogs', label: 'Session Logs', menu: 'Session' },
   // File and app

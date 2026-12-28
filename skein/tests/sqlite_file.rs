@@ -304,6 +304,16 @@ async fn browsing_and_structure() {
     assert_eq!(c.structure("main", "notes").await.unwrap().columns.len(), 1);
     assert!(c.structure("main", "gone").await.is_err());
 
+    // A table's own keys; without the other's columns they mean its primary key.
+    let k = c.keys("main", "Order Lines").await.unwrap();
+    assert_eq!(k.key, ["b", "a"]);
+    let links: Vec<_> = k.links.iter().map(|l| (l.columns.join(","), l.name.as_str(), l.to_columns.join(","))).collect();
+    assert_eq!(links, [("customer".to_string(), "customers", "id".to_string())]);
+    let k = c.keys("main", "points_two").await.unwrap();
+    assert_eq!((k.links.len(), k.links[0].name.as_str(), k.links[0].columns.join(","), k.links[0].to_columns.join(",")), (1, "pairs", "x,y".into(), "k,n".into()));
+    assert!(c.keys("main", "customers").await.unwrap().links.is_empty(), "what points to it is not its own");
+    assert!(c.keys("main", "gone").await.is_err());
+
     // Relations: a key without the other's columns means its primary key.
     let r = c.relations("main", None).await.unwrap();
     let tables: Vec<_> = r.tables.iter().map(|t| t.name.as_str()).collect();
@@ -402,6 +412,33 @@ async fn pages_show_every_row_once() {
     assert!(c.page(&odd, 10).await.unwrap_err().to_string().contains("first page"));
 }
 
+/// A foreign key may leave out the other table's columns: a small file with very many of them, to a column with a
+/// very long name or to a table of very many columns.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_that_say_little_and_mean_much() {
+    let f = Folder::new();
+    let (long, columns) = ("n".repeat(100_000), (0..1900).map(|i| format!("c{i} int, ")).collect::<String>());
+    let (p, _) = f.made(
+        "keys.db",
+        &format!(
+            "create table named ({long} integer primary key); create table wide ({columns} primary key (c0));
+             create table a (id integer primary key, x int{}); create table b (id integer primary key, x int{});",
+            ", foreign key (x) references named".repeat(3_000),
+            ", foreign key (x) references wide".repeat(20_000),
+        ),
+    );
+    let c = open(&p).await;
+    let k = c.keys("main", "a").await.unwrap();
+    let text: usize = k.links.iter().flat_map(|l| &l.to_columns).map(String::len).sum();
+    assert!(text <= 8 << 20 && k.links.len() > 50 && k.links.iter().all(|l| l.to_columns[0] == long), "{} keys, {text} bytes", k.links.len());
+    assert!(c.relations("main", Some("a")).await.unwrap_err().to_string().contains("too long"));
+    let at = Instant::now();
+    let k = c.keys("main", "b").await.unwrap();
+    println!("20,000 keys to a table of 1,900 columns: {:?}", at.elapsed());
+    assert_eq!((k.links.len(), k.links[0].to_columns.join(",")), (20_000, "c0".into()));
+    assert!(at.elapsed() < Duration::from_secs(4), "{:?}", at.elapsed());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn thousands_of_tables() {
     let f = Folder::new();
@@ -409,7 +446,7 @@ async fn thousands_of_tables() {
     for i in 1..=10_000 {
         sql += &format!("create table device_{i:05} (id integer primary key, hub int references hub, note text);");
     }
-    let (p, _) = f.made("many.db", &(sql + "commit;"));
+    let (p, other) = f.made("many.db", &(sql + "commit;"));
     let at = Instant::now();
     let c = open(&p).await;
     let mut said = vec![format!("opening {:?}", at.elapsed())];
@@ -443,6 +480,16 @@ async fn thousands_of_tables() {
     let at = Instant::now();
     assert_eq!(c.relations("main", Some("device_05000")).await.unwrap().tables.len(), 2);
     took("a table's relations", at);
+    // Its record asks for its own keys: the tables are looked through once, not for each key.
+    for n in [10, 1000] {
+        let columns: String = (1..=n).map(|i| format!(", c{i} int references DEVICE_{i:05}")).collect();
+        other.execute_batch(&format!("create table wide_{n} (id integer primary key{columns})")).unwrap();
+        let at = Instant::now();
+        let k = c.keys("main", &format!("wide_{n}")).await.unwrap();
+        took(&format!("a table's {n} own keys"), at);
+        let last = k.links.iter().find(|l| l.columns == [format!("c{n}")]).unwrap();
+        assert_eq!((k.links.len(), last.name.as_str(), last.to_columns.join(",")), (n, format!("device_{n:05}").as_str(), "id".into()));
+    }
     println!("SQLite, 10,000 tables: {}", said.join(", "));
 }
 

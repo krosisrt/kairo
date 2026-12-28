@@ -573,6 +573,12 @@
           "markdownDescription": "Enables the db_keep command without any pre-configured scope."
         },
         {
+          "description": "Enables the db_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-db-keys",
+          "markdownDescription": "Enables the db_keys command without any pre-configured scope."
+        },
+        {
           "description": "Enables the db_lock command without any pre-configured scope.",
           "type": "string",
           "const": "allow-db-lock",
@@ -2017,6 +2023,12 @@
           "type": "string",
           "const": "deny-db-keep",
           "markdownDescription": "Denies the db_keep command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the db_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-db-keys",
+          "markdownDescription": "Denies the db_keys command without any pre-configured scope."
         },
         {
           "description": "Denies the db_lock command without any pre-configured scope.",

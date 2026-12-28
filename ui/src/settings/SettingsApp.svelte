@@ -22,22 +22,22 @@
   import AboutSection      from './AboutSection.svelte';
   import ToolsSection      from './ToolsSection.svelte';
 
-  // The family's order (owner, 2026-12-13: General first, as macOS apps): General,
-  // Appearance, the app's own sections (the files', then the sessions'), then About pinned at the bottom.
+  // What matters most is higher (owner, 2026-12-28): the whole app's pages, then the documents', then the
+  // hosts' and databases'; About pinned at the bottom.
   type Entry = ComponentProps<typeof SettingsShell>['sections'][number];
   // theme-kit's own type for an icon.
   const icon = (c: unknown) => c as Entry['icon'];
   const SECTIONS: Entry[] = [
-    { id: 'general',    label: 'General',       icon: icon(Settings2)   },
-    { id: 'appearance', label: 'Appearance',    icon: icon(Palette)     },
-    { id: 'files',      label: 'Paths & files', icon: icon(FolderCog)   },
-    { id: 'highlights', label: 'Highlighting',  icon: icon(Highlighter) },
-    { id: 'tools',      label: 'Tools',         icon: icon(Wrench)      },
-    { id: 'shortcuts',  label: 'Shortcuts',     icon: icon(Keyboard)    },
-    { id: 'terminal',   label: 'Terminal',      icon: icon(SquareTerminal) },
-    { id: 'connections', label: 'Connections',  icon: icon(Server)      },
-    { id: 'macros',     label: 'Library',       icon: icon(Library)         },
-    { id: 'secrets',    label: 'Secrets',       icon: icon(KeyRound)    },
+    { id: 'general',     label: 'General',      icon: icon(Settings2)   },
+    { id: 'appearance',  label: 'Appearance',   icon: icon(Palette)     },
+    { id: 'shortcuts',   label: 'Shortcuts',    icon: icon(Keyboard)    },
+    { id: 'files',       label: 'Files',        icon: icon(FolderCog),      group: 'Documents' },
+    { id: 'highlights',  label: 'Highlighting', icon: icon(Highlighter),    group: 'Documents' },
+    { id: 'tools',       label: 'Tools',        icon: icon(Wrench),         group: 'Documents' },
+    { id: 'connections', label: 'Connections',  icon: icon(Server),         group: 'Hosts and databases' },
+    { id: 'terminal',    label: 'Terminal',     icon: icon(SquareTerminal), group: 'Hosts and databases' },
+    { id: 'macros',      label: 'Library',      icon: icon(Library),        group: 'Hosts and databases' },
+    { id: 'secrets',     label: 'Secrets',      icon: icon(KeyRound),       group: 'Hosts and databases' },
   ];
   /** The pages of SessionsPage. */
   const SESSIONS = ['terminal', 'connections', 'macros', 'secrets'];
@@ -103,7 +103,7 @@
   });
 
   // ── Changes apply as they are made ───────────────────────────────────────
-  // No Apply/Cancel: every tab behaves like Paths & files always has (the
+  // No Apply/Cancel: every tab behaves like Files always has (the
   // macOS convention). A short debounce coalesces typing and slider drags.
   let savedVisible = $state(false);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -258,7 +258,7 @@
           <SessionsPage page={id} settings={draft} onsaved={flashSaved} />
         {/await}
       {:else}
-        <AboutSection />
+        <AboutSection onshortcuts={() => (activeSection = 'shortcuts')} />
       {/if}
     {/snippet}
   </SettingsShell>

@@ -67,28 +67,28 @@
     <p class="refs-empty">
       {view.unindexed[0].toUpperCase() + view.unindexed.slice(1)}
       aren't indexed, so only this file was searched. Add
-      {view.unindexed.startsWith('.') ? view.unindexed.slice(1, view.unindexed.lastIndexOf(' ')) : 'them'} under Settings › Paths & files to search them all.
+      {view.unindexed.startsWith('.') ? view.unindexed.slice(1, view.unindexed.lastIndexOf(' ')) : 'them'} under Settings › Files to search them all.
       <button class="refs-link" onclick={() => void openSettingsWindow()}>Open Settings</button>
     </p>
   {:else if view.status === 'done' && files.length === 0}
     <p class="refs-empty">None found in the indexed files.</p>
   {/if}
 
-  <div class="refs-list tk-scroll">
+  <div class="refs-list tk-scroll tk-side-list">
     {#each files as f (f.path)}
       {@const w = where(f.path)}
       {@const open = !collapsed.has(f.path)}
-      <button class="refs-file" onclick={() => toggle(f.path)} title={f.path}>
-        <span class="chevron" class:open>›</span>
+      <button class="refs-file tk-side-row" onclick={() => toggle(f.path)} title={f.path}>
+        <span class="tk-chev" class:tk-open={open}>›</span>
         <span class="refs-name">{w.name}</span>
         <span class="refs-dir">{w.dir}</span>
-        <span class="refs-count">{f.occurrences.length}</span>
+        <span class="tk-badge">{f.occurrences.length}</span>
       </button>
       {#if open}
         {#each f.occurrences as o, i (i)}
           {@const [before, name, after] = parts(o)}
           <button
-            class="refs-row"
+            class="refs-row tk-side-row"
             onclick={() => onOpen({ path: f.path, line: o.line, col: o.col, len: o.len })}
             title="{w.name}:{o.line}"
           >
@@ -113,7 +113,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px 2px 12px;
+    padding: 4px 8px 2px 10px;
   }
   .refs-title {
     flex: 1;
@@ -136,13 +136,13 @@
   }
   .refs-close:hover { background: var(--bg-item-hover); color: var(--text-primary); }
   .refs-summary {
-    padding: 0 12px 6px;
+    padding: 0 10px 6px;
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
   }
   .refs-empty {
     margin: 0;
-    padding: 4px 12px;
+    padding: 4px 10px;
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
     font-style: italic;
@@ -161,36 +161,16 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    padding: 6px 0;
   }
+  /* The family's rows (theme-kit .tk-side-row, on the grid of .tk-side-list): the button's reset. */
   .refs-file, .refs-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    width: 100%;
     border: none;
     background: none;
-    color: var(--text-primary);
     font-family: var(--font-system);
     text-align: left;
     cursor: pointer;
-    min-width: 0;
   }
-  .refs-file {
-    padding: 3px 8px 3px 10px;
-    font-size: var(--font-size-sm);
-  }
-  .refs-row {
-    padding: 2px 8px 2px 26px;
-  }
-  .refs-file:hover, .refs-row:hover { background: var(--bg-item-hover); }
-  .chevron {
-    font-size: 12px;
-    line-height: 1;
-    transition: transform var(--motion-fast) var(--ease-standard);
-    color: var(--text-secondary);
-    flex-shrink: 0;
-  }
-  .chevron.open { transform: rotate(90deg); }
   .refs-name { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .refs-dir {
     flex: 1;
@@ -201,7 +181,6 @@
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
   }
-  .refs-count { font-size: 10px; color: var(--text-secondary); flex-shrink: 0; }
   .refs-line {
     flex-shrink: 0;
     min-width: 24px;

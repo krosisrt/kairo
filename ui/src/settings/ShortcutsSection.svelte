@@ -22,6 +22,20 @@
   const text = editorKeys([...TEXT_KEYS, ...foldingKeymap], OS);
   const byId = new Map(SHORTCUTS.map((s) => [s.id, s]));
 
+  /** With the mouse, or while a search is open: listed, not changed. */
+  const mac = OS === 'mac';
+  const OTHERS: [keys: string, what: string][] = [
+    [mac ? '⌘ click' : 'Ctrl click', 'Go to definition / open a path in a trace'],
+    [mac ? '⌥⌘ click' : 'Ctrl+Alt click', 'Inspect the value clicked'],
+    [mac ? '⌥ click' : 'Alt click', 'Add a cursor'],
+    [mac ? '⇧⌥ drag' : 'Shift+Alt drag', 'Select a block'],
+    [mac ? '⌘ scroll' : 'Ctrl scroll', 'Zoom in / out'],
+    [mac ? '⌥⌘1–5' : 'Ctrl+Alt+1–5', 'Fold to level'],
+    ['⏎', 'Next match'],
+    [mac ? '⇧⏎' : 'Shift+⏎', 'Previous match'],
+    ['Esc', 'Close find'],
+  ];
+
   let search = $state('');
   /** Waiting for a press: the item, and which of its keys. */
   let recording = $state<{ id: string; field: Field } | null>(null);
@@ -52,8 +66,9 @@
   const say = (keys: string[]) => keys.map((k) => shown(k, OS)).join(', ');
   const changed = $derived(Object.keys(own.map).length);
 
+  const words = $derived(search.trim().toLowerCase().split(/\s+/).filter(Boolean));
+  const others = $derived(OTHERS.filter(([keys, what]) => words.every((w) => `mouse search ${what} ${keys}`.toLowerCase().includes(w))));
   const groups = $derived.by(() => {
-    const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return SHORTCUT_GROUPS.map((g) => ({
       title: g.title,
       items: Object.keys(g.items).flatMap((id) => {
@@ -202,9 +217,19 @@
       {/each}
       </div>
     </section>
-  {:else}
-    <p class="hint">Nothing matches.</p>
   {/each}
+  {#if others.length}
+    <section>
+      <div class="head"><h3>With the mouse, and in a search</h3></div>
+      <div class="rows">
+        {#each others as [keys, what] (what)}
+          <div class="item"><div class="row"><span class="name">{what}</span><span class="cell"><span class="cap fixed">{keys}</span></span></div></div>
+        {/each}
+      </div>
+    </section>
+  {:else if !groups.length}
+    <p class="hint">Nothing matches.</p>
+  {/if}
 </div>
 
 <style>

@@ -2,7 +2,7 @@
 title: "Tools"
 description: "Look into a value, change or convert text, generate passwords, and test regular expressions"
 order: 9
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: tools.overview -->
@@ -116,10 +116,10 @@ local time.
 ## See more in the text itself
 
 - **Value hints** put a small label after a value: the local time after a Unix time, `1.84 s` after `1840ms`, a readable size after a number
-  of bytes. The label is not part of the text: it is not copied, searched or saved. Turn them on with **Show hints** in **Settings** ›
-  **Tools**: **In log files** or **Everywhere**. They are off at first.
+  of bytes. The label is not part of the text: it is not copied, searched or saved. Turn them on in **Settings** › **Tools**, under
+  **In the text**: **In log files** or **Everywhere**. They are off at first.
 - **Show Invisible Characters** in the menu **Tools** marks spaces, tabs, line endings, and characters you cannot see at all, such as
-  zero-width spaces. The same item hides them again.
+  zero-width spaces. The same item hides them again. **Settings** › **Tools** has it too, beside the hints.
 
 ---
 

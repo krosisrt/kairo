@@ -56,6 +56,7 @@
     mod,
     copy,
     onfocused,
+    showBar,
     listOpen,
     onlist,
     onquery,
@@ -77,6 +78,8 @@
     copy: (text: string) => void;
     onfocused: () => void;
     /** The Library is open for this tab. */
+    /** The bar of saved queries under it (the title bar's ⚡ shows and hides it for every database). */
+    showBar: boolean;
     listOpen: boolean;
     onlist: () => void;
     /** A query chosen on the bar; the app opens a new tab for it when asked to. */
@@ -1061,7 +1064,6 @@
         <button class="tk-icon-btn tk-small" aria-label="Unlock…" disabled={phase !== 'open' || busy} title="Read-only: the database itself refuses to change data. Click to let this tab change data" onclick={() => void unlock()}><Icon name="lock" size={12} /></button>
       {/if}
       <button class="tk-icon-btn tk-small history-btn" class:tk-on={historyOpen} aria-expanded={historyOpen} aria-label="History" title="History: what was run" onclick={() => (historyOpen ? closeHistory(true) : (historyOpen = true))}><Icon name="history" size={12} /></button>
-      <button class="tk-icon-btn tk-small" class:tk-on={listOpen} aria-pressed={listOpen} aria-label="Library" title="Library: saved queries, macros and aliases" onclick={onlist}><Icon name="library" size={12} /></button>
       <button
         class="tk-icon-btn tk-small"
         class:tk-on={!!menuAt}
@@ -1297,8 +1299,10 @@
   </div>
   </div>
 
-  {#if barQueries.length}
+  {#if showBar}
     <div class="query-bar" role="toolbar" aria-label="Saved queries">
+      <!-- What scrolls when they overflow; the Library stays at the right, as on a terminal's macro bar. -->
+      <div class="bar-items">
       {#each barQueries as q (q.file)}
         <BarButton
           name={q.query.name}
@@ -1308,7 +1312,11 @@
           title={(q.query.run ? `Run “${q.query.name}”, reading only` : `Load “${q.query.name}”`) + (q.query.keys ? ` (${showKeys(q.query.keys, os)})` : '')}
           onclick={(e) => onquery(q, (mod === '⌘' ? e.metaKey : e.ctrlKey) ? 'new-tab' : 'bar')}
         />
+      {:else}
+        <span class="bar-says">No queries on the bar for this database: Settings › Library, “Show on the bar”.</span>
       {/each}
+      </div>
+      <button class="tk-icon-btn tk-small" class:tk-on={listOpen} aria-pressed={listOpen} aria-label="Library" title="Library: saved queries, macros and aliases" onclick={onlist}><Icon name="library" /></button>
     </div>
   {/if}
 
@@ -1505,13 +1513,26 @@
     align-items: center;
     gap: 6px;
     height: var(--bar-height);
-    padding: 0 8px;
-    /* As the tab row: it scrolls, and no scrollbar takes a part of its height. */
-    overflow: auto hidden;
-    scrollbar-width: none;
+    padding: 0 6px 0 10px;
     border-top: 1px solid var(--border-divider);
     background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     white-space: nowrap;
+  }
+  /* As the tab row: it scrolls, and no scrollbar takes a part of its height. */
+  .bar-items {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 100%;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .bar-says {
+    white-space: nowrap;
+    color: var(--text-tertiary);
+    font-size: 11px;
   }
   /* One control of joined buttons. */
   .views {

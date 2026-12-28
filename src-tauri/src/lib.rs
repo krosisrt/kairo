@@ -420,6 +420,7 @@ pub fn run() {
             skein_gui_lib::databases::db_objects,
             skein_gui_lib::databases::db_find,
             skein_gui_lib::databases::db_structure,
+            skein_gui_lib::databases::db_keys,
             skein_gui_lib::databases::db_relations,
             skein_gui_lib::databases::db_page,
             skein_gui_lib::databases::db_names,

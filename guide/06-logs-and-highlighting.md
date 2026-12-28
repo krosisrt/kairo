@@ -2,7 +2,7 @@
 title: "Logs and highlighting"
 description: "Read a log, follow it while it grows, and give colours to what matters"
 order: 6
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: logs.overview -->

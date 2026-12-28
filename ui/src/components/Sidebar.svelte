@@ -423,7 +423,7 @@
   .views {
     display: flex;
     gap: 2px;
-    padding: 6px 8px;
+    padding: 6px 10px;
     border-bottom: 1px solid var(--border-divider);
     flex-shrink: 0;
   }
@@ -446,14 +446,14 @@
   }
 
   .no-results {
-    padding: 8px 12px;
+    padding: 8px 10px;
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
     font-style: italic;
   }
 
   .result-summary {
-    padding: 2px 12px 6px;
+    padding: 2px 10px 6px;
     font-size: var(--font-size-xs);
     color: var(--text-secondary);
   }

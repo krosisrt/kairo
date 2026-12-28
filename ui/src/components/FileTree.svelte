@@ -356,6 +356,11 @@
   /** Pixel heights, as fixed by the rows' CSS (FileNode's and `.folder-header` below). */
   /** The family's heights (theme-kit STYLE.md, Sidebar): every row 22 px, a snippet its own 17 px line. */
   const ROW_HEIGHT = { section: 22, named: 22, folder: 22, root: 22, node: 22, hit: 17 } as const;
+  /** Over the first section, and between two (.tk-side-sections, for a list drawn row by row). */
+  const PAD_TOP = 6;
+  const SECTION_GAP = 8;
+  /** A heading with a section before it has the space in its own height. */
+  const spaced = (row: Row) => (row.kind === 'root' || row.kind === 'section') && row !== rows[0];
 
   const fileByPath = $derived(new Map(allFiles.map((f) => [f.path, f])));
   /** Rows drawn beyond each edge of the view, for smooth scrolling. */
@@ -405,7 +410,7 @@
   /** Where each row starts; the last entry is the total height. */
   const offsets = $derived.by(() => {
     const o = new Float64Array(rows.length + 1);
-    for (let i = 0; i < rows.length; i++) o[i + 1] = o[i] + ROW_HEIGHT[rows[i].kind];
+    for (let i = 0; i < rows.length; i++) o[i + 1] = o[i] + ROW_HEIGHT[rows[i].kind] + (spaced(rows[i]) ? SECTION_GAP : 0);
     return o;
   });
 
@@ -414,7 +419,7 @@
   /** The heights of what is over the rows (`pins`, `top`), in the same scroller. */
   let pinsHeight = $state(0);
   let recentHeight = $state(0);
-  const topHeight = $derived(pinsHeight + recentHeight);
+  const topHeight = $derived(PAD_TOP + pinsHeight + recentHeight);
   /** A file or folder is dragged with Pinned scrolled (at least partly) out of view, or with
    *  nothing pinned yet. Pinned is then drawn over the top of the view, and its place in the list
    *  keeps the height it had: no row moves under the pointer. */
@@ -476,7 +481,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="tree-scroller tk-scroll"
+  class="tree-scroller tk-scroll tk-side-list"
   bind:this={scrollerEl}
   bind:clientHeight={viewHeight}
   onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
@@ -486,7 +491,7 @@
   <div class="pins" class:held={pinsHeld} style:height={pinsHeld ? `${pinsHeight}px` : null} bind:clientHeight={pinsHeight}>
     <div class="pins-box" bind:this={pinsBox} style:max-height={pinsHeld ? `${Math.round(viewHeight * 0.4)}px` : null}>{@render pins?.()}</div>
   </div>
-  <div bind:clientHeight={recentHeight}>{@render top?.()}</div>
+  <div class="top" bind:clientHeight={recentHeight}>{@render top?.()}</div>
   {#if folders.length === 0}
     <div class="empty-state tk-empty">
       <FolderPlus size={32} strokeWidth={1.5} />
@@ -498,7 +503,7 @@
       <div class="tree-window" style="transform: translateY({offsets[firstRow]}px)">
         {#each shown as row (row.key)}
           {#if row.kind === 'section'}
-            <div class="tree-section tk-side-heading" role="presentation">
+            <div class="tree-section tk-side-heading" class:spaced={spaced(row)} role="presentation">
               <span class="truncate">{row.label}</span>
               <span class="tk-badge">{row.count}</span>
             </div>
@@ -538,7 +543,7 @@
             />
           {:else if row.kind === 'root'}
             <!-- Root folder header -->
-            <div class="folder-header" role="group">
+            <div class="folder-header" class:spaced={spaced(row)} role="group">
               <button
                 class="folder-row root-folder tk-side-heading"
                 onclick={() => toggle(row.node.path)}
@@ -592,10 +597,10 @@
     overflow-y: auto;
     overflow-x: hidden;
     overflow-anchor: none; /* kept in place by the script (topHeight), not twice */
-    padding-bottom: 16px;
+    padding: 6px 0 16px; /* PAD_TOP */
   }
 
-  .pins-box { display: flow-root; } /* the section's bottom margin counts in the height */
+  .pins-box, .top { display: flow-root; } /* a section's bottom margin counts in the height */
   .pins.held {
     position: sticky;
     top: 0;
@@ -614,7 +619,9 @@
 
   /* "Named …" / "Mention it": the two groups of a search. */
   /* The family's sidebar heading (theme-kit .tk-side-heading: 22 px, 11 px semibold capitals). */
-  .tree-section { justify-content: space-between; }
+  .tree-section.tk-side-heading { justify-content: space-between; padding-left: 22px; }
+  /* ROW_HEIGHT and SECTION_GAP. */
+  .tree-section.spaced, .folder-header.spaced { height: 30px; padding-top: 8px; }
 
   /* The family's empty state (theme-kit .tk-empty), in the sidebar's space. */
   .empty-state { height: 100%; padding: 0 16px; }
@@ -629,7 +636,9 @@
     height: 22px; /* ROW_HEIGHT.root */
     box-sizing: border-box;
   }
-  .folder-header:hover .remove-btn { opacity: 1; }
+  .folder-header:hover .remove-btn, .remove-btn:focus-visible { opacity: 1; }
+  /* It takes no room until it shows: a count ends where the other lists' do. */
+  .folder-header:hover .folder-row { padding-right: 24px; }
 
   /* A root folder is a .tk-side-heading; only the button's own reset is here. */
   .folder-row {
@@ -655,8 +664,9 @@
     justify-content: center;
     width: 18px;
     height: 18px;
-    flex-shrink: 0;
-    margin-right: 4px;
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
     border: none;
     border-radius: var(--radius-sm);
     background: none;

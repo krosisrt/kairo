@@ -63,7 +63,7 @@ Kairo lists a file with secrets under the same rules as any other: its type has 
 - **The small files that Excel makes** while a workbook is open. Their names start with `~$`.
 - **These folders,** always: `.git`, `.svn`, `.hg`, `node_modules`, `vendor`, `Pods`, `target`, `build`, `dist`, `.next`, `.nuxt`,
   `.gradle`, `.output`, `__pycache__`, `.venv`, `venv`, `.mypy_cache`, `.pytest_cache`, `.cache`, `.idea`.
-- **What you leave out yourself** in **Settings** › **Paths & files**.
+- **What you leave out yourself** in **Settings** › **Files**.
 
 ---
 

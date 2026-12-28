@@ -36,7 +36,7 @@ function commands(): string {
   const menus = [...new Set(COMMANDS.map((c) => c.menu))];
   return menus.map((menu) => {
     const rows = COMMANDS.filter((c) => c.menu === menu).map((c) => [
-      `**${c.label}**`, first(c.id, 'mac'), first(c.id, 'linux'), c.editor ? 'A text in front' : c.terminal ? 'A terminal in front' : '',
+      `**${c.label}**`, first(c.id, 'mac'), first(c.id, 'linux'), c.editor ? 'A text in front' : c.database ? 'A terminal or a database in front' : c.terminal ? 'A terminal in front' : '',
     ]);
     return `### ${menu}\n\n${table(['Command', 'Mac', 'Linux', 'Needs'], rows)}`;
   }).join('\n\n');

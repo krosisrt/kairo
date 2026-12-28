@@ -283,7 +283,7 @@
     </div>
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scroll tk-scroll" bind:this={scrollEl} oncontextmenu={(e) => !e.defaultPrevented && sideMenu(e, foldermenu?.(null) ?? [])}>
+  <div class="scroll tk-scroll tk-side-list tk-side-sections" bind:this={scrollEl} oncontextmenu={(e) => !e.defaultPrevented && sideMenu(e, foldermenu?.(null) ?? [])}>
     {#if hosts.loaded && hosts.list.hosts.length === 0}
       <p class="empty">No hosts yet. Add one with + below; its Quick Connect takes an alias or user@host:port.</p>
     {/if}
@@ -326,7 +326,7 @@
             </div>
           {:else}
             <!-- Not a host any more (removed from Skein too): shown dimmed, never dropped silently. -->
-            <div class="tk-side-row host tk-missing" data-pinned title="{alias} is no longer a host" role="listitem">
+            <div class="tk-side-row host gone tk-missing" data-pinned title="{alias} is no longer a host" role="listitem">
               <span class="dot"></span>
               <span class="name">{alias}</span>
               <button class="info" onclick={() => hosts.unpin(alias)} aria-label="Unpin {alias}" title="Unpin"><Icon name="close" size={12} /></button>
@@ -354,7 +354,7 @@
           title={g.name}
         >
           <span class="tk-chev" class:tk-open={!shut}>›</span>
-          {#if gm?.icon || gm?.color}<span class="gicon"><LucideIcon name={gm.icon ?? 'folder'} size={12} color={gm.color ?? 'currentColor'} /></span>{/if}
+          {#if gm?.icon || gm?.color}<span class="tk-side-icon"><LucideIcon name={gm.icon ?? 'folder'} size={13} color={gm.color ?? 'currentColor'} /></span>{/if}
           <span class="gname">{g.name}</span>
           {#if shut}<span class="tk-badge" transition:fadeMotion>{g.hosts.length}</span>{/if}
         </button>
@@ -462,10 +462,6 @@
   .scroll {
     flex: 1;
     overflow-y: auto;
-    padding: 6px 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
   }
   section {
     display: flex;
@@ -491,12 +487,10 @@
   }
   h3.tk-side-heading {
     margin: 0;
+    padding-left: 22px;
   }
   /* A heading that folds (a group, Pinned) is theme-kit's button.tk-side-heading (rc.6): its
      reset, its hover and its folded count. */
-  .gicon {
-    display: inline-flex;
-  }
   .gname {
     min-width: 0;
     overflow: hidden;
@@ -509,7 +503,7 @@
     flex: 1;
     min-width: 0;
     height: 100%;
-    padding: 0 0 0 8px;
+    padding: 0 8px 0 18px; /* the row's own, so that all of it can be clicked */
     background: transparent;
     border: none;
     color: inherit;
@@ -574,7 +568,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: none;
+    position: absolute;
+    right: 2px;
     width: 18px;
     height: 18px;
     padding: 0;
@@ -584,6 +579,10 @@
     color: var(--text-tertiary);
     visibility: hidden;
   }
+  /* It takes no room until it shows: a count ends where the other lists' do. */
+  .host:hover .host-main {
+    padding-right: 24px;
+  }
   .host:hover .info,
   .info:focus-visible {
     visibility: visible;
@@ -592,8 +591,12 @@
     background: var(--bg-item-hover);
     color: var(--text-primary);
   }
-  .tk-side-row.host {
-    padding: 0 2px 0 0;
+  .scroll .tk-side-row.host {
+    position: relative;
+    padding: 0;
+  }
+  .scroll .tk-side-row.host.gone {
+    padding: 0 24px 0 18px;
   }
   .pattern {
     color: var(--text-tertiary);
@@ -603,14 +606,14 @@
   }
   .no-hosts {
     margin: 0 4px;
-    padding: 3px 8px 3px 27px; /* under the hosts' names */
+    padding: 3px 8px 3px 37px; /* under the hosts' names */
     color: var(--text-tertiary);
     font-size: 11px;
   }
   .empty,
   .warning {
     margin: 0;
-    padding: 2px 12px;
+    padding: 2px 10px;
     font-size: 12px;
     color: var(--text-secondary);
   }

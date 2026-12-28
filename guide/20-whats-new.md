@@ -2,11 +2,73 @@
 title: "What’s new"
 description: "What changed in each version of Kairo"
 order: 20
-reviewed: 1.11.0 964a03ce
+reviewed: 1.12.0 9a6983e2
 ---
 
 <!-- topic: whats-new.latest -->
 # What’s new
+
+---
+
+<!-- topic: whats-new.1-12-0 -->
+## 1.12.0
+
+### Your hosts are safer
+
+- **A host you remove** no longer passes its password on to a new host of the same name, nor the permission to run text there without a
+  question. The new host asks for both. The colours and other settings are still there for it. The old password stays in the keychain until
+  you delete it in **Settings** › **Secrets**.
+- **A host you rename** takes its password, that permission and its settings along. A new host with the old name does not get them.
+- **Two hosts no longer share a password by accident.** If you rename `web1` and make a new `web1`, the password of the new one is kept apart,
+  as `login-web1-2`. It is the same for FTP hosts. [11-ssh-hosts.md](11-ssh-hosts.md#hosts.passwords) says more.
+- **Import…** of hosts does not give a new host the password or the permission of a removed one. When it renames a host, the settings and
+  tunnels go along.
+- **If Kairo cannot read `hosts.toml`,** it does not remove, rename or import hosts. The message says what is wrong in the file.
+
+### If you removed a host before
+
+A host that you removed with an earlier version may still have left its password and its permission behind. This matters only if you make a
+new host with the same name. Then do this once:
+
+- In **Settings** › **Secrets**, delete the entry `login-` with the name of the host. If you renamed a host that had this name, that one
+  asks for its password again too.
+- In **Details and Settings…** of the new host, turn on **Ask before another app runs text here (kairo run)**.
+
+### New
+
+- **Query bar:** with a database in front, <i data-icon="zap"></i> **Query bar** in the title bar shows or hides the bar with your saved
+  queries. [15-databases.md](15-databases.md#databases.queries) has the details.
+- **Settings** › **Shortcuts** also lists what the mouse does with a key held, and the keys of a search.
+
+### Works differently
+
+- **The Library of a database** opens from the right end of the query bar, as that of a terminal does from the macro bar. Before, its button
+  was at the top of the tab.
+- **The menu Session** has **Macro or Query Bar** in place of **Macro Bar**.
+- **The pages of Settings** have another order: first those for the whole app, then those for documents, then those for hosts and databases.
+- **The sidebar:** Hosts, Files and Find have their icons, names and numbers in the same columns.
+
+Some settings have another name or place:
+
+| Before | Now |
+| --- | --- |
+| **Paths & files** | **Files** |
+| **Indexed paths** and **Indexed file types** there | **Indexed folders** and **File types** |
+| **Terminal** › **Highlighting** | **Terminal** › **Rule sets** |
+| **Tools** › **Show hints** and **Invisible characters** | **Tools** › **In the text** |
+| The details under the switch to write your ssh config, in **Connections** | Behind the line **What Kairo writes, and what it never touches** |
+| The list of keys in **About** | **Shortcuts** |
+
+**Fonts** is now the second tab in **Appearance** and in **Terminal**.
+
+### Faster
+
+- In a database with thousands of tables, **Record** marks the keys of a table sooner: it no longer looks at the tables around it.
+
+### Fixed
+
+- A SQLite file with far too many foreign keys, or with very long names in them, no longer takes up a lot of memory. **Relations** says when
+  they cannot be drawn.
 
 ---
 

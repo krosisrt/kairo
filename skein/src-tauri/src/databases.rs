@@ -17,7 +17,7 @@ use crate::hosts::Hosts;
 use crate::prompts::{Prompts, Words};
 use serde::{Deserialize, Serialize};
 use skein::askpass::Kind;
-use skein::db::browse::{Ask, Names, Objects, Page, Relations, Schema, Structure};
+use skein::db::browse::{Ask, Keys, Names, Objects, Page, Relations, Schema, Structure};
 use skein::db::postgres::{PgParams, Postgres, Route, Tls};
 use skein::db::sqlite::{Sqlite, SqliteParams};
 pub use skein::db::held::{keep_own, while_free};
@@ -596,6 +596,13 @@ pub async fn db_structure(state: State<'_, Databases>, id: u64, schema: String, 
 pub async fn db_relations(state: State<'_, Databases>, id: u64, schema: String, name: Option<String>) -> Result<Relations, DbError> {
     let o = state.get(id)?;
     o.db.relations(&schema, name.as_deref()).await
+}
+
+/// A table's primary key and its own foreign keys, for its rows shown as records.
+#[tauri::command]
+pub async fn db_keys(state: State<'_, Databases>, id: u64, schema: String, name: String) -> Result<Keys, DbError> {
+    let o = state.get(id)?;
+    o.db.keys(&schema, &name).await
 }
 
 /// A page of a table's rows, reading only.

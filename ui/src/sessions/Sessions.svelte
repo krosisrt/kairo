@@ -352,8 +352,8 @@
 
   // ----- Beside the terminals, on the right: the Files panel (SKEIN-24), the Library
   // (macros, queries and aliases; docs/commands/PROPOSAL.md) or the session logs (SKEIN-53), one at a
-  // time. Files and Logs open from the toolbar, the Library from the button on a pane's macro bar or a
-  // database tab's toolbar; each from a shortcut and the palette (owner, 2026-12-17: no switch in the
+  // time. Files and Logs open from the toolbar, the Library from the button at the right end of a
+  // terminal's or a database's bar; each from a shortcut and the palette (owner, 2026-12-17: no switch in the
   // panel's header, no second toolbar button for macros) -----
   const SIDE_PANEL = 'skein.sidePanel';
   /** 'macros' and 'queries' are both the Library: which of them it was opened for. */
@@ -622,7 +622,7 @@
   const queryEngines = $derived([...new Set(hosts.list.hosts.map((h) => h.kind as string).filter((k): k is Engine => k in ENGINES))]);
 
   // ---------------------------------------------------------------------------
-  // Macro bar (the ⚡ icon): shown under every tab, or hidden
+  // The bar (the ⚡ icon): macros under every terminal, queries under every database, each shown or hidden
   // ---------------------------------------------------------------------------
   let macroBar = $state(stored('skein.macroBar', '0') === '1');
   function toggleMacroBar() {
@@ -630,6 +630,13 @@
     store('skein.macroBar', macroBar ? '1' : '0');
     // Keys go back to the terminal, not to the icon (Mac check: Enter toggled the bar again).
     focusTerminal();
+  }
+  /** Until it is shown or hidden by hand: there once a query is on it. */
+  let queryBarSet = $state(stored('kairo.queryBar', ''));
+  const queryBar = $derived(queryBarSet ? queryBarSet === '1' : queries.files.some((f) => isSaved(f) && f.query.bar));
+  function toggleQueryBar() {
+    queryBarSet = queryBar ? '0' : '1';
+    store('kairo.queryBar', queryBarSet);
   }
   // ---------------------------------------------------------------------------
   // Broadcast (DESIGN §11): what is typed in one tab goes to every included tab
@@ -1502,7 +1509,8 @@
         toggleBroadcast();
         return true;
       case 'macroBar':
-        toggleMacroBar();
+        if (database !== null) toggleQueryBar();
+        else toggleMacroBar();
         return true;
     }
     return false;
@@ -1568,7 +1576,7 @@
 
 <svelte:window onkeydowncapture={onWindowKey} onfocus={() => (usedAt = Date.now())} />
 
-<!-- In the title bar (App.svelte), while a terminal is in front. Broadcast stays while it is on. -->
+<!-- In the title bar (App.svelte), while a terminal or a database is in front. Broadcast stays while it is on. -->
 {#snippet bar()}
   {@const terminal = hasSession(tabs.current?.kind)}
   {#if terminal || tabs.broadcast}
@@ -1578,6 +1586,8 @@
   {#if terminal}
     <button class="tk-icon-btn" class:tk-on={macroBar} aria-label="Macro bar" title="Macro bar" aria-pressed={macroBar} onclick={toggleMacroBar}><Icon name="macros" /></button>
     <button class="tk-icon-btn" class:tk-on={filesOpen} aria-label="The host’s files" title={withKey('The host’s files', 'hostFiles', os, 'terminal')} aria-pressed={filesOpen} onclick={() => toggleFiles(!filesOpen)}><Icon name="files" /></button>
+  {:else if database !== null}
+    <button class="tk-icon-btn" class:tk-on={queryBar} aria-label="Query bar" title="Query bar" aria-pressed={queryBar} onclick={toggleQueryBar}><Icon name="macros" /></button>
   {/if}
 {/snippet}
 
@@ -1688,6 +1698,7 @@
           mod={plain}
           copy={(text) => void clipboardWrite(text)}
           onfocused={() => focused(tab.key)}
+          showBar={queryBar}
           listOpen={libraryOpen && tabs.current?.key === tab.key}
           onlist={() => libraryFrom(tab.key)}
           onquery={(q, way) => (way === 'new-tab' ? void queryTab(q, way, tab.file ?? tab.target ?? '') : void databases[tab.key]?.take(q, way))}

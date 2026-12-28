@@ -3,7 +3,6 @@
  * The screen is RecordRows.svelte.
  */
 import type { DbObject } from './browse';
-import type { Relations } from './relations';
 import type { Column, Value } from './resultGrid';
 
 /** What is known of a table's columns beyond a result's own words. */
@@ -13,6 +12,12 @@ export interface Facts {
   links: { columns: string[]; to: DbObject; toColumns: string[] }[];
   /** PostgreSQL's: a server may be set to read a backslash in plain quotes as the start of an escape. */
   escapes?: boolean;
+}
+
+/** What `db_keys` says of a table. */
+export interface Keys {
+  key: string[];
+  links: (Pick<DbObject, 'schema' | 'name' | 'kind'> & { columns: string[]; toColumns: string[] })[];
 }
 
 /** Characters of one value on the page; Copy takes the rest too. */
@@ -63,17 +68,19 @@ export function shownValue(v: string): { text: string; left: number } {
   return prettyJson(v, SHOWN) ?? { text: v.slice(0, SHOWN), left: Math.max(0, v.length - SHOWN) };
 }
 
-/** What `db_relations` says of `of` itself. `dialect`: the database's. */
-export function factsOf(r: Relations, of: Pick<DbObject, 'schema' | 'name'>, dialect: string | null = null): Facts {
-  const me = r.tables.findIndex((t) => t.schema === of.schema && t.name === of.name);
+/** A table's keys, as its records show them. `dialect`: the database's. */
+export function factsOf(keys: Keys, dialect: string | null = null): Facts {
+  // Of the keys on one column the first is shown. A file can have any number of them, and each column of
+  // the record looks through the list.
+  const led = new Set<string>();
+  const links = keys.links.filter(({ columns }) => {
+    const more = columns.some((c) => !led.has(c));
+    for (const c of columns) led.add(c);
+    return more;
+  });
   return {
-    key: new Set(r.tables[me]?.columns.filter((c) => c.key).map((c) => c.name)),
-    links: r.links
-      .filter((l) => l.from === me && me >= 0)
-      .map((l) => {
-        const { schema, name, kind } = r.tables[l.to];
-        return { columns: l.fromColumns, to: { schema, name, kind, partition: false, rows: null }, toColumns: l.toColumns };
-      }),
+    key: new Set(keys.key),
+    links: links.map(({ columns, toColumns, schema, name, kind }) => ({ columns, to: { schema, name, kind, partition: false, rows: null }, toColumns })),
     escapes: dialect === 'postgres',
   };
 }
