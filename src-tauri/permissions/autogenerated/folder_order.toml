@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-folder-order"
+description = "Enables the folder_order command without any pre-configured scope."
+commands.allow = ["folder_order"]
+
+[[permission]]
+identifier = "deny-folder-order"
+description = "Denies the folder_order command without any pre-configured scope."
+commands.deny = ["folder_order"]

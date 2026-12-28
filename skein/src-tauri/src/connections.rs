@@ -40,10 +40,25 @@ fn rename_settings(hosts: &Hosts, old: &str, new: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A duplicated host's settings and look (OCU-104): the original's, where the copy has none. Its
+/// password stays where it is: the copy asks for its own.
+pub(crate) fn like(hosts: &Hosts, from: &str, to: &str) -> Result<(), String> {
+    if let Some(p) = &hosts.settings_path {
+        skein::settings::copy_host(p, from, to)?;
+    }
+    let icon = |alias: &str| hosts.entry(alias).and_then(|h| h.meta.get("icon").cloned());
+    if let (Some(a), Some(b)) = (hosts.connection(from), hosts.connection(to)) {
+        let icon = b.icon.clone().or(a.icon).or_else(|| icon(from));
+        let notes = b.notes.clone().or(a.notes);
+        hosts.with_store(|s| s.set_look(&b.id, b.folder.as_deref(), b.title.as_deref(), icon.as_deref(), notes.as_deref()))?;
+    }
+    Ok(())
+}
+
 /// A new host kept in Skein only (the New connection dialog's "Skein only"), or a connection of
-/// another kind (SKEIN-46: mosh, a local shell profile, a command), always Skein's.
+/// another kind (SKEIN-46: mosh, a local shell profile, a command), always Skein's. `like`: the host it is a duplicate of.
 #[tauri::command]
-pub fn conn_create(hosts: State<'_, Hosts>, app: AppHandle, host: NewConnection) -> Result<String, String> {
+pub fn conn_create(hosts: State<'_, Hosts>, app: AppHandle, host: NewConnection, like: Option<String>) -> Result<String, String> {
     let host = NewConnection { name: host.name.trim().to_string(), folder: folders::clean(host.folder.as_deref())?, ..host };
     check_free(&hosts, &host.name, None)?;
     let kind = host.kind.clone().unwrap_or_else(|| "ssh".into());
@@ -63,6 +78,9 @@ pub fn conn_create(hosts: State<'_, Hosts>, app: AppHandle, host: NewConnection)
         }
     };
     keep_folder(&hosts, host.folder.as_deref())?;
+    if let Some(from) = like {
+        self::like(&hosts, &from, &c.name)?;
+    }
     changed(&app);
     Ok(c.id)
 }
@@ -227,6 +245,20 @@ pub fn folder_rename(hosts: State<'_, Hosts>, app: AppHandle, name: String, to: 
     hosts.with_store(|s| s.rename_folder(&name, Some(&to), headings.iter().map(String::as_str)))?;
     changed(&app);
     Ok(to)
+}
+
+/// The folders in the order they were dragged into; one the page does not know yet goes last.
+#[tauri::command]
+pub fn folder_order(hosts: State<'_, Hosts>, app: AppHandle, names: Vec<String>) -> Result<(), String> {
+    let now = folders_now(&hosts);
+    let names: Vec<String> = names.into_iter().filter(|n| now.contains(n)).collect();
+    // A folder known only by its hosts is kept from now on: it has a place.
+    for n in &names {
+        keep_folder(&hosts, Some(n))?;
+    }
+    hosts.with_store(|s| s.order_folders(&names))?;
+    changed(&app);
+    Ok(())
 }
 
 /// Deletes a folder; its hosts go under "Hosts", none is deleted. Its settings stay in hosts.toml.

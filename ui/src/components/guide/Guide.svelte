@@ -154,7 +154,7 @@
 
 <style>
   .guide { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; container-type: inline-size; color: var(--text-primary); background: var(--bg-panel); font-size: var(--font-size-sm); }
-  .bar { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-bottom: 1px solid var(--border-divider); background: var(--bg-toolbar); }
+  .bar { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-bottom: 1px solid var(--border-divider); background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel); }
   .name { margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .body { display: flex; flex: 1; min-height: 0; position: relative; }
 

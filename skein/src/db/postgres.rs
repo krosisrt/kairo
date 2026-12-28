@@ -123,6 +123,10 @@ impl TryFrom<RawParams> for PgParams {
 impl PgParams {
     pub fn check(&self) -> Result<(), String> {
         let socket = self.host.starts_with('/');
+        // A link here may hold a password: it is not repeated.
+        if !socket && self.host.contains(['/', '@']) {
+            return Err("the server is a name or an address, not a link".into());
+        }
         if self.host.is_empty() || self.host.starts_with('-') || self.host.chars().any(|c| c.is_control() || (!socket && c.is_whitespace())) {
             return Err(format!("{:?} is not a server", self.host));
         }
@@ -1180,6 +1184,11 @@ mod tests {
         assert_eq!(serde_json::from_value::<PgParams>(v).unwrap(), p);
         for bad in [r#"{"host":"","user":"a"}"#, r#"{"host":"a b","user":"a"}"#, r#"{"host":"-W","user":"a"}"#, r#"{"host":"h","user":""}"#, r#"{"host":"h","user":"a","port":0}"#, r#"{"host":"h","user":"a","tls":"maybe"}"#] {
             assert!(params(bad).is_err(), "{bad}");
+        }
+        // A link put where the server goes: it is no server, and its password is not said.
+        for link in ["postgres://app:hunter2@db/shop", "app:hunter2@db", "db/shop?password=hunter2"] {
+            let said = params(&serde_json::json!({ "host": link, "user": "a" }).to_string()).unwrap_err();
+            assert!(said.contains("not a link") && !said.contains("hunter2"), "{said}");
         }
     }
 

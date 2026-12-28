@@ -9,7 +9,7 @@ use super::{error, prepare, rows, DbError, Sqlite};
 use crate::db::browse::{around, begins, in_filter, most_related, page_sql, quoted, Ask, Index, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, ToSql};
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 
 // A value in SQL here is `?1`, never `$1`: to SQLite that is a name, numbered by where it first stands.
 
@@ -243,6 +243,27 @@ struct Key {
     there: Vec<Option<String>>,
 }
 
+/// A table's unique indexes, by their first column in lower case: the others of each.
+type UniqueColumns = HashMap<String, Vec<Vec<String>>>;
+
+/// Read once for all of a table's foreign keys: one with thousands of both would be read for each.
+fn unique_columns(c: &Connection, schema: &str, table: &str) -> Result<UniqueColumns, DbError> {
+    let rows = all(
+        c,
+        "select i.seq, k.name from pragma_index_list(?1, ?2) i, pragma_index_info(i.name, ?2) k where i.\"unique\" and not i.partial order by i.seq, k.seqno",
+        &[&table, &schema],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
+    )?;
+    let mut out = UniqueColumns::new();
+    for index in rows.chunk_by(|a, b| a.0 == b.0) {
+        // An index of an expression says nothing about its columns.
+        let Some(mut columns) = index.iter().map(|(_, c)| c.clone()).collect::<Option<Vec<_>>>() else { continue };
+        let first = columns.remove(0).to_ascii_lowercase();
+        out.entry(first).or_default().push(columns);
+    }
+    Ok(out)
+}
+
 /// A foreign key stays in its schema, and SQLite keeps no name for it.
 fn relations(c: &Connection, schema: &str, name: Option<&str>) -> Result<Relations, DbError> {
     let tables = all(c, "select l.name from pragma_table_list l where l.schema = ?1 and l.type = 'table' and l.name not like 'sqlite\\_%' escape '\\' order by l.name", &[&schema], |r| r.get::<_, String>(0))?;
@@ -283,23 +304,18 @@ fn relations(c: &Connection, schema: &str, name: Option<&str>) -> Result<Relatio
     let place: HashMap<usize, usize> = shown.iter().enumerate().map(|(i, t)| (*t, i)).collect();
     let made = shown.iter().map(|t| table(c, schema, &tables[*t])).collect::<Result<Vec<_>, _>>()?;
     let mut links = Vec::new();
+    let mut unique_in: HashMap<usize, UniqueColumns> = HashMap::new();
     for k in keys {
         let (Some(&from), Some(&to)) = (place.get(&k.from), place.get(&k.to)) else { continue };
         let is = |a: &str| k.columns.iter().any(|b| a.eq_ignore_ascii_case(b));
         // An INTEGER PRIMARY KEY has no index of its own.
         let mut unique = !made[from].key.is_empty() && made[from].key.iter().all(|c| is(c));
         if !unique {
-            let indexes = all(
-                c,
-                "select i.name, k.name from pragma_index_list(?1, ?2) i, pragma_index_info(i.name, ?2) k where i.\"unique\" and not i.partial",
-                &[&tables[k.from], &schema],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
-            )?;
-            let mut all_in: HashMap<String, bool> = HashMap::new();
-            for (index, column) in indexes {
-                *all_in.entry(index).or_insert(true) &= column.is_some_and(|c| is(&c));
-            }
-            unique = all_in.into_values().any(|v| v);
+            let indexes = match unique_in.entry(k.from) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(unique_columns(c, schema, &tables[k.from])?),
+            };
+            unique = k.columns.iter().filter_map(|c| indexes.get(&c.to_ascii_lowercase())).flatten().any(|rest| rest.iter().all(|c| is(c)));
         }
         let optional = made[from].columns.iter().any(|c| c.nullable && is(&c.name));
         let to_columns = k.there.iter().enumerate().map(|(i, t)| t.clone().or_else(|| made[to].key.get(i).cloned()).unwrap_or_default()).collect();

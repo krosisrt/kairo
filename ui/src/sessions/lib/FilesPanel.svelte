@@ -666,6 +666,7 @@
     padding: 0 6px 0 10px;
     border-bottom: 1px solid var(--border-divider);
     color: var(--text-secondary);
+    background: var(--bg-bar);
   }
   .title {
     color: var(--text-primary);

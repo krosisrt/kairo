@@ -133,6 +133,7 @@ mod tests {
             connections::conn_follow,
             connections::folder_create,
             connections::folder_rename,
+            connections::folder_order,
             connections::folder_delete,
             connections::conn_delete,
             connections::conn_resolve,

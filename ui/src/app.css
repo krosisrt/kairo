@@ -128,6 +128,23 @@ button > svg.lucide-icon:only-child { display: block; margin: auto; }
 .kind-database { color: #30b0c7; }
 .kind-unknown{ color: #8e8e93; }
 
+/* What a tab holds, by its icon's colour (OCU-111): a document, a terminal (a host's files and a
+   replay too) or a database. A host's own colour goes before it (SessionTab). The tab in front is on
+   its content's ground, so a dark terminal's in the light theme takes the dark theme's, and the other
+   way round (theme-kit's .tk-on-dark and .tk-on-light). */
+:root,
+:root[data-theme="light"] .tk-tabrow.tk-on-dark .tk-tab.tk-active {
+  --tab-document: #7fa9dd;
+  --tab-terminal: #6fbf95;
+  --tab-database: #c793d8;
+}
+:root[data-theme="light"],
+:root[data-theme="dark"] .tk-tabrow.tk-on-light .tk-tab.tk-active {
+  --tab-document: #2f62a3;
+  --tab-terminal: #24704c;
+  --tab-database: #8a4b9e;
+}
+
 /* ------------------------------------------------------------------ */
 /* Rainbow CSV                                                          */
 /* ------------------------------------------------------------------ */
@@ -145,13 +162,3 @@ button > svg.lucide-icon:only-child { display: block; margin: auto; }
 :root[data-theme="dark"] .csv-c3 { color: #dcdcaa; }
 :root[data-theme="dark"] .csv-c4 { color: #c586c0; }
 :root[data-theme="dark"] .csv-c5 { color: #569cd6; }
-
-
-/* A text button that is on: filled with the accent, as the kit's Segmented and its icon buttons. The kit
-   gives a pressed .tk-btn no look of its own; this goes when it does (owner, 2026-12-27). */
-:root .tk-btn[aria-pressed="true"],
-:root .tk-btn[aria-pressed="true"]:hover:not(:disabled) {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}

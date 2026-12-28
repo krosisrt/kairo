@@ -178,7 +178,7 @@
     min-height: var(--bar-height);
     padding: 0 12px; /* PADDING */
     overflow: hidden;
-    background: var(--bg-panel);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     border-top: 1px solid var(--border-divider);
     font-size: 11px;
     color: var(--text-tertiary);

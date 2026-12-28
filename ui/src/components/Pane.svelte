@@ -16,7 +16,7 @@
   import { isGuide } from '$lib/guide/store.svelte';
   import MainPanel from './MainPanel.svelte';
   import { layout, type Tab } from '$lib/layout.svelte';
-  import { fileKinds, kindIcon, kindClass } from '$lib/fileKind.svelte';
+  import { fileKinds, kindIcon } from '$lib/fileKind.svelte';
   import { documents } from '$lib/documents.svelte';
   import { closeTab } from '$lib/docActions';
   import { openTabMenu } from '$lib/tabMenu';
@@ -86,24 +86,15 @@
 {/snippet}
 
 {#snippet fileInside(t: Tab)}
-  {@const kind = fileKinds.of(t.path)}
-  {@const Icon = kindIcon(kind)}
+  {@const Icon = isPreview(t) ? Eye : kindIcon(fileKinds.of(t.path))}
+  {@const dirty = (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
+  <!-- The file's icon in the sidebar, in the colour of documents (app.css); an eye for a preview.
+       A pinned tab is the icon only, like a browser's: close or unpin it from its menu. -->
+  <span class="kind" title={isPreview(t) && !t.pinned ? 'Live preview' : undefined}><Icon size={13} /></span>
   {#if t.pinned}
-    <!-- Like a browser's pinned tab: the icon only, in the colour of the file's row in the
-         sidebar; close or unpin it from its menu. -->
-    <span class="pin-icon {kindClass(kind)}">
-      {#if isPreview(t)}<Eye size={13} />{:else}<Icon size={13} />{/if}
-    </span>
-    {#if (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
-      <span class="tk-tab-dot" aria-label="Unsaved changes"></span>
-    {/if}
+    {#if dirty}<span class="tk-tab-dot" aria-label="Unsaved changes"></span>{/if}
   {:else}
-    {#if isPreview(t)}
-      <span class="preview-badge" title="Live preview"><Eye size={11} /></span>
-    {/if}
-    {#if (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
-      <span class="dirty-dot" aria-label="Unsaved changes"></span>
-    {/if}
+    {#if dirty}<span class="dirty-dot" aria-label="Unsaved changes"></span>{/if}
     {@const parts = nameParts(t.path)}
     <span class="tab-name"><span class="tab-stem">{parts.stem}</span><span class="tab-ext">{parts.ext}</span></span>
   {/if}
@@ -191,22 +182,13 @@
     flex-shrink: 0;
   }
 
-  /* A rendered live preview rather than the source. */
-  .preview-badge {
+  /* What the tab holds: a document. */
+  .kind {
     display: flex;
     align-items: center;
-    color: var(--accent-line, #007aff);
+    color: var(--tab-document);
     flex-shrink: 0;
   }
-
-  /* Pinned: the file kind's colour (.kind-* in app.css), dimmed at rest. */
-  .pin-icon {
-    display: flex;
-    align-items: center;
-    opacity: 0.7;
-  }
-  :global(.tk-tab:hover) .pin-icon,
-  :global(.tk-tab.tk-active) .pin-icon { opacity: 1; }
 
   /* A row of the overflow list. */
   .list-badge {

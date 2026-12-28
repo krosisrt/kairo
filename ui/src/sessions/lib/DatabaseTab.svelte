@@ -14,6 +14,7 @@
   import { heightMotion } from '@krosis/theme-kit/svelte';
   import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte';
   import type { DbObject, Schema } from './browse';
+  import { HELP_TOPICS, partTopics } from '$lib/guide/store.svelte';
   import { customSchemes } from '$lib/customSchemes.svelte';
   import type { DiagramLooks } from '$lib/diagramLooks';
   import { layout } from '$lib/layout.svelte';
@@ -33,9 +34,9 @@
   import RelationsView from './RelationsView.svelte';
   import { action, applies, isSaved, useQuery, withWord, type Saved, type Way } from './queries';
   import { queries } from './queries.svelte';
-  import ResultGrid from './ResultGrid.svelte';
+  import RecordRows from './RecordRows.svelte';
   import { attach, gaveText, inOrder, keep, moved, placeText, saidText, type Kept, type Moves, type Outcome } from './results';
-  import type { SqlEditor } from './sqlEditor';
+  import type { SqlEditor, TextSize } from './sqlEditor';
   import type { Link } from './sqlLink';
   import { placeOf, putBelow, type Piece } from './sqlPut';
   import { bind, offsetOf, statements, wordFrom, type Bound, type Span } from './sqlText';
@@ -62,6 +63,7 @@
     askvalues,
     looks,
     onnotone,
+    textSize,
   }: {
     tab: Tab;
     active: boolean;
@@ -87,6 +89,8 @@
     askvalues: (name: string, database: string, labels: string[], fallbacks: Record<string, string>, last: Record<string, Given>) => Promise<Record<string, Given> | null>;
     /** The file is no database: the app shows it as a file. */
     onnotone: () => void;
+    /** The editor's text. */
+    textSize: TextSize;
   } = $props();
   const os = platform(navigator.userAgent);
 
@@ -252,6 +256,18 @@
       /* a convenience only */
     }
   }
+  // One row read as a record, beside the rows (OCU-105).
+  const RECORD = 'skein.sqlRecord';
+  let recordShown = $state(stored(RECORD) === 'on');
+  function toggleRecord() {
+    recordShown = !recordShown;
+    store(RECORD, recordShown ? 'on' : 'off');
+  }
+  /** The row a foreign key points to, in its table. */
+  function followKey(to: DbObject, filter: string) {
+    tableView?.openWith(filter);
+    object = { ...to };
+  }
   let holdsShown = $state(stored(LIST) !== 'off');
   let holdsWidth = $state(Number(stored(LIST_WIDTH)) || 200);
   function toggleHolds() {
@@ -304,6 +320,13 @@
     return () => clearInterval(timer);
   });
 
+  // F1 in Relations opens their own part of the guide.
+  $effect(() => {
+    const id = tab.id;
+    if (mode !== 'relations') return;
+    partTopics.set(id, HELP_TOPICS.relations);
+    return () => void partTopics.delete(id);
+  });
   onDestroy(() => {
     gone = true;
     editor?.destroy();
@@ -632,6 +655,7 @@
       running: slow && running?.at ? { at: running.at.from, stopping: running.stopping } : null,
       shown: shownResult?.at ?? null,
       said: kept.flatMap((k) => (k.at && !k.older ? [{ at: k.at.from, text: saidText(k.run) }] : [])),
+      kept: !!own && !edited,
     });
   });
 
@@ -877,13 +901,25 @@
     }
   }
 
+  /** One of several queries, saved by itself: the text stays what it was. */
+  async function saveOne(sql: string) {
+    try {
+      await onsaveas(sql, database);
+      editor?.focus();
+    } catch (e) {
+      note = `Not saved: ${e}`;
+    }
+  }
+
   // ----- The editor -----
+
+  $effect(() => editor?.size({ font: textSize.font, line: textSize.line }));
 
   onMount(() => {
     void import('./sqlEditor')
       .then(({ sqlEditor }) => {
         if (gone) return;
-        editor = sqlEditor(editorBox, { hint: `select … (${mod}⏎ runs the statement under the caret)`, mod, onrun: () => void run(), onstop: () => void stop(), onedit: follow, onchange: changed, offer, onloaded: fresh, names: (at) => namesFor(at, book) });
+        editor = sqlEditor(editorBox, { size: textSize, hint: `select … (${mod}⏎ runs the statement under the caret)`, mod, onrun: () => void run(), onstop: () => void stop(), onsave: (one) => void (one === null ? save() : saveOne(one)), onedit: follow, onchange: changed, offer, onloaded: fresh, names: (at) => namesFor(at, book) });
         if (about) editor.dialect(about.dialect);
         const kept = layout.tabById(tab.id)?.session;
         if (kept?.sql) editor.load(kept.sql, kept.query && kept.was !== undefined ? { file: kept.query, was: kept.was } : null);
@@ -993,8 +1029,9 @@
     <span class="name" title={tab.file ?? (about ? `${about.database} on ${host}` : host)}><Icon name="database" size={12} /><span>{about?.database ?? host}</span></span>
     <!-- Always there, so nothing moves: the rows and the structure wait for a table; the relations are a schema's too. -->
     <span class="views" role="group" aria-label="What is shown">
+      <!-- Icons, and the name of the one that is shown (OCU-106). -->
       {#each [['query', 'Query'], ['rows', 'Rows'], ['structure', 'Structure'], ['relations', 'Relations']] as const as [m, label] (m)}
-        <button class="tk-btn" class:tk-on={mode === m} aria-pressed={mode === m} disabled={(m === 'rows' || m === 'structure') && !object} title={m === 'query' ? 'The editor' : m === 'relations' ? 'Relations: how the tables point to each other' : object ? `${label} of ${object.schema}.${object.name}` : 'Choose a table in the list first'} onclick={() => (m === 'query' ? (showQuery(), focus()) : showTable(m))}>{label}</button>
+        <button class="tk-btn" class:tk-on={mode === m} aria-pressed={mode === m} aria-label={label} disabled={(m === 'rows' || m === 'structure') && !object} title={m === 'query' ? 'Query: the editor' : m === 'relations' ? 'Relations: how the tables point to each other' : object ? `${label} of ${object.schema}.${object.name}` : `${label}: choose a table in the list first`} onclick={() => (m === 'query' ? (showQuery(), focus()) : showTable(m))}><Icon name={m} size={12} /><span class="label" class:open={mode === m}><span>{label}</span></span></button>
       {/each}
     </span>
     {#if mode !== 'query'}
@@ -1017,6 +1054,7 @@
       <span class="alarm" role="img" aria-label={about.protection.text} title="{about.protection.text}: {about.protection.detail}"><Icon name="alert" size={12} /></span>
     {/if}
     <span class="tools">
+      <button class="tk-icon-btn tk-small" class:tk-on={recordShown && (mode === 'query' || mode === 'rows')} aria-pressed={recordShown} aria-label="Record" disabled={mode === 'structure' || mode === 'relations'} title="Record: the selected row by itself, a column under the other" onclick={toggleRecord}><Icon name="record" size={12} /></button>
       {#if unlocked}
         <button class="tk-icon-btn tk-small writes" aria-label="Lock" disabled={!!running || settling} title="This tab can change data. Click to lock it{pending ? ' and roll back the change that waits' : ''}" onclick={() => void lock()}><Icon name="unlocked" size={12} /></button>
       {:else}
@@ -1103,7 +1141,7 @@
   {#if object}
     {@const off = mode === 'query' || mode === 'relations'}
     <div class="over" class:under={off} inert={off}>
-      <TableView bind:this={tableView} {object} view={tableSide} shown={mode !== 'relations'} {ask} busy={!!running || !!pending || exporting} connected={phase === 'open'} {copy} onwords={(w) => (tableWords = w)} onreading={(r) => (paging = r)} />
+      <TableView bind:this={tableView} {object} view={tableSide} shown={mode !== 'relations'} {ask} busy={!!running || !!pending || exporting} connected={phase === 'open'} {copy} onwords={(w) => (tableWords = w)} onreading={(r) => (paging = r)} record={recordShown && mode === 'rows'} onrecord={toggleRecord} onfollow={followKey} dialect={about?.dialect ?? null} />
     </div>
   {/if}
   {#if related}
@@ -1179,7 +1217,7 @@
               <button class="tk-icon-btn tk-small" aria-label="Dismiss" onclick={() => (kept = kept.map((x) => (x.id === k.id ? { ...x, shut: true } : x)))}><Icon name="close" size={12} /></button>
             </div>
           {/if}
-          <ResultGrid columns={rows.columns} rows={rows.rows} oncopy={copy} />
+          <RecordRows columns={rows?.columns ?? []} rows={rows?.rows ?? []} record={recordShown && on} oncopy={copy} onclose={toggleRecord} />
           {#if !rows.rows.length}<p class="none">No rows.</p>{/if}
         </div>
       {/if}
@@ -1345,7 +1383,7 @@
     container-type: inline-size;
     padding: 0 4px 0 10px;
     border-bottom: 1px solid var(--border-divider);
-    background: var(--bg-toolbar);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     white-space: nowrap;
     /* Narrower than all of its steps below, it scrolls: no button is out of reach. */
     overflow: auto hidden;
@@ -1468,15 +1506,47 @@
     gap: 6px;
     height: var(--bar-height);
     padding: 0 8px;
-    overflow-x: auto;
+    /* As the tab row: it scrolls, and no scrollbar takes a part of its height. */
+    overflow: auto hidden;
+    scrollbar-width: none;
     border-top: 1px solid var(--border-divider);
-    background: var(--bg-toolbar);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     white-space: nowrap;
   }
   /* One control of joined buttons. */
   .views {
     display: inline-flex;
     flex: none;
+  }
+  .views .tk-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    padding: 0 7px;
+  }
+  /* The name of the one that is shown: it opens and closes to its own width (theme-kit's Motion;
+     at once under "Reduce motion"). Closed, it is not there for a reader or a search either. */
+  .label {
+    display: grid;
+    grid-template-columns: 0fr;
+    visibility: hidden;
+    opacity: 0;
+    transition-property: grid-template-columns, opacity, visibility;
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--ease-standard);
+  }
+  .label.open {
+    grid-template-columns: 1fr;
+    visibility: visible;
+    opacity: 1;
+  }
+  .label > span {
+    min-width: 0;
+    overflow: hidden;
+    /* The room beside the icon, which closes with the name. */
+    text-indent: 5px;
+    white-space: nowrap;
   }
   .views .tk-btn:not(:first-child) {
     margin-left: -1px;
@@ -1574,7 +1644,7 @@
     overflow: auto hidden;
     scrollbar-width: none;
     border-bottom: 1px solid var(--border-divider);
-    background: var(--bg-toolbar);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     white-space: nowrap;
   }
   .one {

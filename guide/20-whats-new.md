@@ -2,11 +2,44 @@
 title: "What’s new"
 description: "What changed in each version of Kairo"
 order: 20
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: whats-new.latest -->
 # What’s new
+
+---
+
+<!-- topic: whats-new.1-11-0 -->
+## 1.11.0
+
+### New
+
+- **Record:** one row of a table or of a result by itself, beside the rows, with long text and JSON easy to read. From a foreign key you go
+  to the row it points to. [15-databases.md](15-databases.md#databases.record) has the details.
+- **An icon on every tab,** in the colour of what the tab holds: blue for a document, green for a terminal or the files of a host, purple
+  for a database. The **Tab colour** of a host goes first.
+- **A PostgreSQL host from a link:** paste a link that starts with `jdbc:postgresql:` or `postgres://` into the form, and Kairo fills in the
+  fields.
+- **Duplicate… and Edit…** are in the right-click menu of a host and of a database. [11-ssh-hosts.md](11-ssh-hosts.md#hosts.add) says what a
+  duplicate takes along.
+- **Folders in the host list** can be dragged into the order you want.
+- **Save beside each query:** with several queries in the editor, you can save one by itself.
+- <kbd data-key="helpHere">F1</kbd> opens this guide at the right part in **Relations** and in the **Library** too.
+
+### Works differently
+
+- **Query, Rows, Structure and Relations** are icons at the top of a database tab. The chosen one also shows its name.
+- **The SQL editor** has the **Font size** and **Line height** of **Settings** › **General**. Its text was always 12 pixels before.
+- **Toolbars and status bars** are a little darker than the row of tabs, so that the tabs stand out.
+- **Pinned documents** are blue. Before, their colour said what kind of file it was, as in the sidebar. The icon still does.
+- **A query of more than 256 KB** is not saved, and a message says so. Before, it was saved, but the Library did not show it.
+
+### Fixed
+
+- A SQLite table with thousands of foreign keys and indexes no longer keeps its tab busy for long in **Relations**.
+- The rows no longer show in a thin line above the names of the columns.
+- The bar with your saved queries is as low as the row of tabs, also when it has more buttons than fit.
 
 ---
 

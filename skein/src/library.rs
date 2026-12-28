@@ -7,8 +7,8 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-/// Such a file is a few hundred bytes; anything much larger is not one.
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+/// Such a file is a few hundred bytes; anything much larger is not one: neither read nor written.
+pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_FILES: usize = 1000;
 
 /// Every write of both kinds takes this, so two never interleave.
@@ -100,7 +100,7 @@ impl<T: Item> Folder<T> {
         if T::read(&file, &text).as_ref() != Ok(item) {
             return Err(format!("the {} would not read back as written", T::WHAT));
         }
-        crate::settings::write_private(&self.path(&file)?, &text)?;
+        write_small(&self.path(&file)?, &text, T::WHAT)?;
         if let Some(o) = old.filter(|o| *o != file) {
             remove(&self.path(o)?)?;
         }
@@ -175,6 +175,14 @@ pub(crate) fn read_small(path: &Path) -> Result<String, String> {
         return Err("too large to be a macro or a query".into());
     }
     std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// Writes what [`read_small`] reads again. `what`: a macro or a query, in words.
+pub(crate) fn write_small(path: &Path, text: &str, what: &str) -> Result<(), String> {
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!("the {what} is too long, 256 KB at most: keep its text in a file of its own"));
+    }
+    crate::settings::write_private(path, text)
 }
 
 pub(crate) fn remove(path: &Path) -> Result<(), String> {

@@ -2,7 +2,7 @@
 title: "Macros, aliases and secrets"
 description: "Keep the commands you often type, record them, send passwords from the keychain, and act on output"
 order: 14
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: macros.overview -->

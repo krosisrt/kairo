@@ -18,7 +18,7 @@
 //! - A file without that line is a query too, named as its file.
 //! - A file that does not read is reported, and the others still load.
 
-use crate::library::{check_look, writing, Folder, Item};
+use crate::library::{check_look, write_small, writing, Folder, Item};
 use crate::macros::{check_keys, keys_form, Fit, Macro, Macros};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -324,7 +324,7 @@ impl Store {
         if parse(file, &out)? != (Query { sql, ..now }) {
             return Err("the query would not read back as written".into());
         }
-        crate::settings::write_private(&path, &out)?;
+        write_small(&path, &out, Query::WHAT)?;
         Ok(true)
     }
 
@@ -350,7 +350,7 @@ impl Store {
             // A name with a comma cannot be written here: the query keeps the old one, and says
             // nothing wrong.
             if check(&q).is_ok() {
-                crate::settings::write_private(&self.queries.path(&f.file)?, &format(&q))?;
+                write_small(&self.queries.path(&f.file)?, &format(&q), Query::WHAT)?;
             }
         }
         Ok(())
@@ -503,6 +503,24 @@ mod tests {
         assert_eq!(s.save_text("plain", "select 9", "select 1"), Ok(true));
         assert!(s.save_text("plain", "--: name=y\nselect 9", "select 9").is_err());
         assert_eq!(std::fs::read_to_string(s.dir().join("plain.sql")).unwrap(), "select 9\n");
+    }
+
+    #[test]
+    fn a_query_too_long_to_read_again_is_not_written() {
+        let (_t, s) = store();
+        let most = crate::library::MAX_FILE_BYTES as usize;
+        let long = |n: usize| format!("select '{}'", "x".repeat(n));
+        assert!(s.save(None, &named("Long", &long(most)), &[]).unwrap_err().contains("256 KB"));
+        assert!(s.files(&[]).is_empty());
+        // One that was there keeps its text, its file and its name.
+        let file = s.save(None, &named("Long", "select 1"), &[]).unwrap();
+        assert!(s.save_text(&file, &long(most), "select 1").unwrap_err().contains("256 KB"));
+        assert!(s.save(Some(&file), &named("Longer", &long(most)), &[]).unwrap_err().contains("256 KB"));
+        assert_eq!(s.files(&[]).iter().map(|f| f.query.as_ref().unwrap().sql.as_str()).collect::<Vec<_>>(), ["select 1"]);
+        // Up to there it is written, and read.
+        let fits = long(most - 200);
+        assert_eq!(s.save_text(&file, &fits, "select 1"), Ok(true));
+        assert_eq!(s.files(&[])[0].query.as_ref().unwrap().sql, fits);
     }
 
     #[test]

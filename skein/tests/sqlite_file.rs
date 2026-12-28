@@ -446,6 +446,23 @@ async fn thousands_of_tables() {
     println!("SQLite, 10,000 tables: {}", said.join(", "));
 }
 
+/// A table with as many foreign keys and unique indexes as it can have: each is read once.
+#[tokio::test(flavor = "multi_thread")]
+async fn relations_of_a_table_with_very_many_keys() {
+    let f = Folder::new();
+    const KEYS: usize = 1900;
+    let columns: String = (0..KEYS).map(|i| format!(", c{i} int {} references hub", if i % 2 == 0 { "unique" } else { "" })).collect();
+    let (p, _) = f.made("wide.db", &format!("create table hub (id integer primary key); create table wide (id integer primary key{columns}, unique (c1, c3), unique (c5, id));"));
+    let c = open(&p).await;
+    let at = Instant::now();
+    let r = c.relations("main", Some("wide")).await.unwrap();
+    let took = at.elapsed();
+    println!("SQLite, {KEYS} foreign keys in a table: {took:?}");
+    assert_eq!((r.tables.len(), r.links.len()), (2, KEYS));
+    assert!(r.links.iter().all(|l| l.unique == (l.from_columns[0][1..].parse::<usize>().unwrap() % 2 == 0)));
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn relations_of_every_kind() {
     let f = Folder::new();

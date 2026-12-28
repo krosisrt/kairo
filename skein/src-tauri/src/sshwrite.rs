@@ -26,8 +26,8 @@ pub struct Plans {
 #[derive(Clone, Debug)]
 enum After {
     Nothing,
-    /// A new host: its folder (the sync adds it as a written host).
-    Added { folder: Option<String> },
+    /// A new host: its folder (the sync adds it as a written host), and the host it is a duplicate of.
+    Added { folder: Option<String>, like: Option<String> },
     /// A written host's fields edited from Skein: the store takes them first.
     Fields { id: String, old: Box<SshFields>, new: Box<SshFields> },
     /// A host changes owner (Also Write to ~/.ssh/config, Restore, Keep in Skein Only).
@@ -112,7 +112,7 @@ pub fn ssh_write_enable(hosts: State<'_, Hosts>, app: AppHandle, on: bool) -> Re
 
 /// The plan for a new host: its diff, to confirm. `folder`: where it is listed (the store's).
 #[tauri::command]
-pub fn ssh_plan_add(hosts: State<'_, Hosts>, plans: State<'_, Plans>, host: NewHost, folder: Option<String>) -> Result<PlanView, String> {
+pub fn ssh_plan_add(hosts: State<'_, Hosts>, plans: State<'_, Plans>, host: NewHost, folder: Option<String>, like: Option<String>) -> Result<PlanView, String> {
     enabled(&hosts)?;
     let (dir, config) = hosts.paths().ok_or("no home folder")?;
     if hosts.connection(&host.alias).is_some() {
@@ -120,7 +120,7 @@ pub fn ssh_plan_add(hosts: State<'_, Hosts>, plans: State<'_, Plans>, host: NewH
     }
     let existing = hosts.all_names();
     let folder = skein::store::folders::clean(folder.as_deref())?;
-    Ok(keep(&plans, write::plan_add(&dir, &config, &host, &existing)?, After::Added { folder }))
+    Ok(keep(&plans, write::plan_add(&dir, &config, &host, &existing)?, After::Added { folder, like }))
 }
 
 /// A host Skein keeps (Skein-only, or gone from the config) written into
@@ -232,9 +232,12 @@ pub async fn ssh_apply(hosts: State<'_, Hosts>, plans: State<'_, Plans>, app: Ap
     // After: the config read again now (not only when the watcher fires), then the rest.
     hosts.reload();
     match after {
-        After::Added { folder: Some(f) } => {
-            if let Some(c) = hosts.connection(&alias) {
+        After::Added { folder, like } => {
+            if let (Some(f), Some(c)) = (folder, hosts.connection(&alias)) {
                 crate::connections::place(&hosts, &c.id, &alias, Some(&f))?;
+            }
+            if let Some(from) = like {
+                crate::connections::like(&hosts, &from, &alias)?;
             }
         }
         After::Delete { id } => hosts.with_store(|s| s.delete(&id))?,

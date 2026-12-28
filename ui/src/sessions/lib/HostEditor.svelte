@@ -15,6 +15,7 @@
   import {
     blockLines,
     commandLine,
+    freeName,
     envText,
     ftpUrl,
     hosts,
@@ -35,13 +36,15 @@
     type SshFields,
   } from './hosts.svelte';
   import { asDbError, errorText, took, type About } from './databases';
+  import { isLink, readLink } from './jdbc';
 
   let {
     host = null,
+    like = null,
     initialKind = 'ssh',
     initialFolder = null,
     onclose,
-  }: { host?: Host | null; initialKind?: Kind; /** A new host's folder (New Host Here…). */ initialFolder?: string | null; onclose: () => void } = $props();
+  }: { host?: Host | null; /** The host a new one starts as a duplicate of (OCU-104). */ like?: Host | null; initialKind?: Kind; /** A new host's folder (New Host Here…). */ initialFolder?: string | null; onclose: () => void } = $props();
 
   const FIELDS = [
     { key: 'HostName', field: 'hostName', label: 'Address', placeholder: '10.0.0.5 or box.example.net' },
@@ -124,23 +127,28 @@
   const folders = $derived(hosts.folderNames());
 
   onMount(() => {
-    if (host) {
+    // A duplicate's form is filled as the original's own, and saved as a new host's.
+    const from = host ?? like;
+    if (from) {
       for (const f of FIELDS) {
-        const v = host.options.find(([k]) => k.toLowerCase() === f.key.toLowerCase())?.[1] ?? '';
+        const v = from.options.find(([k]) => k.toLowerCase() === f.key.toLowerCase())?.[1] ?? '';
         initial[f.key] = v;
       }
+      // A block without an address is reached by its name, which the duplicate's is not.
+      if (!host && !initial.HostName) initial.HostName = from.hostName ?? from.alias;
       values = { ...initial };
-      name = host.alias;
-      folder = host.group ?? '';
-      kind = host.kind ?? 'ssh';
+      name = host ? from.alias : freeName(from.alias, hosts.list.hosts.flatMap((h) => [h.alias, ...h.aliases]));
+      folder = from.group ?? '';
+      kind = from.kind ?? 'ssh';
+      if (!host) keep = from.owner === 'skein' || !hosts.writes ? 'skein' : 'config';
       if (kind === 'local') {
-        const p = (host.params ?? {}) as LocalParams;
+        const p = (from.params ?? {}) as LocalParams;
         shell = p.shell ?? '';
         shellArgs = p.args ? joinWords(p.args) : '';
         cwd = p.cwd ?? '';
         envLines = envText(p.env);
       } else if (kind === 'ftp') {
-        const p = (host.params ?? { host: '', user: '', tls: 'explicit' }) as FtpParams;
+        const p = (from.params ?? { host: '', user: '', tls: 'explicit' }) as FtpParams;
         ftpHost = p.host ?? '';
         ftpPort = p.port ? String(p.port) : '';
         ftpUser = p.user ?? '';
@@ -149,7 +157,7 @@
         ftpStart = p.start ?? '';
         ftpLatin1 = p.encoding === 'latin1';
       } else if (kind === 'postgres') {
-        const p = (host.params ?? { host: '', user: '' }) as PgParams;
+        const p = (from.params ?? { host: '', user: '' }) as PgParams;
         pgVia = p.via ?? '';
         pgHost = p.host ?? '';
         pgPort = p.port ? String(p.port) : '';
@@ -157,13 +165,13 @@
         pgUser = p.user ?? '';
         pgTlsChosen = p.tls ?? null;
         keepsHistory = p.history !== false;
-        void invoke<boolean>('db_has_password', { id: host.id }).then((has) => (pgHasPassword = has), () => {});
+        if (host) void invoke<boolean>('db_has_password', { id: host.id }).then((has) => (pgHasPassword = has), () => {});
       } else if (kind === 'sqlite') {
-        const p = (host.params ?? { file: '' }) as SqliteParams;
+        const p = (from.params ?? { file: '' }) as SqliteParams;
         liteFile = p.file ?? '';
         keepsHistory = p.history !== false;
       } else if (kind === 'command') {
-        const p = (host.params ?? { program: '' }) as CommandParams;
+        const p = (from.params ?? { program: '' }) as CommandParams;
         cmdLine = joinWords([p.program, ...(p.args ?? [])].filter((w, i) => i > 0 || !!w));
         cwd = p.cwd ?? '';
         envLines = envText(p.env);
@@ -174,6 +182,7 @@
       keep = hosts.writes ? 'config' : 'skein';
     }
     first?.focus();
+    if (like) first?.select();
   });
 
   function fields(): SshFields {
@@ -210,6 +219,50 @@
       history: keepsHistory,
     };
   }
+  // ----- A link pasted (OCU-103) -----
+  let link = $state('');
+  let linkSaid = $state.raw<{ ok: boolean; text: string } | null>(null);
+  /** The password that came with the last link: it is not for the server of the next one. */
+  let linkPassword = '';
+  /** A link named another server than the one saved. The password kept for that one is not sent to it, as an
+   *  imported host with a new address loses its login. */
+  let linked = $state(false);
+  const elsewhere = $derived.by(() => {
+    if (!linked || !host || kind !== 'postgres') return false;
+    const was = host.params as PgParams;
+    return pgHost.trim() !== was.host || (Number(pgPort) || 5432) !== (was.port ?? 5432);
+  });
+  /** Fills the fields from a link, and empties its field, also when it cannot be read: it may hold a password. */
+  function useLink(text: string) {
+    link = '';
+    try {
+      const l = readLink(text);
+      if (l.host) pgHost = l.host;
+      pgPort = l.port ? String(l.port) : '';
+      pgDatabase = l.database ?? '';
+      if (l.user) pgUser = l.user;
+      if (l.password || pgPassword === linkPassword) pgPassword = l.password ?? '';
+      linkPassword = l.password ?? '';
+      linked = true;
+      if (l.tls) pgTlsChosen = l.tls;
+      if (!host && !made && !name.trim()) {
+        const word = (l.database ?? l.host ?? '').replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '');
+        if (word) name = freeName(word, hosts.list.hosts.flatMap((h) => [h.alias, ...h.aliases]));
+      }
+      linkSaid = {
+        ok: true,
+        text: `Filled in from the link${l.password ? ', its password too' : ''}.${l.unused.length ? ` Not used: ${l.unused.join(', ')}.` : ''}`,
+      };
+    } catch (e) {
+      linkSaid = { ok: false, text: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  function pasteLink(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (!isLink(text)) return;
+    e.preventDefault();
+    useLink(text);
+  }
   const databaseParams = (): PgParams | SqliteParams => (kind === 'sqlite' ? { file: liteFile.trim(), history: keepsHistory } : pgParams());
 
   async function pickFile() {
@@ -245,7 +298,7 @@
         kind,
         params: databaseParams(),
         password: pgPassword || null,
-        id: host?.id ?? made,
+        id: elsewhere ? null : (host?.id ?? made),
       });
       pin = r.pin ?? pin;
       tested = { ok: true, text: `${kind === 'sqlite' ? 'Opened with' : 'Connected to'} ${r.about.server}, ${took(r.elapsedMs)}${r.about.protection.text ? `: ${r.about.protection.text}` : ''}.` };
@@ -261,8 +314,12 @@
   async function saveDatabase() {
     const fields = { name: name.trim(), folder: folder.trim(), params: databaseParams() };
     let id = host?.id ?? made;
+    if (id && elsewhere) {
+      await invoke('db_keep', { id, password: null, pin: null, forget: true });
+      pgHasPassword = false;
+    }
     if (id) await invoke('conn_update', { edit: { id, ...fields } });
-    else made = id = await invoke<string>('conn_create', { host: { ...fields, folder: fields.folder || null, kind } });
+    else made = id = await invoke<string>('conn_create', { host: { ...fields, folder: fields.folder || null, kind }, like: like?.alias ?? null });
     if (kind === 'postgres' && (pgPassword || pin)) {
       try {
         await invoke('db_keep', { id, password: pgPassword || null, pin });
@@ -326,6 +383,7 @@
   function checkDatabase(): string {
     if (kind === 'sqlite') return !liteFile.trim() ? 'The file is needed.' : /^(\/|~\/)/.test(liteFile.trim()) ? '' : 'The file needs its whole path, from / or ~.';
     if (!pgHost.trim() || (/\s/.test(pgHost.trim()) && !pgHost.trim().startsWith('/'))) return 'The server is needed: a name or an address, or the folder of its socket.';
+    if (!pgHost.trim().startsWith('/') && /[/@]/.test(pgHost)) return 'The server is a name or an address. A link goes into the field Link.';
     if (!pgUser.trim()) return 'The user is needed: the database role to log in as.';
     return checkPort(pgPort);
   }
@@ -380,11 +438,11 @@
       if (isDatabase(kind)) await saveDatabase();
       else if (!host && kind !== 'ssh') {
         const body = kind === 'mosh' ? { ssh: fields() } : { params: params() };
-        await invoke('conn_create', { host: { name: name.trim(), folder: folder.trim() || null, kind, ...body } });
+        await invoke('conn_create', { host: { name: name.trim(), folder: folder.trim() || null, kind, ...body }, like: like?.alias ?? null });
         onclose();
       } else if (!host) {
         if (keep === 'skein') {
-          await invoke('conn_create', { host: { name: name.trim(), folder: folder.trim() || null, ssh: fields() } });
+          await invoke('conn_create', { host: { name: name.trim(), folder: folder.trim() || null, ssh: fields() }, like: like?.alias ?? null });
           onclose();
         } else {
           const f = fields();
@@ -398,6 +456,7 @@
               proxyJump: f.proxyJump,
             },
             folder: folder.trim() || null,
+            like: like?.alias ?? null,
           });
         }
       } else if (own) {
@@ -452,7 +511,19 @@
     onclose();
   }
 
-  const title = $derived(!host ? 'New Connection' : own ? `Edit ${host.alias}` : `Edit ${host.alias} in the ssh config`);
+  /** What a duplicate does not take over: said, as it would be missed later. */
+  const leftBehind = $derived.by(() => {
+    if (!like) return '';
+    const known = FIELDS.map((f) => f.key.toLowerCase());
+    const lines = [...new Set(like.options.map(([k]) => k).filter((k) => !known.includes(k.toLowerCase())))];
+    return [
+      kind === 'postgres' || kind === 'ftp' ? 'A kept password is not copied.' : '',
+      lines.length ? `Not copied from its block in the ssh config: ${lines.join(', ')}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  });
+  const title = $derived(like ? `Duplicate ${like.alias}` : !host ? 'New Connection' : own ? `Edit ${host.alias}` : `Edit ${host.alias} in the ssh config`);
   const needsWriting = $derived((!host && kind === 'ssh' && keep === 'config') || (!!host && !own && !(folderMoved && lineEdits.length === 0)));
   const sshLike = $derived(kind === 'ssh' || kind === 'mosh');
 </script>
@@ -483,7 +554,7 @@
           void submit();
         }}
       >
-        {#if !host}
+        {#if !host && !like}
           <div class="keep">
             <span>Kind</span>
             <!-- Seven kinds: radios (theme-kit STYLE "Controls": Segmented for 2-4). -->
@@ -545,6 +616,23 @@
             </div>
           </div>
         {:else if kind === 'postgres'}
+          <label>
+            <span>Link</span>
+            <input
+              bind:value={link}
+              placeholder="paste jdbc:postgresql://… to fill in the rest"
+              spellcheck="false"
+              autocomplete="off"
+              onpaste={pasteLink}
+              onchange={() => link.trim() && useLink(link)}
+              onkeydown={(e) => {
+                if (e.key !== 'Enter' || e.isComposing || !link.trim()) return;
+                e.preventDefault();
+                useLink(link);
+              }}
+            />
+          </label>
+          {#if linkSaid}<p class="said" class:error={!linkSaid.ok} role="status">{linkSaid.text}</p>{/if}
           <label class="folder">
             <span>Connect through</span>
             <Combobox bind:value={pgVia} options={sshHosts} none="Directly" placeholder="directly" />
@@ -552,7 +640,7 @@
           <div class="keep">
             <span>Server</span>
             <div class="server">
-              <input bind:value={pgHost} placeholder={pgVia ? `localhost, as ${pgVia} sees it` : 'db.example.net'} aria-label="Server" spellcheck="false" autocomplete="off" />
+              <input bind:value={pgHost} onpaste={pasteLink} placeholder={pgVia ? `localhost, as ${pgVia} sees it` : 'db.example.net'} aria-label="Server" spellcheck="false" autocomplete="off" />
               <input class="port" bind:value={pgPort} placeholder="5432" aria-label="Port" spellcheck="false" autocomplete="off" />
             </div>
           </div>
@@ -566,7 +654,7 @@
           </label>
           <label>
             <span>Password</span>
-            <input type="password" bind:value={pgPassword} placeholder={pgHasPassword ? 'kept in the keychain' : 'asked when it connects'} autocomplete="off" />
+            <input type="password" bind:value={pgPassword} placeholder={pgHasPassword && !elsewhere ? 'kept in the keychain' : 'asked when it connects'} autocomplete="off" />
           </label>
           <div class="keep">
             <span>Encryption (TLS)</span>
@@ -659,6 +747,7 @@
             <button type="button" class="tk-btn" onclick={turnOnWriting}>Turn On Writing</button>
           </p>
         {/if}
+        {#if leftBehind}<p class="hint">{leftBehind}</p>{/if}
         {#if error}<p class="error">{error}</p>{/if}
         <div class="buttons tk-dialog-actions">
           <button type="button" class="tk-btn tk-dialog" onclick={cancel}>{made ? 'Close' : 'Cancel'}</button>
@@ -749,6 +838,16 @@
   }
   .test .error {
     margin: 0;
+  }
+  .said {
+    margin: -2px 0 0 148px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  .said.error {
+    color: var(--danger);
   }
   .warn {
     margin: -2px 0 0 148px;

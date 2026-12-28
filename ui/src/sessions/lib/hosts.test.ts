@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agoText, blockLines, canDebug, commandLine, envText, ftpUrl, groupHosts, joinWords, kindTag, needsReview, opensAs, ownerText, parseEnv, pgTls, pgUrl, routeLine, runsHere, runsText, splitWords, stateText, viaText, type Host } from './hosts.svelte';
+import { agoText, blockLines, canDebug, commandLine, envText, freeName, ftpUrl, groupHosts, joinWords, kindTag, needsReview, opensAs, ownerText, parseEnv, pgTls, pgUrl, reordered, routeLine, runsHere, runsText, splitWords, stateText, viaText, type Host } from './hosts.svelte';
 
 const h = (alias: string, group: string | null): Host => ({
   alias,
@@ -47,6 +47,25 @@ describe('groupHosts with folders (SKEIN-62)', () => {
       ['Rack', ['b']],
       ['Old', ['a']],
     ]);
+  });
+});
+
+describe('putting folders and pins in order', () => {
+  const at = (name: string, i?: number) => reordered(['a', 'b', 'c'], name, i).join('');
+  it('puts one before the place it was dropped at, counted with it still there', () => {
+    expect([at('a', 2), at('a', 3), at('c', 0), at('c', 1), at('b', 1), at('b', 2)]).toEqual(['bac', 'bca', 'cab', 'acb', 'abc', 'abc']);
+  });
+  it('takes a new one, and puts it last without a place', () => {
+    expect([at('d'), at('d', 1), at('a'), at('d', 99)]).toEqual(['abcd', 'adbc', 'bca', 'abcd']);
+  });
+});
+
+describe('the name of a duplicate', () => {
+  it('counts on from the original, past the names in use', () => {
+    expect(freeName('nas', ['nas'])).toBe('nas-2');
+    expect(freeName('web-1', ['web-1', 'web-2'])).toBe('web-3');
+    expect(freeName('nas', ['nas', 'nas-2'])).toBe('nas-3');
+    expect(freeName('db', ['nas'])).toBe('db');
   });
 });
 

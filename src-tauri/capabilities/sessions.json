@@ -45,6 +45,7 @@
     "allow-conn-follow",
     "allow-folder-create",
     "allow-folder-rename",
+    "allow-folder-order",
     "allow-folder-delete",
     "allow-conn-delete",
     "allow-conn-resolve",

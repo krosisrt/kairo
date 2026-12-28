@@ -8,7 +8,9 @@
   import { isView, kindText, objectText, pageText, type DbObject, type Named, type Page, type Start, type Structure } from './browse';
   import { asDbError, errorText, leftOut, took, type DbError } from './databases';
   import Icon from './Icon.svelte';
-  import ResultGrid from './ResultGrid.svelte';
+  import { factsOf, type Facts } from './record';
+  import RecordRows from './RecordRows.svelte';
+  import type { Relations } from './relations';
 
   let {
     object,
@@ -20,6 +22,10 @@
     copy,
     onwords,
     onreading,
+    record,
+    onrecord,
+    onfollow,
+    dialect,
   }: {
     object: DbObject;
     view: 'rows' | 'structure';
@@ -34,6 +40,12 @@
     onwords: (words: string | null) => void;
     /** Rows are being read: the connection is taken. */
     onreading: (reading: boolean) => void;
+    /** The selected row is shown as a record too; `onrecord`: it was closed. */
+    record: boolean;
+    onrecord: () => void;
+    /** A foreign key was followed. */
+    onfollow: (to: DbObject, filter: string) => void;
+    dialect: string | null;
   } = $props();
 
   let filter = $state('');
@@ -105,6 +117,31 @@
     if (view === 'rows') (grid?.querySelector<HTMLElement>('.result-grid') ?? field)?.focus();
   }
 
+  /** For the moment between two tables: the record still reads its rows when the page is gone. */
+  const NONE: never[] = [];
+
+  // ----- The record: the table's keys, asked for once it is shown -----
+
+  let facts = $state.raw<{ of: DbObject; are: Facts | null } | null>(null);
+  $effect(() => {
+    const o = object;
+    if (!record || view !== 'rows' || !shown || busy || !connected || !page || reading || facts?.of === o) return;
+    facts = { of: o, are: null };
+    if (isView(o.kind) || o.partition) return;
+    ask<Relations>('db_relations', { schema: o.schema, name: o.name }).then(
+      (r) => {
+        if (object === o) facts = { of: o, are: factsOf(r, o, dialect) };
+      },
+      // The record is whole without them.
+      () => {},
+    );
+  });
+  /** The filter the next table opens with. */
+  let nextFilter = '';
+  export function openWith(f: string) {
+    nextFilter = f;
+  }
+
   // ----- The structure -----
 
   let structure = $state.raw<Structure | null>(null);
@@ -130,7 +167,8 @@
     untrack(() => {
       if (v === 'rows' && rowsOf !== o) {
         rowsOf = o;
-        [filter, applied, lastFirst, page, trail, failure] = ['', '', false, null, [], null];
+        [filter, applied, lastFirst, page, trail, failure] = [nextFilter, '', false, null, [], null];
+        nextFilter = '';
         void start();
       } else if (v === 'structure' && structureOf !== o) {
         structureOf = o;
@@ -236,7 +274,7 @@
     {:else if page}
       {#if cut}<p class="note">{cut}</p>{/if}
       <div class="grid" bind:this={grid}>
-        <ResultGrid columns={page.rows.columns} rows={page.rows.rows} first={here?.first ?? 0} oncopy={copy} />
+        <RecordRows columns={page?.rows.columns ?? NONE} rows={page?.rows.rows ?? NONE} first={here?.first ?? 0} {record} facts={facts?.of === object ? facts.are : null} oncopy={copy} onclose={onrecord} {onfollow} />
         {#if !page.rows.rows.length}<p class="none">{applied.trim() ? 'No row passes the filter.' : 'No rows.'}</p>{/if}
       </div>
     {/if}
@@ -308,6 +346,7 @@
     padding: 3px 6px;
     border-bottom: 1px solid var(--border-divider);
     white-space: nowrap;
+    background: var(--bg-bar);
   }
   .tools .tk-btn {
     display: inline-flex;

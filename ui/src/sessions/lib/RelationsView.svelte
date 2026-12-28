@@ -261,6 +261,7 @@
     padding: 1px 4px 1px 6px;
     border-bottom: 1px solid var(--border-divider);
     white-space: nowrap;
+    background: var(--bg-bar);
   }
   .joined,
   .sizes {

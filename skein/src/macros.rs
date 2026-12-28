@@ -30,7 +30,7 @@
 //! setting (`hosts.toml`) adds macros by name. Where two aliases share a word, the most
 //! specific wins: host, then group, then everywhere.
 
-use crate::library::{check_look, read_small, remove, slug, unique, writing, Folder, Item};
+use crate::library::{check_look, read_small, remove, slug, unique, write_small, writing, Folder, Item};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -530,7 +530,7 @@ impl Store {
             let path = self.macros.path(&f.file)?;
             let mut doc: toml_edit::DocumentMut = read_small(&path)?.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
             if change(doc.get_mut("groups"), old, new, keep) {
-                crate::settings::write_private(&path, &doc.to_string())?;
+                write_small(&path, &doc.to_string(), Macro::WHAT)?;
             }
         }
         let path = self.aliases_path();

@@ -6,7 +6,7 @@
   import LucideIcon from './LucideIcon.svelte';
   import { withKey } from '$lib/shortcuts';
   import Icon from './Icon.svelte';
-  import { addDropZone, drag, fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
+  import { addDropZone, beginDrag, drag, fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
   import { listInsertionIndex } from '@krosis/theme-kit';
   import TunnelList from './TunnelList.svelte';
   import { tunnels, type TunnelInfo } from './tunnels.svelte';
@@ -30,6 +30,7 @@
     warningsOpen = false,
     foldermenu,
     onmove,
+    onfoldermove,
   }: {
     /** The shortcut key's name: ⌘ on macOS, Ctrl+ elsewhere. */
     mod?: string;
@@ -63,6 +64,8 @@
     foldermenu?: (folder: string | null) => MenuItem[];
     /** A host dropped on a folder (null: "Hosts"). */
     onmove?: (host: Host, folder: string | null) => void;
+    /** A folder dropped before the one at `index` of the folders (their number: last). */
+    onfoldermove?: (folder: string, index: number) => void;
   } = $props();
 
   // ---------------------------------------------------------------------------
@@ -151,10 +154,34 @@
     });
     return { destroy: off };
   }
-  const dropFolder = $derived(pinDrag ? (drag.zone?.el.dataset.folder ?? null) : null);
-  // Near the list's top or bottom edge, a dragged host scrolls it.
+  // ---------------------------------------------------------------------------
+  // A folder dragged by its heading goes between the others (OCU-102). "Hosts" stays first.
+  // ---------------------------------------------------------------------------
+  const folderDrag = $derived(drag.source?.kind === 'folder');
+  /** The folders' own sections, in the list's order. */
+  const folderEls = () => [...(scrollEl?.querySelectorAll<HTMLElement>('[data-folder]') ?? [])].filter((el) => el.dataset.folder !== NO_FOLDER);
+  const folderIndexAt = (y: number) => listInsertionIndex(y, folderEls().map((el) => el.getBoundingClientRect()));
+  /** The folder the dragged one goes before; '' after the last; null: it stays where it is. */
+  const folderBefore = $derived.by(() => {
+    if (!folderDrag || drag.zone?.el !== scrollEl) return null;
+    const names = folderEls().map((el) => el.dataset.folder);
+    const [at, from] = [folderIndexAt(drag.y), names.indexOf(drag.source!.id)];
+    return at === from || at === from + 1 ? null : (names[at] ?? '');
+  });
+  const lastFolder = $derived(groups.at(-1)?.name);
   $effect(() => {
-    if (!pinDrag) return;
+    const el = scrollEl;
+    if (!el) return;
+    return addDropZone({
+      el,
+      check: (s) => (s.kind === 'folder' ? { ok: true } : null),
+      drop: (s, _x, y) => onfoldermove?.(s.id, folderIndexAt(y)),
+    });
+  });
+  const dropFolder = $derived(pinDrag ? (drag.zone?.el.dataset.folder ?? null) : null);
+  // Near the list's top or bottom edge, a dragged host or folder scrolls it.
+  $effect(() => {
+    if (!pinDrag && !folderDrag) return;
     let frame = requestAnimationFrame(function step() {
       const r = scrollEl?.getBoundingClientRect();
       if (scrollEl && r && drag.x >= r.left && drag.x < r.right) {
@@ -315,9 +342,11 @@
     {#each groups as g (g.name)}
       {@const shut = isCollapsed(g.name)}
       {@const gm = meta(g.name)}
-      <section class="tk-side-group" class:tk-drop-here={dropFolder === g.name} data-folder={g.name} use:folderZone={g.name}>
+      <section class="tk-side-group" class:tk-drop-here={dropFolder === g.name} class:moving={folderDrag && drag.source?.id === g.name} data-folder={g.name} use:folderZone={g.name}>
+        {#if folderBefore === g.name}<div class="tk-side-dropline between"></div>{:else if folderBefore === '' && g.name === lastFolder}<div class="tk-side-dropline between after"></div>{/if}
         <button
           class="tk-side-heading"
+          onpointerdown={(e) => g.name !== NO_FOLDER && beginDrag(e, { kind: 'folder', id: g.name, label: g.name, colour: gm?.color ?? null })}
           onclick={() => toggle(g.name)}
           oncontextmenu={(e) =>
             sideMenu(e, [...foldEntries({ expand: shut, collapse: !shut }, () => setShut([g.name], false), () => setShut([g.name], true)), ...(foldermenu?.(g.name) ?? [])])}
@@ -441,6 +470,24 @@
   section {
     display: flex;
     flex-direction: column;
+  }
+  /* Where a dragged folder goes: in the gap between two, so that nothing moves under the pointer. */
+  .tk-side-group {
+    position: relative;
+  }
+  .tk-side-group.moving {
+    opacity: 0.5;
+  }
+  .tk-side-dropline.between {
+    position: absolute;
+    top: -5px;
+    right: 0;
+    left: 0;
+    margin: 0 4px;
+  }
+  .tk-side-dropline.between.after {
+    top: auto;
+    bottom: -5px;
   }
   h3.tk-side-heading {
     margin: 0;

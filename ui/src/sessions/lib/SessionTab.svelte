@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** The inside of a session's tab: its kind in the host's colour, its name, and what needs a look
+  /** The inside of a session's tab: its kind (in the host's colour, or the kind's own), its name, and what needs a look
    *  (SKEIN-27: a command that ended in the background; a session that is not logged; broadcast). */
   import Icon from './Icon.svelte';
   import { noticeText } from './notices';
@@ -16,7 +16,7 @@
   const Kind = $derived(sessionIcon(session.kind));
 </script>
 
-<span class="kind" style:color={t?.color ?? null}><Kind size={13} /></span>
+<span class="kind" class:database={session.kind === 'database'} style:color={t?.color ?? null}><Kind size={13} /></span>
 {#if !pinned}
   <span
     class="name"
@@ -70,7 +70,10 @@
     display: flex;
     align-items: center;
     flex-shrink: 0;
-    color: var(--text-secondary);
+    color: var(--tab-terminal);
+  }
+  .kind.database {
+    color: var(--tab-database);
   }
   .name {
     flex: 1 1 auto;

@@ -688,12 +688,23 @@ pub async fn db_pick_file(window: WebviewWindow) -> Result<Option<String>, Strin
     path.to_str().map(|p| Some(p.to_string())).ok_or_else(|| format!("{}: this path is not UTF-8", path.display()))
 }
 
-/// Keeps what the host dialog was given for a host just saved.
+/// Keeps what the host dialog was given for a host just saved. `forget`: what was kept is for another
+/// server, and goes first.
 #[tauri::command]
-pub async fn db_keep(app: AppHandle, id: String, password: Option<String>, pin: Option<String>) -> Result<(), String> {
+pub async fn db_keep(app: AppHandle, id: String, password: Option<String>, pin: Option<String>, forget: Option<bool>) -> Result<(), String> {
     let c = app.state::<Hosts>().with_store(|s| s.get(&id))?.ok_or("that host is gone")?;
     if c.kind != "postgres" {
         return Err(format!("{} is not a database", c.name));
+    }
+    if forget == Some(true) {
+        let name = credential(&app, &id, "password");
+        app.state::<Hosts>().with_store(|s| s.set_credential(&id, "password", None).and_then(|()| s.set_credential(&id, "cert_pin", None)))?;
+        if let Some(name) = name {
+            let n = name.clone();
+            if let Err(e) = blocking(move || Keychain.delete(&n)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                eprintln!("skein: {}'s password is still in the keychain ({name}): {e}", c.name);
+            }
+        }
     }
     keep(&app, &id, Given { password: password.filter(|p| !p.is_empty()), pin }).await
 }

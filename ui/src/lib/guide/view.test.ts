@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { layout } from '../layout.svelte';
 import { renderPieces, sanitizeHtml } from '../render';
 import { guide } from './pages';
-import { GUIDE_TAB, guideState, HELP_TOPICS, openGuide, topicFor } from './store.svelte';
+import { GUIDE_TAB, guideState, HELP_TOPICS, openGuide, partTopics, topicFor } from './store.svelte';
 import app from '../../settings/SettingsApp.svelte?raw';
 import { SETTINGS_TOPICS } from './settingsTopics';
 import { anchor, dress, find, follow, textFor } from './view';
@@ -78,6 +78,23 @@ describe('help for what is in front', () => {
     expect(['/a/b.md', '/a/b.mmd', '/a/b.log', '/a/b.csv', '/a/b.xlsx', '/a/b.py', GUIDE_TAB].map(file)).toEqual([
       HELP_TOPICS.markdown, HELP_TOPICS.diagram, HELP_TOPICS.log, HELP_TOPICS.table, HELP_TOPICS.excel, HELP_TOPICS.text, null]);
     for (const kind of ['files', 'database', 'replay', 'ssh'] as const) expect(topicFor({ id: 'x', path: '', session: { kind } } as never)).toBeTruthy();
+  });
+});
+
+describe('help for a part of what is in front', () => {
+  const tab = { id: 'x', path: '', session: { kind: 'database' } } as never;
+  it('is of the part a tab shows', () => {
+    partTopics.set('x', HELP_TOPICS.relations);
+    expect(topicFor(tab)).toBe('databases.relations');
+    partTopics.delete('x');
+    expect(topicFor(tab)).toBe('databases.overview');
+  });
+  it('is of the panel that has the keyboard', () => {
+    document.body.innerHTML = '<aside data-help="databases.queries"><input></aside><button></button>';
+    expect(topicFor(tab, document.querySelector('input'))).toBe('databases.queries');
+    expect(topicFor(null, document.querySelector('input'))).toBe('databases.queries');
+    expect(topicFor(tab, document.querySelector('button'))).toBe('databases.overview');
+    document.body.innerHTML = '';
   });
 });
 

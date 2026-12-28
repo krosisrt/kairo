@@ -1511,7 +1511,7 @@
     align-items: center;
     gap: 6px;
     padding: 0 6px 0 10px;
-    background: var(--pane-tint);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--pane-tint);
     border-top: 1px solid var(--border-divider);
     font-size: 12px;
     z-index: 3;

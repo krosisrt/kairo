@@ -149,6 +149,7 @@
     border-bottom: 1px solid var(--border-divider);
     white-space: nowrap;
     overflow: hidden;
+    background: var(--bg-bar);
   }
   .closed header {
     border-bottom: none;

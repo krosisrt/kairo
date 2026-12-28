@@ -1023,6 +1023,64 @@ pub fn rename_host(path: &Path, old: &str, new: &str) -> Result<(), String> {
     write_private(path, &out)
 }
 
+/// A host duplicated (OCU-104): the copy starts with the settings of the original, unless its name
+/// has some already. Not its pin, and not what was said of the original alone ([`ITS_OWN`]).
+///
+/// A name used before may still have settings: they stay, without those two.
+pub fn copy_host(path: &Path, from: &str, to: &str) -> Result<(), String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let Some(hosts) = doc.get_mut("host").and_then(|h| h.as_table_mut()) else { return Ok(()) };
+    if let Some(item) = hosts.get_mut(to) {
+        let Some(t) = item.as_table_like_mut() else { return Ok(()) };
+        if ITS_OWN.iter().filter(|k| t.remove(k).is_some()).count() == 0 {
+            return Ok(());
+        }
+        if t.is_empty() {
+            hosts.remove(to);
+        }
+        let out = doc.to_string();
+        Settings::parse(&out)?;
+        return write_private(path, &out);
+    }
+    let Some(mut item) = hosts.get(from).cloned() else { return Ok(()) };
+    if let Some(t) = item.as_table_like_mut() {
+        for k in ITS_OWN {
+            t.remove(k);
+        }
+        if t.is_empty() {
+            return Ok(());
+        }
+    }
+    // The comment above the original stays with it; the copy goes after the other hosts.
+    if let Some(t) = item.as_table_mut() {
+        t.decor_mut().set_prefix("\n");
+        unplaced(t);
+    }
+    hosts.insert(to, item);
+    let out = doc.to_string();
+    Settings::parse(&out)?;
+    write_private(path, &out)
+}
+
+/// What a duplicate does not take: that commands may run there without asking, and the kept login. It may
+/// be another server, which would be sent the original's password.
+const ITS_OWN: [&str; 2] = ["run_without_asking", "login_secret"];
+
+/// A copied table without the original's place in the file, its tables too.
+fn unplaced(t: &mut toml_edit::Table) {
+    t.set_position(None);
+    for (_, item) in t.iter_mut() {
+        if let Some(t) = item.as_table_mut() {
+            unplaced(t);
+        }
+    }
+}
+
 /// A folder of the list renamed (SKEIN-62): its `[group.<name>]` settings go with it, unless the
 /// new name has its own. When the group also takes hosts another way (its `match` patterns, a
 /// host's tag: `tagged`, from the ssh config's), it stays for them and the new name gets a copy
@@ -1834,6 +1892,34 @@ palette = { 3 = "#000000", 300 = "#000000", 208 = "#ff8700" }
         rename_host(&p, "nope", "other").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
         rename_host(&dir.path().join("none.toml"), "a", "b").unwrap();
+    }
+
+    #[test]
+    fn a_duplicated_host_starts_with_the_settings_of_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("hosts.toml");
+        let was = "[app]\npinned = [\"db\"]\n\n# the old one\n[host.db]\nfont_size = 13\nrun_without_asking = true\nlogin_secret = \"login-db\"\n\n[host.db.terminal]\ndark = \"nord\"\n\n[host.web]\nlog = false\n\n[host.gpu]\nrun_without_asking = true\n";
+        std::fs::write(&p, was).unwrap();
+        copy_host(&p, "db", "db-2").unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.starts_with(was.trim_end()), "nothing of the others changes: {text}");
+        assert_eq!(text.matches("# the old one").count(), 1, "{text}");
+        let s = Settings::load(&p).unwrap();
+        assert_eq!((s.hosts["db-2"].font_size, s.hosts["db-2"].terminal == s.hosts["db"].terminal), (Some(13), true));
+        assert!(s.runs_without_asking("db") && !s.runs_without_asking("db-2"), "this is asked again for the copy");
+        assert_eq!((s.hosts["db"].login_secret.as_deref(), s.hosts["db-2"].login_secret.as_deref()), (Some("login-db"), None), "it may be another server");
+        assert_eq!(s.app.pinned, ["db"]);
+        // Settings of its own stay; nothing to copy, nothing written.
+        for (from, to) in [("db", "web"), ("nope", "x"), ("gpu", "gpu-2")] {
+            copy_host(&p, from, to).unwrap();
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+        }
+        copy_host(&dir.path().join("none.toml"), "a", "b").unwrap();
+        // What a deleted host of that name left behind: its look, not its word or its login.
+        std::fs::write(&p, "[host.db]\nlog = false\n\n[host.db-2]\nfont_size = 9\nrun_without_asking = true\nlogin_secret = \"x\"\n\n[host.db-3]\nrun_without_asking = true\n").unwrap();
+        copy_host(&p, "db", "db-2").unwrap();
+        copy_host(&p, "db", "db-3").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "[host.db]\nlog = false\n\n[host.db-2]\nfont_size = 9\n");
     }
 
     #[test]

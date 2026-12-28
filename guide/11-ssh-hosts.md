@@ -2,7 +2,7 @@
 title: "SSH hosts"
 description: "The host list and your ssh config, passwords, jump hosts, tunnels, and finding out why a connection fails"
 order: 11
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: hosts.overview -->
@@ -24,6 +24,8 @@ Right-click a host for more:
 - **Open Files** shows the files of the host in a tab.
 - **Connect with Debug…** and **Add Tunnel…** are described below.
 - **Pin** keeps it at the top of the list.
+- **Edit…** changes the connection: its address, user, port and so on.
+- **Duplicate…** makes a new host from this one: [Add a host](11-ssh-hosts.md#hosts.add).
 - **Details and Settings…** shows what ssh uses for this host, and what you can set for it in Kairo: its colour and icon, the colours of its
   terminal, whether its sessions are logged.
 
@@ -38,6 +40,8 @@ file.
 
 You can also make folders yourself: click **+**, then **New Folder…**, and use **Move to Folder** in the menu of a host. Kairo keeps these
 folders itself, and your ssh config does not change.
+
+Drag a folder by its name to put it before or after another one. **Hosts**, with the hosts in no folder, stays first.
 
 To make production machines stand out, right-click their folder and choose **Folder Settings…**:
 
@@ -72,14 +76,20 @@ where the host goes:
 - **Kairo only:** the host is not written to any ssh file. Other terminals do not know it.
 - **Kairo and ~/.ssh/config:** `ssh` with that name works in any terminal too. For this you have to let Kairo write.
 
+**To start from a host you have,** right-click it and choose **Duplicate…**. Change what is different, then add it. Its colour, its icon and
+what you set for its terminals come along. These do not:
+
+- a password kept in the keychain, and the tunnels
+- that text from notes and other programs runs there without a question: Kairo asks again for the new host
+- options in its block of the ssh config that the form has no field for. The form names them.
+
 If you want Kairo to keep the password, change **Login prompts** before you connect: [Passwords](11-ssh-hosts.md#hosts.passwords).
 
 <!-- topic: hosts.edit -->
 ### Change or remove a host
 
-Right-click the host and choose **Details and Settings…**. The panel has **Edit…** and **Remove…** for a host that Kairo keeps, and
-**Edit in ~/.ssh/config…** for one from your ssh config. For what is in the ssh config, Kairo has to be allowed to write. You see each
-change to that file before it is made.
+Right-click the host and choose **Edit…**. For a host that Kairo keeps, **Details and Settings…** has **Remove…**. For what is in the ssh
+config, Kairo has to be allowed to write. You see each change to that file before it is made.
 
 <!-- topic: hosts.ssh-config.write -->
 ### Let Kairo write to it

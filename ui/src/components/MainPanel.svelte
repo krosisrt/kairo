@@ -2797,6 +2797,7 @@ ${body}
     /* A bar: --bar-height (theme-kit, 26 px with its border); its buttons are .tk-small. */
     height: var(--bar-height, 26px);
     overflow: hidden;
+    background: var(--bg-bar);
   }
 
   .toolbar-bottom .panel-header {

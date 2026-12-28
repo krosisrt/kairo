@@ -2,7 +2,7 @@
 title: "Tools"
 description: "Look into a value, change or convert text, generate passwords, and test regular expressions"
 order: 9
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: tools.overview -->

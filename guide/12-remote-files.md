@@ -2,7 +2,7 @@
 title: "Remote files"
 description: "Browse the files of a host, upload and download them, and connect to FTP servers"
 order: 12
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: remote-files.overview -->

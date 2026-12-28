@@ -167,6 +167,7 @@
     padding: 0 8px 0 14px;
     border-bottom: 1px solid var(--border-divider);
     flex-shrink: 0;
+    background: var(--bg-bar);
   }
   .titles { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
   .fname {

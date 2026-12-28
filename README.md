@@ -40,8 +40,9 @@ It runs on macOS 13 or later on Apple silicon, and on Linux from Debian 12 or Ub
   or the Library, one list with your macros, saved queries and short aliases for long commands.
 - **Move files** over SFTP, FTP and FTPS, beside the terminal or in a tab of their own.
 - **Query databases**: PostgreSQL, directly or through one of your hosts, and SQLite files, opened
-  like any other file. Each query keeps its result, and exports to CSV or JSON. Relations draws how
-  the tables point to each other. A query tab only reads until you choose Unlock.
+  like any other file. A JDBC link fills in the connection. Each query keeps its result, and exports
+  to CSV or JSON. Read a row by itself and follow its foreign keys. Relations draws how the tables
+  point to each other. A query tab only reads until you choose Unlock.
 - **Forward ports** through a host with tunnels that can start with Kairo and reconnect when they
   drop.
 - **Look back**: the output of every session is kept for 90 days, 5 GB at most, to replay or to

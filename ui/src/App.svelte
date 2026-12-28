@@ -1359,7 +1359,7 @@
     else if (id === 'settings') void openSettings();
     else if (id === 'showHidden') void getConfig().then((c) => setShowHidden(!c.show_hidden)).catch((e) => { statusText = `Show Hidden Files: ${e}`; });
     else if (id === 'guide') openGuide();
-    else if (id === 'helpHere') { const topic = topicFor(layout.activeTab); if (topic) openGuide(topic); }
+    else if (id === 'helpHere') { const topic = topicFor(layout.activeTab, document.activeElement); if (topic) openGuide(topic); }
     else if (id === 'keyList') openGuide('reference.shortcuts');
     else if (id === 'whatsNew') openGuide('whats-new.latest');
     else if (isSessionCommand(id)) withSessions((ui) => void ui.run(id));

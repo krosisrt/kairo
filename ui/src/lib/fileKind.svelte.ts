@@ -1,7 +1,7 @@
 /**
  * A file's kind (note / log / config / secret / database) and the icon and colour that show it —
- * one source for the sidebar tree and the pinned tabs, so a file looks the same
- * in both.
+ * one source for the sidebar and the tabs, so a file has the same icon in both
+ * (on a tab in the colour of documents: app.css, --tab-document).
  */
 import { Database, File, FileText, KeyRound, ScrollText, Settings2, type Icon } from './icons';
 import type { FileEntry } from './tauri';

@@ -10,6 +10,7 @@ import { Compartment, EditorState, Facet, Prec, RangeSet, StateEffect, StateFiel
 import { Decoration, type DecorationSet, drawSelection, EditorView, gutter, GutterMarker, keymap, lineNumbers, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import Play from 'lucide/dist/esm/icons/play.mjs';
+import Save from 'lucide/dist/esm/icons/save.mjs';
 import Square from 'lucide/dist/esm/icons/square.mjs';
 import type { Names } from './names';
 import { linked, linkField, setLink, type Link } from './sqlLink';
@@ -32,9 +33,9 @@ const colours = HighlightStyle.define([
 ]);
 
 const look = EditorView.theme({
-  '&': { height: '100%', color: 'var(--text-primary)', backgroundColor: 'transparent', fontSize: '12px' },
+  '&': { height: '100%', color: 'var(--text-primary)', backgroundColor: 'transparent' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '19px', overflow: 'auto' },
+  '.cm-scroller': { fontFamily: 'var(--font-mono)', overflow: 'auto' },
   '.cm-content': { padding: '6px 0', caretColor: 'var(--text-primary)' },
   // The caret says where the keys go.
   '&.cm-focused .cm-content:focus-visible': { outline: 'none' },
@@ -50,10 +51,14 @@ const look = EditorView.theme({
   '.cm-placeholder': { color: 'var(--text-tertiary)' },
   // The statement Run takes, when there are several.
   // The button that runs a query, before its first line (owner, 2026-12-27, OCU-95).
-  '.cm-run .cm-gutterElement': { boxSizing: 'border-box', display: 'flex', justifyContent: 'center', width: '26px', padding: '0' },
-  '.cm-run button': { height: '19px', color: 'var(--accent-line)' },
+  '.cm-run .cm-gutterElement': { boxSizing: 'border-box', display: 'flex', width: '46px', padding: '0 1px' },
+  '.cm-run .cm-gutterElement > span': { display: 'flex' },
+  '.cm-run button': { color: 'var(--accent-line)' },
   '.cm-run button.cm-writes': { color: 'var(--group-staging)' },
   '.cm-run button:disabled': { cursor: 'default' },
+  // Save, while the pointer is over the query (OCU-108): its place is kept, so nothing moves.
+  '.cm-run button.cm-save': { color: 'var(--text-secondary)', visibility: 'hidden' },
+  '.cm-run .cm-over button.cm-save, .cm-run .cm-gutterElement:hover button.cm-save': { visibility: 'visible' },
   // The query whose result is shown, when there are several.
   '.cm-shown': { backgroundColor: 'color-mix(in srgb, var(--accent) 13%, transparent)' },
   // What it gave, at the end of its first line: not text of the editor, and never over it.
@@ -70,6 +75,21 @@ const look = EditorView.theme({
   '.cm-completionDetail': { marginLeft: 'auto', fontStyle: 'normal', opacity: '0.75' },
   '.cm-wrong': { textDecoration: 'underline wavy var(--group-prod)', textUnderlineOffset: '3px' },
 });
+
+/** Settings › General › Font size and Line height, as the code editor's (OCU-109). */
+export interface TextSize {
+  font: number;
+  /** A line's height in pixels. */
+  line: number;
+}
+/** Each size's own once: what an editor puts on the page stays there when it is closed. */
+const sizes = new Map<string, Extension>();
+const sized = ({ font, line }: TextSize): Extension => {
+  const key = `${font}/${line}`;
+  let theme = sizes.get(key);
+  if (!theme) sizes.set(key, (theme = EditorView.theme({ '&': { fontSize: `${font}px` }, '.cm-scroller': { lineHeight: `${line}px` }, '.cm-run button': { height: `${Math.min(line, 22)}px`, marginTop: `${Math.max(0, Math.floor((line - 22) / 2))}px` } })));
+  return theme;
+};
 
 const setWrong = StateEffect.define<Span | null>();
 const wrong = StateField.define<DecorationSet>({
@@ -118,10 +138,21 @@ export interface Marks {
   shown: Span | null;
   /** What each query gave. */
   said: { at: number; text: string }[];
+  /** The text is a saved query's, as its file has it: alone, there is nothing to save. */
+  kept: boolean;
 }
+/** The query under the pointer, by its start. */
+const setOver = StateEffect.define<number | null>();
+const over = StateField.define<number | null>({
+  create: () => null,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setOver)) return e.value;
+    return tr.docChanged ? null : v;
+  },
+});
 const setMarks = StateEffect.define<Marks>();
 const marks = StateField.define<Marks>({
-  create: () => ({ can: false, writes: false, running: null, shown: null, said: [] }),
+  create: () => ({ can: false, writes: false, running: null, shown: null, said: [], kept: false }),
   update(m, tr) {
     for (const e of tr.effects) if (e.is(setMarks)) return e.value;
     if (!tr.docChanged) return m;
@@ -155,7 +186,7 @@ function icon(nodes: readonly (readonly [string, object])[], fill: string): SVGE
   return svg as SVGElement;
 }
 
-/** Run, or Stop in its place while the query runs. */
+/** Run, or Stop in its place while the query runs; then Save. */
 class RunButton extends GutterMarker {
   constructor(
     readonly n: number,
@@ -163,11 +194,14 @@ class RunButton extends GutterMarker {
     readonly off: boolean,
     readonly writes: boolean,
     readonly mod: string,
+    /** What Save takes: this query, the whole text, or nothing. */
+    readonly saves: 'one' | 'all' | null,
+    readonly over: boolean,
   ) {
     super();
   }
   eq(o: RunButton) {
-    return o.n === this.n && o.kind === this.kind && o.off === this.off && o.writes === this.writes;
+    return o.n === this.n && o.kind === this.kind && o.off === this.off && o.writes === this.writes && o.saves === this.saves && o.over === this.over;
   }
   toDOM() {
     const b = document.createElement('button');
@@ -180,7 +214,20 @@ class RunButton extends GutterMarker {
     b.title = stop ? `Stop it (${this.mod}.)` : `Run this query${this.writes ? '. It may change data' : ''} (${this.mod}⏎ runs the one with the caret)`;
     b.setAttribute('aria-label', stop ? 'Stop' : `Run query ${this.n}`);
     b.append(icon(stop ? Square : Play, 'currentColor'));
-    return b;
+    const both = document.createElement('span');
+    if (this.over) both.className = 'cm-over';
+    both.append(b);
+    if (this.saves) {
+      const s = document.createElement('button');
+      s.type = 'button';
+      s.tabIndex = -1;
+      s.className = 'tk-icon-btn tk-small cm-save';
+      s.title = this.saves === 'all' ? `Save the query (${this.mod}S)` : `Save this query by itself (${this.mod}S saves the whole text)`;
+      s.setAttribute('aria-label', `Save query ${this.n}`);
+      s.append(icon(Save, 'none'));
+      both.append(s);
+    }
+    return both;
   }
 }
 
@@ -190,17 +237,20 @@ function buttons(mod: string) {
     const m = s.field(marks);
     const stop = m.running && s.doc.lineAt(m.running.at).from;
     const at = new Map<number, RunButton>();
-    for (const [i, p] of s.facet(parts).entries()) {
+    const all = s.facet(parts);
+    const saves = all.length > 1 ? 'one' : m.kept ? null : 'all';
+    const under = s.field(over);
+    for (const [i, p] of all.entries()) {
       const line = s.doc.lineAt(p.from).from;
-      if (!at.has(line)) at.set(line, new RunButton(i + 1, 'run', !m.can, m.writes, mod));
+      if (!at.has(line)) at.set(line, new RunButton(i + 1, 'run', !m.can, m.writes, mod, saves, p.from === under));
     }
     // A selection that runs may start on any line.
-    if (stop !== null && m.running) at.set(stop, new RunButton(0, 'stop', m.running.stopping, false, mod));
+    if (stop !== null && m.running) at.set(stop, new RunButton(0, 'stop', m.running.stopping, false, mod, null, false));
     return RangeSet.of([...at].map(([line, b]) => b.range(line)), true);
   };
   return StateField.define<RangeSet<RunButton>>({
     create: find,
-    update: (v, tr) => (tr.docChanged || tr.startState.field(marks) !== tr.state.field(marks) || tr.startState.facet(parts) !== tr.state.facet(parts) ? find(tr.state) : v),
+    update: (v, tr) => (tr.docChanged || tr.startState.field(marks) !== tr.state.field(marks) || tr.startState.field(over) !== tr.state.field(over) || tr.startState.facet(parts) !== tr.state.facet(parts) ? find(tr.state) : v),
   });
 }
 
@@ -238,6 +288,7 @@ export interface SqlEditor {
   /** Marks a place, and with `go` puts the caret there. */
   mark(at: Span | null, go?: boolean): void;
   dialect(name: string | null): void;
+  size(s: TextSize): void;
   /** Each statement of the text. */
   statements(): Span[];
   /** What is shown beside the queries. */
@@ -248,10 +299,13 @@ export interface SqlEditor {
 
 export interface Options {
   hint: string;
+  size: TextSize;
   /** The key that goes with Enter and with the full stop. */
   mod: string;
   onrun: () => void;
   onstop: () => void;
+  /** Save beside a query was pressed: its text, or null when it is the only one. */
+  onsave: (sql: string | null) => void;
   /** The text was edited: where its places are now. Before `onchange`. */
   onedit: (moves: Moves) => void;
   /** The text, the caret or the saved query changed. */
@@ -279,6 +333,7 @@ function focusInPlace(view: EditorView) {
 
 export function sqlEditor(parent: HTMLElement, o: Options): SqlEditor {
   const slot = new Compartment();
+  const sizeSlot = new Compartment();
   let name: string | null = null;
   const language = (d: string | null): Extension => [sql({ dialect: DIALECTS[d ?? ''] ?? StandardSQL }), findParts(d), values(d)];
 
@@ -328,13 +383,27 @@ export function sqlEditor(parent: HTMLElement, o: Options): SqlEditor {
     };
   };
   const run = buttons(o.mod);
+  /** The query a button of the line at `line` is for: of two on it, the one with the caret, else the first. */
+  const meant = (s: EditorState, line: Span) => {
+    const here = s.facet(parts).filter((p) => p.from >= line.from && p.from <= line.to);
+    const { head } = s.selection.main;
+    const own = here.find((p) => head >= p.from && head <= p.to);
+    return { own, at: own ?? here[0] };
+  };
+  /** The query on the line under the pointer, wherever on the line it is. */
+  const pointed = (view: EditorView, y: number) => {
+    const { state: s, documentTop, contentHeight } = view;
+    if (y < documentTop || y > documentTop + contentHeight) return null;
+    const line = view.lineBlockAtHeight(y - documentTop);
+    return s.facet(parts).find((p) => p.to >= line.from && s.doc.lineAt(p.from).from <= line.to)?.from ?? null;
+  };
+  const point = (view: EditorView, at: number | null) => {
+    if (view.state.field(over) !== at) view.dispatch({ effects: setOver.of(at) });
+  };
   /** The button of the line at `line` was pressed: the caret goes to its query, whose values are then asked for. */
   const press = (view: EditorView, line: Span) => {
-    const s = view.state;
-    const here = s.facet(parts).filter((p) => p.from >= line.from && p.from <= line.to);
-    const { main } = s.selection;
-    const own = here.find((p) => main.head >= p.from && main.head <= p.to);
-    const at = own ?? here[0];
+    const { main } = view.state.selection;
+    const { own, at } = meant(view.state, line);
     if (!at) return;
     if (!own || !main.empty) view.dispatch({ selection: { anchor: own ? main.head : at.from } });
     focusInPlace(view);
@@ -345,18 +414,24 @@ export function sqlEditor(parent: HTMLElement, o: Options): SqlEditor {
     state: EditorState.create({
       extensions: [
         marks,
+        over,
         run,
+        EditorView.domEventObservers({ mousemove: (e, v) => point(v, pointed(v, e.clientY)) }),
         gutter({
           class: 'cm-run',
           markers: (v) => v.state.field(run),
-          initialSpacer: () => new RunButton(0, 'run', true, false, o.mod),
+          initialSpacer: () => new RunButton(0, 'run', true, false, o.mod, null, false),
           domEventHandlers: {
             // The keys stay in the text.
             mousedown: () => true,
+            mousemove: (v, _, e) => (point(v, pointed(v, (e as MouseEvent).clientY)), false),
             click: (v, line, e) => {
               const b = (e.target as Element).closest('button');
               if (!b || b.disabled) return false;
-              if (b.classList.contains('tk-danger-on')) o.onstop();
+              if (b.classList.contains('cm-save')) {
+                const { at } = meant(v.state, line);
+                if (at) o.onsave(v.state.facet(parts).length > 1 ? v.state.sliceDoc(at.from, at.to) : null);
+              } else if (b.classList.contains('tk-danger-on')) o.onstop();
               else press(v, line);
               return true;
             },
@@ -383,6 +458,7 @@ export function sqlEditor(parent: HTMLElement, o: Options): SqlEditor {
         wrong,
         placeholder(o.hint),
         slot.of(language(null)),
+        sizeSlot.of(sized(o.size)),
         EditorView.contentAttributes.of({ 'aria-label': 'SQL', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         Prec.highest(
           keymap.of([
@@ -416,6 +492,7 @@ export function sqlEditor(parent: HTMLElement, o: Options): SqlEditor {
       ],
     }),
   });
+  view.dom.addEventListener('mouseleave', () => point(view, null));
   // The buttons are for a screen reader too; the numbers are not.
   view.dom.querySelector('.cm-gutters')?.removeAttribute('aria-hidden');
   view.dom.querySelector('.cm-lineNumbers')?.setAttribute('aria-hidden', 'true');
@@ -459,6 +536,7 @@ export function sqlEditor(parent: HTMLElement, o: Options): SqlEditor {
       const span = at && { from: Math.min(at.from, end), to: Math.min(at.to, end) };
       view.dispatch({ effects: setWrong.of(span), ...(go && span ? { selection: { anchor: span.from }, scrollIntoView: true } : {}) });
     },
+    size: (s) => view.dispatch({ effects: sizeSlot.reconfigure(sized(s)) }),
     dialect(d) {
       if (d === name) return;
       name = d;

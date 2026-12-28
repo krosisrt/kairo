@@ -2,7 +2,7 @@
 title: "Code"
 description: "Move through source code, follow stack traces, rename a name everywhere, and compare two texts"
 order: 8
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: code.overview -->

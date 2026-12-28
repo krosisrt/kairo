@@ -192,6 +192,7 @@ fn main() {
             "conn_follow",
             "folder_create",
             "folder_rename",
+            "folder_order",
             "folder_delete",
             "conn_delete",
             "conn_resolve",

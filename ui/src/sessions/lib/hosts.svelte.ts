@@ -357,6 +357,24 @@ export interface HostGroup {
   hosts: Host[];
 }
 
+/** `names` with `name` put before the one now at `index` (none: last), whether it was in it or not. */
+export function reordered(names: readonly string[], name: string, index?: number): string[] {
+  const rest = names.filter((n) => n !== name);
+  const from = names.indexOf(name);
+  let at = index ?? rest.length;
+  if (from >= 0 && index !== undefined && from < index) at--;
+  rest.splice(Math.max(0, Math.min(at, rest.length)), 0, name);
+  return rest;
+}
+
+/** A name like `name` that is not in `taken`: `web-1` gives `web-2`, `nas` gives `nas-2`. */
+export function freeName(name: string, taken: Iterable<string>): string {
+  const all = new Set(taken);
+  if (!all.has(name)) return name;
+  const [, stem, n] = /^(.*?)(?:-(\d{1,6}))?$/s.exec(name)!;
+  for (let i = n ? Number(n) + 1 : 2; ; i++) if (!all.has(`${stem}-${i}`)) return `${stem}-${i}`;
+}
+
 /** The list's name for the hosts in no folder. */
 export const NO_FOLDER = 'Hosts';
 
@@ -476,6 +494,21 @@ class HostStore {
     }
   }
 
+  /** Puts the folder `name` before the one at `index` of `folderNames()` (its length: last): shown at
+   *  once, then kept in Kairo's store (OCU-102). */
+  async moveFolder(name: string, index: number) {
+    const now = this.folderNames();
+    const names = reordered(now, name, index);
+    if (names.join('\n') === now.join('\n')) return;
+    this.list.folders = names;
+    try {
+      await invoke('folder_order', { names });
+    } catch (e) {
+      void this.load();
+      throw e;
+    }
+  }
+
   isPinned(alias: string): boolean {
     return this.list.pinned.includes(alias);
   }
@@ -494,12 +527,7 @@ class HostStore {
 
   /** Pins `alias` at `index` (the end by default), moving it there if already pinned. */
   pin(alias: string, index?: number) {
-    const rest = this.list.pinned.filter((a) => a !== alias);
-    const from = this.list.pinned.indexOf(alias);
-    let at = index ?? rest.length;
-    if (from >= 0 && index !== undefined && from < index) at--;
-    rest.splice(Math.max(0, Math.min(at, rest.length)), 0, alias);
-    void this.setPinned(rest);
+    void this.setPinned(reordered(this.list.pinned, alias, index));
   }
 
   unpin(alias: string) {

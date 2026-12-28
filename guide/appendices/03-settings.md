@@ -2,7 +2,7 @@
 title: "Settings"
 description: "Every setting of every page: what it does, and what it is before you change it"
 order: 103
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: reference.settings -->
@@ -27,8 +27,8 @@ that Kairo starts with. For how to use them, see [17-make-it-yours.md](../17-mak
 | **Folders** | Where the newest files are looked for. The folder has to be indexed | `~/Downloads`, `~/Documents` |
 | **Toolbar position** | The toolbar of a document: **Top** or **Bottom** | Top |
 | **Collapse toolbar at** | The share of the width that the buttons may take before they fold into one | 25 % |
-| **Font size** | The text you edit, and the preview. 10 to 24 | 13 px |
-| **Line height** | The space between lines in the editor. 1.0 to 2.5 | 1.6 |
+| **Font size** | The text you edit, also SQL, and the preview. 10 to 24 | 13 px |
+| **Line height** | The space between lines in the editor, also of SQL. 1.0 to 2.5 | 1.6 |
 | **Tab size** | How many spaces wide a tab is. 1 to 8 | 4 |
 | **Code folding** | Lets you fold parts of a file | On |
 | **Auto-save on focus loss** | Saves a file when you leave its text. A new document without a name is not saved | Off |

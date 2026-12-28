@@ -1205,7 +1205,7 @@
     padding: 2px 8px;
     box-sizing: border-box;
     border-bottom: 1px solid var(--border-divider);
-    background: var(--bg-toolbar);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     font-size: 11px;
   }
   .chip {
@@ -1404,7 +1404,7 @@
     box-sizing: border-box;
     padding: 0 8px 0 12px;
     border-top: 1px solid var(--border-divider);
-    background: var(--bg-toolbar);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     color: var(--text-secondary);
     font-size: 11px;
     white-space: nowrap;

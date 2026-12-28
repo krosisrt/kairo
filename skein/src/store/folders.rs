@@ -1,13 +1,14 @@
 //! Where each host is listed (SKEIN-62; owner, 2026-12-22: "go with A"): the sidebar's folders.
 //!
 //! A folder is a name. A config host's is its heading in the ssh config, until it is moved in
-//! Skein; Skein remembers the move and never writes the file. Three small tables, each its own so
+//! Skein; Skein remembers the move and never writes the file. A few small tables, each its own so
 //! that an older Skein still opens the store (it ignores them):
 //!
 //! - `moved`: a host put somewhere else than its heading says (a null folder: under "Hosts");
 //! - `heading_folder`: a heading renamed in Skein, or deleted (null), for every host under it now
 //!   or later;
-//! - `own_folder`: the folders made in Skein, which stay when they are empty.
+//! - `own_folder`: the folders made in Skein, which stay when they are empty;
+//! - `folder_order`: the order they were dragged into (OCU-102); a folder not in it goes last.
 //!
 //! A host Skein keeps or writes has its folder in `connection.folder`, as before.
 
@@ -38,6 +39,8 @@ pub struct Folders {
     pub(super) headings: HashMap<String, Option<String>>,
     /// The folders made in Skein, in the order they were made.
     pub(super) own: Vec<String>,
+    /// The order they were dragged into.
+    pub(super) order: Vec<String>,
 }
 
 impl Folders {
@@ -58,7 +61,8 @@ impl Folders {
         }
     }
 
-    /// Every folder there is, the config's in its order, then Skein's own; empty ones too.
+    /// Every folder there is, empty ones too: as they were dragged, then the config's in its order,
+    /// then Skein's own.
     pub fn all<'a>(&self, headings: impl Iterator<Item = &'a str>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for f in headings.filter_map(|h| self.of_heading(Some(h))).chain(self.own.iter().cloned()) {
@@ -66,6 +70,7 @@ impl Folders {
                 out.push(f);
             }
         }
+        out.sort_by_key(|f| self.order.iter().position(|o| o == f).unwrap_or(usize::MAX));
         out
     }
 }
@@ -79,7 +84,8 @@ impl Store {
                    folder TEXT
                  );
                  CREATE TABLE IF NOT EXISTS heading_folder (heading TEXT PRIMARY KEY, folder TEXT);
-                 CREATE TABLE IF NOT EXISTS own_folder (position INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);",
+                 CREATE TABLE IF NOT EXISTS own_folder (position INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+                 CREATE TABLE IF NOT EXISTS folder_order (name TEXT PRIMARY KEY, position INTEGER NOT NULL);",
             )
             .map_err(err)
     }
@@ -90,13 +96,27 @@ impl Store {
             let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
             rows.collect::<Result<_, _>>().map_err(err)
         };
-        let mut st = self.db.prepare("SELECT name FROM own_folder ORDER BY position").map_err(err)?;
-        let own = st.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+        let names = |sql: &str| -> Result<Vec<String>, String> {
+            let mut st = self.db.prepare(sql).map_err(err)?;
+            let rows = st.query_map([], |r| r.get(0)).map_err(err)?;
+            rows.collect::<Result<_, _>>().map_err(err)
+        };
         Ok(Folders {
             moved: pairs("SELECT connection_id, folder FROM moved")?,
             headings: pairs("SELECT heading, folder FROM heading_folder")?,
-            own,
+            own: names("SELECT name FROM own_folder ORDER BY position")?,
+            order: names("SELECT name FROM folder_order ORDER BY position")?,
         })
+    }
+
+    /// Keeps the order the folders were dragged into: all of them, first to last.
+    pub fn order_folders(&self, names: &[String]) -> Result<(), String> {
+        let tx = self.db.unchecked_transaction().map_err(err)?;
+        tx.execute("DELETE FROM folder_order", []).map_err(err)?;
+        for (i, name) in names.iter().enumerate() {
+            tx.execute("INSERT OR IGNORE INTO folder_order (name, position) VALUES (?1, ?2)", params![name, i as i64]).map_err(err)?;
+        }
+        tx.commit().map_err(err)
     }
 
     /// Keeps a folder made in Skein, so it stays when it is empty; one already kept stays as it is.
@@ -148,6 +168,11 @@ impl Store {
         match to {
             Some(to) => tx.execute("UPDATE OR REPLACE own_folder SET name = ?2 WHERE name = ?1", params![from, to]),
             None => tx.execute("DELETE FROM own_folder WHERE name = ?1", [from]),
+        }
+        .map_err(err)?;
+        match to {
+            Some(to) => tx.execute("UPDATE OR REPLACE folder_order SET name = ?2 WHERE name = ?1", params![from, to]),
+            None => tx.execute("DELETE FROM folder_order WHERE name = ?1", [from]),
         }
         .map_err(err)?;
         tx.commit().map_err(err)
@@ -250,6 +275,25 @@ mod tests {
         assert_eq!((folder(&s, &id, None), folder(&s, &web, Some("Rack"))), (None, None));
         assert_eq!(s.folders().unwrap().all(["Rack"].into_iter()), ["DMZ"]);
         assert_eq!(s.list().unwrap().len(), 2, "no host is deleted");
+    }
+
+    #[test]
+    fn folders_keep_the_order_they_were_dragged_into() {
+        let s = Store::memory();
+        let heads = || ["Bare", "Rack"].into_iter();
+        s.add_folder("Lab").unwrap();
+        let order = |names: &[&str]| s.order_folders(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
+        order(&["Lab", "Rack", "Bare"]);
+        assert_eq!(s.folders().unwrap().all(heads()), ["Lab", "Rack", "Bare"]);
+        // A new one goes last; a renamed one keeps its place, a heading of the config too.
+        s.add_folder("DMZ").unwrap();
+        s.rename_folder("Rack", Some("Racks"), heads()).unwrap();
+        s.rename_folder("Lab", Some("Bench"), heads()).unwrap();
+        assert_eq!(s.folders().unwrap().all(heads()), ["Bench", "Racks", "Bare", "DMZ"]);
+        // Deleted, then made again: a new folder.
+        s.rename_folder("Bench", None, heads()).unwrap();
+        s.add_folder("Bench").unwrap();
+        assert_eq!(s.folders().unwrap().all(heads()), ["Racks", "Bare", "DMZ", "Bench"]);
     }
 
     #[test]

@@ -55,6 +55,11 @@
   import Scan from 'lucide/dist/esm/icons/scan.mjs';
   import ZoomIn from 'lucide/dist/esm/icons/zoom-in.mjs';
   import ZoomOut from 'lucide/dist/esm/icons/zoom-out.mjs';
+  import Rows3 from 'lucide/dist/esm/icons/rows-3.mjs';
+  import Columns3 from 'lucide/dist/esm/icons/columns-3.mjs';
+  import Workflow from 'lucide/dist/esm/icons/workflow.mjs';
+  import PanelRight from 'lucide/dist/esm/icons/panel-right.mjs';
+  import ArrowUpRight from 'lucide/dist/esm/icons/arrow-up-right.mjs';
   import TriangleAlert from 'lucide/dist/esm/icons/triangle-exclamation-point.mjs';
 
   const nodes = {
@@ -126,6 +131,13 @@
     export: Download,
     // What a database holds: a table, a view.
     table: Table2,
+    // The sides of a database tab, one row read as a record, and where a foreign key leads.
+    query: SquareTerminal,
+    rows: Rows3,
+    structure: Columns3,
+    relations: Workflow,
+    record: PanelRight,
+    follow: ArrowUpRight,
     view: Eye,
     // The drawing of its relations; the whole of it in view is a preview's icon too.
     zoomIn: ZoomIn,

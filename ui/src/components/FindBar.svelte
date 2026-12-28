@@ -225,7 +225,7 @@
     gap: 3px;
     padding: 4px 10px;
     border-bottom: 1px solid var(--border-divider);
-    background: var(--bg-panel);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     flex-shrink: 0;
     color: var(--text-secondary);
   }

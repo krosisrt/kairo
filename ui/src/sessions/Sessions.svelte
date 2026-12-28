@@ -64,7 +64,7 @@
   import SyncReview from '$sessions/SyncReview.svelte';
   import { confirmAction, setAsker, type Question as DialogQuestion } from '$sessions/dialog';
   import type { Command } from '$sessions/palette';
-  import { canDebug, filesVia, hosts, isDatabase, NO_FOLDER, opensAs, runsHere, type Host, type Kind } from '$sessions/hosts.svelte';
+  import { canDebug, filesVia, hosts, isDatabase, isMissing, NO_FOLDER, opensAs, runsHere, type Host, type Kind } from '$sessions/hosts.svelte';
   import { followInterface, watchInterface } from '$sessions/interface.svelte';
   import { layoutMove } from '$sessions/motion.svelte';
   import { beginDrag, drag as kitDrag, fadeMotion, heightMotion, Segmented, type DragSource, type Verdict } from '@krosis/theme-kit/svelte';
@@ -155,7 +155,7 @@
     if (infoHost) infoFolder = null;
   });
   /** The ssh config editor: `{ host: null }` adds a host. */
-  let editing = $state<{ host: Host | null; kind?: Kind; folder?: string | null } | null>(null);
+  let editing = $state<{ host: Host | null; like?: Host; kind?: Kind; folder?: string | null } | null>(null);
   /** The sync's review sheet (SKEIN-40). */
   let reviewOpen = $state(false);
 
@@ -861,7 +861,14 @@
           ]),
       { label: pinned ? 'Unpin' : 'Pin', rule: true, run: () => (pinned ? hosts.unpin(h.alias) : hosts.pin(h.alias)) },
       ...(h.id ? [{ label: 'Move to Folder', items: moveItems(h), run: () => {} }] : []),
-      { label: 'Details and Settings…', run: () => (infoHost = h) },
+      // Its connection's own form; of one gone from the ssh config the review sheet asks first.
+      ...(isMissing(h)
+        ? []
+        : [
+            { label: 'Edit…', rule: true, run: () => (editing = { host: h }) },
+            { label: 'Duplicate…', run: () => (editing = { host: null, like: h }) },
+          ]),
+      { label: 'Details and Settings…', rule: isMissing(h), run: () => (infoHost = h) },
     ]);
   }
   /** Where the sidebar's warnings are open; shut with the sidebar, and when none is left. */
@@ -1647,6 +1654,7 @@
     warningsOpen={!!warningsAt}
     foldermenu={folderItems}
     onmove={moveHost}
+    onfoldermove={(name, index) => void hosts.moveFolder(name, index).catch((e) => say(`The folder was not moved: ${e}`))}
   />
 {/snippet}
 
@@ -1686,6 +1694,7 @@
           onsaveas={saveQuery}
           askvalues={askValues}
           looks={settings.diagramLooks ?? DEFAULT_DIAGRAM_LOOKS}
+          textSize={{ font: settings.fontSize, line: Math.round(settings.fontSize * settings.lineHeight) }}
           onnotone={() => layout.showAsFile(tab.id)}
           bind:this={databases[tab.key]}
         />
@@ -1941,6 +1950,7 @@
     {#if editing}
       <HostEditor
         host={editing.host}
+        like={editing.like}
         initialKind={editing.kind}
         initialFolder={editing.folder}
         onclose={() => {

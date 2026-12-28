@@ -2,7 +2,7 @@
 title: "The window"
 description: "The title bar, the sidebar, tabs, panes, and several windows"
 order: 3
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: window.overview -->
@@ -48,7 +48,7 @@ Small labels appear beside the buttons, only while there is a reason. Click one 
 | **tunnels 1/2** | Not every tunnel is up: one failed or is connecting again |
 | **1 missing** | An indexed folder, or a file you follow, is gone |
 | **2 logs updated** | Logs that you follow have new lines |
-| **Update 1.10.0** | A new version of Kairo |
+| **Update 1.11.0** | A new version of Kairo |
 | **3 unsaved** | Files with changes that are not saved |
 
 In a narrow window they get shorter, and then become one label with a number.
@@ -90,7 +90,10 @@ What you open becomes a tab of the pane you are in. A file that is already open 
 to <kbd data-key="tab9">⌘9</kbd> for the first nine. When the row is too short for all of them, a button with their number appears at its
 left. It lists them all.
 
-**The marks on a file's tab:** a dot means changes that are not saved. An eye means that the tab shows a preview.
+**The icon says what a tab holds:** blue for a document, green for a terminal or the files of a host, purple for a database. If you gave the
+host a **Tab colour** in its details, the icon has that one.
+
+**The marks on a file's tab:** a dot means changes that are not saved. An eye in place of the file's icon means that the tab shows a preview.
 
 <!-- topic: window.tabs.close -->
 ### Closing and reopening
@@ -189,7 +192,7 @@ the next start.
 This guide opens in a tab beside your work. The tab has the pages on the left, with a search, and Back and Forward at the top.
 
 - <kbd data-key="helpHere">F1</kbd>, or **Help Here** in the **Help** menu, opens the part about what is in front: a table, a terminal, a
-  host's files. While a program such as `htop` or `vim` fills a terminal, the key goes to that program, so use the menu.
+  host's files, the Library. While a program such as `htop` or `vim` fills a terminal, the key goes to that program, so use the menu.
 - **Kairo Guide**, **Keyboard Shortcuts** and **What’s New** are in the same menu.
 - The search field (<kbd data-key="searchField">⌘K</kbd>) lists parts of the guide below files and commands.
 - **Settings** › **About** has links to the guide and to what is new.

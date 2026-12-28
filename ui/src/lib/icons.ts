@@ -87,6 +87,7 @@ import keyboardNode from 'lucide/dist/esm/icons/keyboard.mjs';
 import undo2Node from 'lucide/dist/esm/icons/undo-2.mjs';
 import xNode from 'lucide/dist/esm/icons/x.mjs';
 import zoomOutNode from 'lucide/dist/esm/icons/zoom-out.mjs';
+import workflowNode from 'lucide/dist/esm/icons/workflow.mjs';
 
 export interface IconProps extends SVGAttributes<SVGSVGElement> {
   size?: number | string;
@@ -190,6 +191,7 @@ export const ArchiveRestore = icon('archive-restore', [
   ['path', { d: 'm9 15 3-3 3 3' }],
   ['path', { d: 'M12 12v9' }],
 ]);
+export const Workflow = icon('workflow', workflowNode);
 export const CircleCheck = icon('circle-check', [
   ['circle', { cx: '12', cy: '12', r: '10' }],
   ['path', { d: 'm9 12 2 2 4-4' }],

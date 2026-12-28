@@ -334,6 +334,7 @@ pub fn run() {
             skein_gui_lib::connections::conn_follow,
             skein_gui_lib::connections::folder_create,
             skein_gui_lib::connections::folder_rename,
+            skein_gui_lib::connections::folder_order,
             skein_gui_lib::connections::folder_delete,
             skein_gui_lib::connections::conn_delete,
             skein_gui_lib::connections::conn_resolve,

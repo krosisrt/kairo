@@ -10,6 +10,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { Segmented } from '@krosis/theme-kit/svelte';
   import { onMount, tick } from 'svelte';
+  import { HELP_TOPICS } from '$lib/guide/store.svelte';
   import { label as keyLabel } from '$lib/shortcuts';
   import { appHas } from './appKeys';
   import Icon from './Icon.svelte';
@@ -188,7 +189,7 @@
   </li>
 {/snippet}
 
-<aside class="library" aria-label="Library">
+<aside class="library" aria-label="Library" data-help={database === null ? HELP_TOPICS.macros : HELP_TOPICS.queries}>
   <header>
     <Icon name="library" size={13} />
     <span class="title">Library</span>
@@ -287,6 +288,7 @@
     padding: 0 6px 0 10px;
     border-bottom: 1px solid var(--border-divider);
     color: var(--text-secondary);
+    background: var(--bg-bar);
   }
   .title {
     color: var(--text-primary);

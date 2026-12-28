@@ -7,7 +7,7 @@
   import { onMount, untrack } from 'svelte';
   import { boxOf, colCount, colWindow, copyText, edges, firstWidths, fitText, PAD, ROW, rowAt, rowWindow, type Column, type Selection, type Value } from './resultGrid';
 
-  let { columns, rows, first = 0, oncopy }: { columns: Column[]; rows: Value[][]; /** Rows on the pages before this one, for the numbers. */ first?: number; oncopy?: (text: string) => void } = $props();
+  let { columns, rows, first = 0, oncopy, oncurrent }: { columns: Column[]; rows: Value[][]; /** Rows on the pages before this one, for the numbers. */ first?: number; oncopy?: (text: string) => void; /** The row the selection ends in; null: nothing is selected. */ oncurrent?: (r: number | null) => void } = $props();
 
   let box: HTMLDivElement | undefined = $state();
   let top = $state(0);
@@ -75,6 +75,17 @@
     left = box.scrollLeft;
   }
 
+  $effect(() => {
+    const r = sel ? sel.r1 : null;
+    untrack(() => oncurrent?.(r));
+  });
+  /** Selects a whole row, and has it in view. */
+  export function pick(r: number) {
+    if (!rows[r] || !columns.length) return;
+    sel = { r0: r, c0: 0, r1: r, c1: columns.length - 1 };
+    reveal(r);
+  }
+
   /** The cell under the pointer; column -1 is the row's number. */
   function cellAt(e: PointerEvent): { r: number; c: number } | null {
     if (!box) return null;
@@ -109,11 +120,15 @@
     sel = { ...sel, r1: p.r, c1: whole ? columns.length - 1 : Math.max(0, p.c) };
   }
 
-  function show(r: number, c: number) {
+  function reveal(r: number) {
     if (!box) return;
     const y = r * ROW;
     if (y < box.scrollTop) box.scrollTop = y;
     else if (y + 2 * ROW > box.scrollTop + box.clientHeight) box.scrollTop = y + 2 * ROW - box.clientHeight;
+  }
+  function show(r: number, c: number) {
+    if (!box) return;
+    reveal(r);
     if (at[c] < box.scrollLeft) box.scrollLeft = at[c];
     else if (at[c + 1] + gutter > box.scrollLeft + box.clientWidth) box.scrollLeft = Math.min(at[c], at[c + 1] + gutter - box.clientWidth);
   }
@@ -256,6 +271,8 @@
     height: 22px;
     background: var(--bg-sidebar-solid);
     border-bottom: 1px solid var(--border-divider);
+    /* A pane can start between two pixels of the screen: the rows showed in the one above the names. */
+    box-shadow: 0 -1px 0 var(--bg-sidebar-solid);
     font-family: var(--font-system);
     font-size: 11px;
     font-weight: 600;

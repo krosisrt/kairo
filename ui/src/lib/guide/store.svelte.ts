@@ -83,15 +83,25 @@ export const HELP_TOPICS = {
   disconnected: 'terminals.disconnected',
   files: 'remote-files.overview',
   database: 'databases.overview',
+  relations: 'databases.relations',
+  /** The Library: beside a database, and beside a terminal. */
+  queries: 'databases.queries',
+  macros: 'macros.run',
   replay: 'session-logs.replay',
 } as const;
 
-/** The topic for a tab; null: it is the guide itself. */
-export function topicFor(tab: Tab | null | undefined): string | null {
+/** The topic of the part of a tab that is shown, by the tab's id: set by the tab itself (Relations). */
+export const partTopics = new Map<string, string>();
+
+/** The topic for a tab; null: it is the guide itself. `at`: what has the keyboard; a part with a topic of its
+ *  own names it in `data-help` (the Library). */
+export function topicFor(tab: Tab | null | undefined, at?: Element | null): string | null {
+  const own = at?.closest('[data-help]')?.getAttribute('data-help');
+  if (own) return own;
   if (!tab) return HELP_TOPICS.nothing;
   const { session, path } = tab;
   if (session) {
-    if (!hasSession(session.kind)) return HELP_TOPICS[session.kind as 'files' | 'database' | 'replay'];
+    if (!hasSession(session.kind)) return partTopics.get(tab.id) ?? HELP_TOPICS[session.kind as 'files' | 'database' | 'replay'];
     const state = sessions.byId(tab.id)?.state;
     return state === 'disconnected' || state === 'failed' ? HELP_TOPICS.disconnected : HELP_TOPICS.terminal;
   }

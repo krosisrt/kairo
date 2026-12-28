@@ -149,7 +149,7 @@
     height: var(--bar-height);
     box-sizing: border-box;
     border-top: 1px solid var(--border-divider);
-    background: var(--bg-toolbar);
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--bg-panel);
     font-size: 12px;
   }
   .sheets { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; height: 100%; padding: 0 6px; overflow-x: auto; scrollbar-width: none; }

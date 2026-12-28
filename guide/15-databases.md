@@ -2,7 +2,7 @@
 title: "Databases"
 description: "Look into SQLite files and PostgreSQL servers, see how tables point to each other, run and save queries, change data safely"
 order: 15
-reviewed: 1.10.0 e9889430
+reviewed: 1.11.0 964a03ce
 ---
 
 <!-- topic: databases.overview -->
@@ -30,11 +30,17 @@ file that does not exist is an error: Kairo never makes a new database.
 
 Click **+** at the bottom of the host list, then **New PostgreSQL Host…**.
 
+- **Link:** paste a link that starts with `jdbc:postgresql:` or `postgres://`, such as `jdbc:postgresql://db.example.com:5432/shop?user=app`,
+  and Kairo fills in the fields below.
 - **Connect through:** an ssh host that can reach the database, or **Directly**. With an ssh host you need no tunnel, and nothing listens on
   your computer. **Server** is then the address as that host sees it, often `localhost`.
 - **Database:** if you leave it empty, it is the one with the name of the user.
 - **Password:** kept in the keychain. If you leave it empty, you are asked when it connects.
 - **Encryption (TLS):** see below.
+
+A link can hold a password, so its field is empty again after that. The password goes to **Password**, and to the keychain when you add the
+host. Under the field you see what Kairo did not use, such as `currentSchema`. If you edit a host and the link names another server,
+**Save** makes Kairo forget the password it kept for the first one.
 
 | Choice | What it does | Set at first |
 | --- | --- | --- |
@@ -46,9 +52,8 @@ Click **+** at the bottom of the host list, then **New PostgreSQL Host…**.
 > Without an ssh host, **Off** sends your password, your queries and the rows so that anyone on the network can read them. **When offered**
 > does the same if the server has no encryption, and does not check who answers.
 
-With **Required**, if your system does not trust the certificate, Kairo shows its fingerprint and asks you.
-
-**Test** tries what you typed, and keeps nothing.
+With **Required**, if your system does not trust the certificate, Kairo shows its fingerprint and asks you. **Test** tries what you typed,
+and keeps nothing.
 
 ---
 
@@ -58,12 +63,12 @@ With **Required**, if your system does not trust the certificate, Kairo shows it
 The tables and views are on the left. <i data-icon="panel-left"></i> **Tables and views** hides them. **Find a table…** looks in every
 schema. For PostgreSQL the list also shows about how many rows a table has, as the server estimates it.
 
-Click a table. The buttons at the top choose what you see:
+Click a table. The buttons at the top choose what you see. The chosen one also shows its name:
 
-- **Rows** shows 500 rows at a time.
-- **Structure** shows the columns, indexes and constraints. For a view it shows its query.
-- **Relations** draws how the tables point to each other: see [below](15-databases.md#databases.relations).
-- **Query** goes back to the editor. Your text and its results are still there.
+- <i data-icon="rows-3"></i> **Rows** shows 500 rows at a time.
+- <i data-icon="columns-3"></i> **Structure** shows the columns, indexes and constraints. For a view it shows its query.
+- <i data-icon="workflow"></i> **Relations** draws how the tables point to each other: see [below](15-databases.md#databases.relations).
+- <i data-icon="square-terminal"></i> **Query** goes back to the editor. Your text and its results are still there.
 
 To see only some rows, type a condition in the filter, as after `where` in SQL, and press <kbd>⏎</kbd>:
 
@@ -73,8 +78,15 @@ status = 'waiting' and total > 100
 
 Rows come in the order of the primary key. **Lowest first** turns the order around. A SQLite table usually comes in the order of its row
 numbers. A PostgreSQL table without a key has no fixed order, so the next page can repeat or miss a row.
-
 You cannot edit rows in the grid. To change data, write SQL.
+
+<!-- topic: databases.record -->
+### See one row by itself
+
+Click <i data-icon="panel-right"></i> **Record**: beside the rows you see the selected row, a column under the other, with up to 20,000
+characters of each value, and JSON spread over lines. **Copy** takes a longer value whole. The record follows the selection, and its arrows
+go to the row before and the next. It works for the result of a query too. In a table, `PK` and `FK` mark the keys. Click the name of a
+table beside an `FK` to see the row it points to. Drag the edge to change the width.
 
 ---
 
@@ -111,12 +123,11 @@ If a database declares no foreign keys, there is nothing to draw. Kairo does not
 ## Run SQL
 
 Write in the editor. Each query has its own <i data-icon="play"></i> **Run** button beside its first line, and a click runs that one.
+Move the pointer over one of several queries, and <i data-icon="save"></i> **Save** beside **Run** saves that one by itself.
 <kbd>⌘⏎</kbd>, on Linux <kbd>Ctrl+⏎</kbd>, runs the query the cursor is in, or the text you selected. One query runs at a time.
 
 While you type, Kairo offers the names of tables and columns. <kbd>Tab</kbd> takes one. If a query has a mistake, click the line and column
-under the message to go there.
-
-While a query runs, **Stop** takes the place of its button.
+under the message to go there. While a query runs, **Stop** takes the place of its button.
 
 <!-- topic: databases.results -->
 ### Each query keeps its result
@@ -139,8 +150,7 @@ The text in the editor stays with the tab: it is there again at the next start, 
 
 Kairo does not write a text to its files if it may hold a password, a token or a key, or if it has more than 200,000 characters. The line at
 the top then says **Not kept**, and the text is gone after a restart. Write `{{ask:Name}}` in the place of the secret, and Kairo asks for it.
-Or save the query: its file has the text as you wrote it, also a secret in it. Do not save a very long text as a query, but in a file of its
-own: Kairo does not read a saved query of more than 256 KB.
+Or save the query: its file has the text as you wrote it, also a secret in it. Kairo does not save a query of more than 256 KB.
 
 > [!WARNING]
 > Kairo knows a secret by the words beside it, such as `password` or `api_key`, and by its form. It cannot know a short one with nothing
@@ -224,8 +234,6 @@ With <kbd>⌘</kbd>, on Linux <kbd>Ctrl</kbd>, a click opens the query in a new 
 
 **Import…** in **Settings** › **Library** reads a query that someone gave you. If it has **Run when chosen**, a click runs it: read it first.
 
-If you opened the Library from a database tab, it closes with the last one.
-
 <!-- topic: databases.values -->
 ### Ask for a value
 
@@ -270,8 +278,8 @@ The history keeps the SQL, when it ran, and how many rows it gave. It never keep
 
 Anything else you write into the SQL is kept: use `{{ask:…}}` for a value that should not be.
 
-To turn it off for a host, open **Details and Settings…**, click **Edit…** and turn off **Keep a query history on this computer**. What was
-kept before stays until you click **Clear History…**. A file you opened by itself always has one.
+To turn it off for a host, right-click it, choose **Edit…** and turn off **Keep a query history on this computer**. What was kept before
+stays until you click **Clear History…**. A file you opened by itself always has one.
 
 ---
 

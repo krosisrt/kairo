@@ -382,7 +382,7 @@
     align-items: center;
     gap: 6px;
     padding: 0 8px;
-    background: var(--pane-tint, var(--bg-sidebar));
+    background: linear-gradient(var(--bg-bar), var(--bg-bar)), var(--pane-tint, var(--bg-sidebar));
     border-top: 1px solid var(--border-divider);
     color: var(--text-secondary);
     font-size: 12px;

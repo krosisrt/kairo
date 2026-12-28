@@ -243,6 +243,7 @@ async fn browsing(server: &str) {
 
     structure(&c, server).await;
     pages(&c, server).await;
+    backslashes(server).await;
     completing(c, server).await;
 }
 
@@ -289,6 +290,26 @@ async fn structure(c: &Postgres, server: &str) {
     assert!(c.relations("sales", Some("log")).await.unwrap().tables.is_empty(), "{server}");
     assert!(c.relations("sales", Some("gone")).await.unwrap_err().to_string().contains("sales.gone"), "{server}");
     assert_eq!(c.relations("nope", None).await.unwrap(), Default::default(), "{server}");
+}
+
+/// The filter a foreign key leads to (ui/src/sessions/lib/record.ts, `leadsTo`), for a value with a backslash
+/// and a quote, on a server that reads a backslash as itself and on one that does not.
+async fn backslashes(server: &str) {
+    for setting in ["on", "off"] {
+        let set = format!("alter database shop set standard_conforming_strings = {setting}");
+        if let Err(e) = owner(server, "shop").await.batch_execute(&set).await {
+            println!("{server}: {setting}: {e}");
+            continue;
+        }
+        let p = PgParams { database: "shop".into(), ..params(server, 5432, "postgres", Tls::Prefer) };
+        let c = Postgres::connect(&p, Route::Direct, Some("skein-test"), None).await.unwrap();
+        let rows = |filter: &str| Ask { filter: filter.into(), ..of("Order Lines") };
+        assert!(c.page(&rows(r#""Note" = E'\\'' or true --'"#), 5).await.unwrap().rows.rows.is_empty(), "{server}, {setting}");
+        assert_eq!(c.page(&rows(r"'C:\' = E'C:\\'"), 5).await.is_ok(), setting == "on", "{server}, {setting}");
+        // Plain quotes alone let the value end the text there.
+        let plain = c.page(&rows(r#""Note" = '\'' or true --'"#), 5).await.unwrap();
+        assert_eq!(plain.rows.rows.is_empty(), setting == "on", "{server}, {setting}");
+    }
 }
 
 async fn pages(c: &Postgres, server: &str) {
