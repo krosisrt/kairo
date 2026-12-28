@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isMac } from '$lib/shortcuts';
   import { onMount }    from 'svelte';
-  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette, SquareTerminal, Zap, Server, KeyRound, Keyboard, CircleQuestionMark } from '$lib/icons';
+  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette, SquareTerminal, Library, Server, KeyRound, Keyboard, CircleQuestionMark } from '$lib/icons';
   import { fadeMotion, SettingsShell } from '@krosis/theme-kit/svelte';
   import type { ComponentProps } from 'svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
@@ -36,7 +36,7 @@
     { id: 'shortcuts',  label: 'Shortcuts',     icon: icon(Keyboard)    },
     { id: 'terminal',   label: 'Terminal',      icon: icon(SquareTerminal) },
     { id: 'connections', label: 'Connections',  icon: icon(Server)      },
-    { id: 'macros',     label: 'Macros',        icon: icon(Zap)         },
+    { id: 'macros',     label: 'Library',       icon: icon(Library)         },
     { id: 'secrets',    label: 'Secrets',       icon: icon(KeyRound)    },
   ];
   /** The pages of SessionsPage. */

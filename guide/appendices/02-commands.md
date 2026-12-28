@@ -84,7 +84,7 @@ Each group has the name the list shows beside the command.
 | **New Tunnel…** |  |  |  |
 | **Split with…** |  |  |  |
 | **Files of the Host** | <kbd>⌘⇧E</kbd> | <kbd>Ctrl+Shift+Alt+F</kbd> | A terminal in front |
-| **Macros** | <kbd>⌘⇧S</kbd> | <kbd>Ctrl+Shift+Alt+S</kbd> | A terminal in front |
+| **Library** | <kbd>⌘⇧S</kbd> | <kbd>Ctrl+Shift+Alt+S</kbd> |  |
 | **Macro Bar** |  |  | A terminal in front |
 | **Broadcast Input** |  |  | A terminal in front |
 | **Session Logs** | <kbd>⌘⇧L</kbd> | <kbd>Ctrl+Shift+Alt+L</kbd> |  |

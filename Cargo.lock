@@ -3713,7 +3713,7 @@ dependencies = [
 
 [[package]]
 name = "oculus-gui"
-version = "1.9.1"
+version = "1.10.0"
 dependencies = [
  "anyhow",
  "fontdb",
@@ -5132,6 +5132,7 @@ dependencies = [
  "notify-debouncer-mini",
  "portable-pty",
  "rcgen",
+ "regex",
  "ring",
  "rusqlite",
  "russh-sftp",

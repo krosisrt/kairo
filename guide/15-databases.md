@@ -1,8 +1,8 @@
 ---
 title: "Databases"
-description: "Look into SQLite files and PostgreSQL servers, run and save queries, change data safely, export rows"
+description: "Look into SQLite files and PostgreSQL servers, see how tables point to each other, run and save queries, change data safely"
 order: 15
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: databases.overview -->
@@ -62,7 +62,8 @@ Click a table. The buttons at the top choose what you see:
 
 - **Rows** shows 500 rows at a time.
 - **Structure** shows the columns, indexes and constraints. For a view it shows its query.
-- **Query** goes back to the editor. Your text and its rows are still there.
+- **Relations** draws how the tables point to each other: see [below](15-databases.md#databases.relations).
+- **Query** goes back to the editor. Your text and its results are still there.
 
 To see only some rows, type a condition in the filter, as after `where` in SQL, and press <kbd>⏎</kbd>:
 
@@ -77,23 +78,73 @@ You cannot edit rows in the grid. To change data, write SQL.
 
 ---
 
+<!-- topic: databases.relations -->
+## See how tables point to each other
+
+**Relations** draws the foreign keys of the database: a box for each table, and a line from each foreign key to the column it points
+to.
+
+- **Around** a table shows that table, the tables it points to and those that point to it. Click another table, in the drawing or in the
+  list, to see what is around that one.
+- **Schema** shows every table that has a relation. A line above the drawing says how many tables have none. In a large schema you see the
+  60 tables with the most relations.
+- **Keys only** shows the columns of the keys: `PK` is the primary key, `FK` a foreign key. **All columns** shows the others too.
+- A key that points to its own table is a loop at the box, with the names of its columns.
+
+The end of a line says how many rows there can be: a fork for many, bars for one, a circle where there may be none.
+
+The drawing leaves out what would make it too large to read. It has 60 tables at most, also around one table. A table with many columns
+ends with the number of those that are not shown, and a long name ends in “…”. If there are still too many foreign keys, Kairo says so and
+draws nothing: with **Schema** chosen, click a table in the list to see what is around it.
+
+<i data-icon="zoom-out"></i> **Smaller**, <i data-icon="scan"></i> **Fit the view** and <i data-icon="zoom-in"></i> **Larger** change the
+size. So does the wheel while you hold <kbd>⌘</kbd>, on Linux <kbd>Ctrl</kbd>.
+
+<i data-icon="download"></i> **Export…** writes the drawing as a note with the diagram in it, as PNG or as SVG. The note is Markdown,
+with the diagram as PlantUML text: its preview draws it, and you can edit it.
+
+If a database declares no foreign keys, there is nothing to draw. Kairo does not guess relations from the names of columns.
+
+---
+
 <!-- topic: databases.sql -->
 ## Run SQL
 
-Write in the editor, then click <i data-icon="play"></i> **Run** or press <kbd>⌘⏎</kbd>, on Linux <kbd>Ctrl+⏎</kbd>. Kairo runs the
-selection. Without one, it runs the statement the cursor is in. It runs one statement at a time.
+Write in the editor. Each query has its own <i data-icon="play"></i> **Run** button beside its first line, and a click runs that one.
+<kbd>⌘⏎</kbd>, on Linux <kbd>Ctrl+⏎</kbd>, runs the query the cursor is in, or the text you selected. One query runs at a time.
 
-While you type, it offers the names of tables and columns. <kbd>Tab</kbd> takes one.
+While you type, Kairo offers the names of tables and columns. <kbd>Tab</kbd> takes one. If a query has a mistake, click the line and column
+under the message to go there.
 
-After a moment, **Stop** takes the place of **Run**. If a statement has a mistake, click the line and column under the message to go there.
+While a query runs, **Stop** takes the place of its button.
 
+<!-- topic: databases.results -->
+### Each query keeps its result
+
+With several queries in the editor, each result has a tab above the rows, named by the lines of its query. A click shows the result. A
+result stays until its query runs again or you close it. A database tab holds 10 results at most, fewer if they are very large. Then the
+oldest closes for the next one, but not the one you are looking at.
+
+- If you edit a query, its result says **older text**.
+- If you delete a query, its result stays under the first words of the query.
 - You see the first 10,000 rows, and 64 MB of text at most. A single value is cut at 256 KB. A line above the rows says so.
-- `begin`, `commit` and `rollback` are refused, because Kairo does that part itself. So is `copy` in PostgreSQL.
 - Select cells with the mouse or the arrow keys, and copy them with <kbd data-key="copy">⌘C</kbd>. They paste into a spreadsheet as columns.
 
-> [!NOTE]
-> The text in the editor stays with the tab: it is there again at the next start, and when you bring back a tab you closed. After a restart,
-> a text with a password in it, or one over 200,000 characters, is gone. Save a query you want to keep.
+`begin`, `commit` and `rollback` are refused, because Kairo does that part itself. So is `copy` in PostgreSQL.
+
+<!-- topic: databases.kept -->
+### What Kairo keeps of your text
+
+The text in the editor stays with the tab: it is there again at the next start, and when you bring back a tab you closed.
+
+Kairo does not write a text to its files if it may hold a password, a token or a key, or if it has more than 200,000 characters. The line at
+the top then says **Not kept**, and the text is gone after a restart. Write `{{ask:Name}}` in the place of the secret, and Kairo asks for it.
+Or save the query: its file has the text as you wrote it, also a secret in it. Do not save a very long text as a query, but in a file of its
+own: Kairo does not read a saved query of more than 256 KB.
+
+> [!WARNING]
+> Kairo knows a secret by the words beside it, such as `password` or `api_key`, and by its form. It cannot know a short one with nothing
+> beside it.
 
 If the connection is lost, the rows stay on the screen. **Reconnect**, for a SQLite file **Open Again**, connects again. No statement is run
 again by itself. If the connection went while a change was being saved, the change may be done or not: look before you run it again.
@@ -103,9 +154,9 @@ again by itself. If the connection went while a change was being saved, the chan
 <!-- topic: databases.changes -->
 ## Change data
 
-A new tab is **Read-only**: the database itself refuses to change anything. Click **Unlock…** and confirm. The tab then says
-**Can change data**, until you click **Lock**, close it or connect again. **Lock** rolls back a change that waits for **Commit**, without a
-question.
+A new tab is **Read-only**: the database itself refuses to change anything. Click <i data-icon="lock"></i> **Unlock…** and confirm. The
+padlock is then open, and the status bar says **Can change data**, until you click **Lock**, close the tab or connect again. **Lock** rolls
+back a change that waits for **Commit**, without a question.
 
 > [!WARNING]
 > At first a change is saved as soon as the statement has run, and there is no Undo. The question at **Unlock…** says whether this database
@@ -146,17 +197,34 @@ runs one. What it does is saved at once, also where changes wait for **Commit**.
 <!-- topic: databases.queries -->
 ## Saved queries
 
-Click <i data-icon="save"></i> **Save as a query**. The dialog has a **Name** and:
+Click <i data-icon="save"></i> **Save as a query** or press <kbd data-key="save">⌘S</kbd>. The dialog has a **Name** and:
 
+- **Description:** a line that the Library shows.
 - **Applies to:** this database, its folder, all of its kind, or every database.
-- **Shortcut:** keys that load it.
+- **Keys:** a shortcut that chooses it.
+- **Look:** an icon and a colour, for the Library and the bar.
 - **Short word:** type it in the editor and press <kbd>Tab</kbd> to replace it with the query.
-- **Show on the bar under the results** gives it a button there.
-- **Run when chosen:** its shortcut and its button run it at once, reading only.
+- **Show on the bar under the results** gives it a button there. **Settings** › **Library** › **Bar shows** says whether the buttons have
+  the icon, the name or both.
+- **Run when chosen:** a click in the Library, its shortcut and its button run it at once, reading only.
 
-**Queries** opens the list on the right. A click loads a query into the editor and runs nothing. It takes the place of the text that is
-there, and Undo brings that back. To run a query directly, use the button <i data-icon="play"></i> **Run it now, read-only** on its line. As
-the name says, it only reads then, even in a tab that can change data.
+<i data-icon="library"></i> **Library** opens the list on the right. It has your saved queries, those for this database first, and your
+macros. A click puts a query in the editor. One with **Run when chosen** also runs, unless it has more than one statement: then you run
+each from the editor.
+
+If there is text in the editor, the query goes below it, after an empty line, with its name and description as a comment. Undo takes it out
+again. In the Library each query also has:
+
+- <i data-icon="play"></i> **Run it now, read-only:** it only reads then, even in a tab that can change data.
+- <i data-icon="keyboard"></i> **Put it in the editor:** it does not run, also with **Run when chosen**.
+- <i data-icon="pencil"></i> **Edit in Settings › Library**, where you can change everything about it, and export it to a file.
+- <i data-icon="trash"></i> **Delete…**
+
+With <kbd>⌘</kbd>, on Linux <kbd>Ctrl</kbd>, a click opens the query in a new tab.
+
+**Import…** in **Settings** › **Library** reads a query that someone gave you. If it has **Run when chosen**, a click runs it: read it first.
+
+If you opened the Library from a database tab, it closes with the last one.
 
 <!-- topic: databases.values -->
 ### Ask for a value
@@ -170,20 +238,34 @@ select id, status from orders where customer_id = {{ask:Customer id}};
 A field with that name appears above the rows. Fill it in, then run the statement. While it is empty, nothing runs and the cursor goes
 there. **NULL** stands for no value.
 
-Do not put quotes around `{{ask:…}}`: the value is sent apart from the SQL. Values are not saved, and not in the history.
+**With a default:** write it after the name and a second colon, between backticks. The field shows it in grey, and an empty field
+stands for it. What you type takes its place.
+
+```sql
+select id, total from orders
+where status = {{ask:Status:`open`}} and made >= {{ask:From:`2026-12-01 00:00`}};
+
+select id from events where data @> {{ask:Data:`{"kind": "login", "ok": true}`}};
+```
+
+- Everything between the backticks is taken as you write it: quotes, colons, braces and backslashes need nothing in front of them.
+- It has to be on one line, and ends at the first backtick with `}}` right after it.
+- Without the backticks there is no default: `{{ask:From 10:30}}` is a field with the name “From 10:30”.
+
+Do not put quotes around `{{ask:…}}`: the value is sent apart from the SQL. What you type into a field is not saved, and not in the
+history. A default is part of the SQL, so it is kept with it: do not write a password or a token there.
 
 ---
 
 <!-- topic: databases.history -->
 ## History
 
-<i data-icon="rotate-ccw-clock"></i> **History** lists the last 500 statements of this host or file. A click puts one into the editor and
-does not run it. **Clear History…** deletes them all.
+<i data-icon="rotate-ccw-clock"></i> **History** lists the last 500 statements of this host or file. A click puts one into the editor,
+below what is there, and does not run it. **Clear History…** deletes them all.
 
 The history keeps the SQL, when it ran, and how many rows it gave. It never keeps the rows. It leaves out:
 
-- statements with the word `password`
-- statements with a login in an address
+- statements that may hold a password, a token or a key, as [above](15-databases.md#databases.kept)
 - statements longer than 100,000 characters
 
 Anything else you write into the SQL is kept: use `{{ask:…}}` for a value that should not be.
@@ -196,10 +278,11 @@ kept before stays until you click **Clear History…**. A file you opened by its
 <!-- topic: databases.export -->
 ## Export
 
-<i data-icon="download"></i> **Export…** writes a CSV or JSON file.
+<i data-icon="download"></i> **Export…** writes the rows to a CSV or JSON file.
 
 - **From a query,** Kairo runs it again, reading only, and writes all its rows, not just the 10,000 you see.
 - **From a table,** it writes all the rows that pass the filter.
+- **From Relations,** it writes [the drawing](15-databases.md#databases.relations).
 
 In CSV, no value is an empty field and an empty text is `""`. With a single column, both are `""`. If you stop the export, no file is
 written.

@@ -15,6 +15,7 @@
     who,
     label,
     filesText = null,
+    lock = null,
     right = null,
     onmenu,
     onfiles,
@@ -26,6 +27,8 @@
     label: string;
     /** A Files or replay tab has no session: its own words instead. */
     filesText?: string | null;
+    /** Whether a query tab may change data, in words. */
+    lock?: { text: string; warn: boolean } | null;
     /** Beside those words, at the right end: how a query tab reaches its server. */
     right?: { text: string; title: string; warn: boolean } | null;
     /** The running command was clicked: its menu opens above it. */
@@ -124,6 +127,7 @@
 <footer class="status-bar" bind:clientWidth={avail}>
   {#if filesText !== null}
     <span class="st st-files" class:st-up={tab.db?.state === 'open'} class:st-disconnected={tab.db?.state === 'lost' || tab.db?.waiting}>{#if tab.kind === 'files' || tab.db?.state === 'open' || tab.db?.state === 'lost'}<span class="dot" aria-hidden="true"></span>{/if}{filesText}</span>
+    {#if lock}<span class="lock" class:warn={lock.warn}>{lock.text}</span>{/if}
   {:else}
     {@render statePiece()}
     {#if path}{@render pathPiece(L.path === 'full' ? path[0] : L.path === 'middle' ? path[1] : path[2])}{/if}
@@ -193,6 +197,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .lock {
+    flex: none;
+    color: var(--text-secondary);
+  }
+  .lock.warn,
   .way.warn {
     color: var(--group-staging);
   }

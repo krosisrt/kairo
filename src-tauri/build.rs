@@ -277,6 +277,7 @@ fn main() {
             "db_objects",
             "db_find",
             "db_structure",
+            "db_relations",
             "db_page",
             "db_names",
             "db_columns",

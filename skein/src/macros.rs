@@ -30,17 +30,17 @@
 //! setting (`hosts.toml`) adds macros by name. Where two aliases share a word, the most
 //! specific wins: host, then group, then everywhere.
 
+use crate::library::{check_look, read_small, remove, slug, unique, writing, Folder, Item};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Step {
     /// Text to send. `\r`, `\t`, `\xHH` and `\\` are read as escapes by the runner, so a
     /// TOML literal string works too. Placeholders: `{{host}}`, `{{user}}`, `{{date}}`,
-    /// `{{clipboard}}`, `{{secret:name}}`, `{{ask:Label}}`.
+    /// `{{clipboard}}`, `{{secret:name}}`, `{{ask:Label}}`, ``{{ask:Label:`default`}}``.
     Send { send: String },
     /// Waits for a regex (JavaScript syntax) in the output.
     WaitFor {
@@ -211,21 +211,7 @@ pub fn check_macro(m: &Macro) -> Result<(), String> {
     if let Some(k) = &m.keys {
         check_keys(k).map_err(|e| format!("{:?}: keys {k:?}: {e}", m.name))?;
     }
-    if let Some(d) = &m.description {
-        if d.chars().any(char::is_control) || d.chars().count() > 200 {
-            return Err(format!("{:?}: description must be one line of at most 200 characters", m.name));
-        }
-    }
-    if let Some(i) = &m.icon {
-        if !crate::sshconfig::is_icon_name(i) {
-            return Err(format!("{:?}: icon {i:?} is not an icon's name (lower-case letters, digits, -)", m.name));
-        }
-    }
-    if let Some(c) = &m.color {
-        if !crate::sshconfig::is_hex_colour(c) {
-            return Err(format!("{:?}: color {c:?} is not #rrggbb", m.name));
-        }
-    }
+    check_look(m.description.as_deref(), m.icon.as_deref(), m.color.as_deref()).map_err(|e| format!("{:?}: {e}", m.name))?;
     Ok(())
 }
 
@@ -242,16 +228,30 @@ pub fn check_alias(a: &Alias) -> Result<(), String> {
     Ok(())
 }
 
+/// The label of an ``ask:Label:`default`}}`` and where its `}}` stands, as `askText.ts` reads it:
+/// between the backticks anything goes, on one line.
+fn ask_with_default(after: &str) -> Option<(&str, usize)> {
+    let line = after.lines().next()?;
+    let (label, default) = line.strip_prefix("ask:")?.split_once(":`")?;
+    if label.contains(['{', '}']) {
+        return None;
+    }
+    let end = "ask:".len() + label.len() + ":`".len() + default.find("`}}")? + 1;
+    Some((label, end))
+}
+
 /// `{{...}}` placeholders must be known ones.
 fn check_placeholders(text: &str) -> Result<(), String> {
     let mut rest = text;
     while let Some(start) = rest.find("{{") {
         let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else { return Err("a {{ without }}".into()) };
+        let default = ask_with_default(after);
+        let Some(end) = default.map(|(_, end)| end).or_else(|| after.find("}}")) else { return Err("a {{ without }}".into()) };
+        let label = default.map(|(label, _)| label).or_else(|| after[..end].strip_prefix("ask:"));
         let inner = &after[..end];
         let ok = matches!(inner, "host" | "user" | "date" | "clipboard")
             || inner.strip_prefix("secret:").is_some_and(is_secret_name)
-            || inner.strip_prefix("ask:").is_some_and(|l| !l.trim().is_empty());
+            || label.is_some_and(|l| !l.trim().is_empty());
         if !ok {
             return Err(format!("unknown placeholder {{{{{inner}}}}}"));
         }
@@ -345,12 +345,20 @@ impl Macros {
 
 // ---------- Files: one macro each, the aliases together (SKEIN-13) ----------
 
-/// A macro file is a few hundred bytes; anything much larger is not one.
-const MAX_FILE_BYTES: u64 = 256 * 1024;
-const MAX_FILES: usize = 1000;
-
-/// Writes and the split of `macros.toml` take this, so two never interleave.
-static WRITE: Mutex<()> = Mutex::new(());
+impl Item for Macro {
+    const WHAT: &'static str = "macro";
+    const FOLDER: &'static str = "macros";
+    const EXTENSION: &'static str = ".toml";
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn read(_file: &str, text: &str) -> Result<Self, String> {
+        parse_macro(text)
+    }
+    fn write(&self) -> String {
+        format_macro(self)
+    }
+}
 
 /// One file of `macros/`, for the editor: its macro, or why it was not read.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -366,16 +374,17 @@ pub struct MacroFile {
 #[derive(Clone, Debug)]
 pub struct Store {
     dir: PathBuf,
+    macros: Folder<Macro>,
 }
 
 impl Store {
     /// `dir`: skein's config folder (the folder of hosts.toml).
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self { macros: Folder::new(&dir), dir }
     }
 
     pub fn macros_dir(&self) -> PathBuf {
-        self.dir.join("macros")
+        self.macros.dir().clone()
     }
 
     pub fn aliases_path(&self) -> PathBuf {
@@ -387,32 +396,19 @@ impl Store {
         self.dir.join("macros.toml")
     }
 
-    fn file_path(&self, file: &str) -> Result<PathBuf, String> {
-        if !valid_file(file) {
-            return Err(format!("{file:?} is not a macro file name"));
-        }
-        Ok(self.macros_dir().join(format!("{file}.toml")))
+    /// The macros' own folder: reading, saving, deleting one.
+    pub fn folder(&self) -> &Folder<Macro> {
+        &self.macros
     }
 
     /// Every file of `macros/`, by file name: the order of the bar, the palette and the editor.
     pub fn files(&self) -> Vec<MacroFile> {
-        let Ok(entries) = std::fs::read_dir(self.macros_dir()) else { return Vec::new() };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".toml")).map(str::to_string))
-            .filter(|n| valid_file(n))
-            .collect();
-        names.sort();
-        names.truncate(MAX_FILES);
-        names
+        self.macros
+            .files()
             .into_iter()
-            .map(|file| {
-                let read = self.file_path(&file).and_then(|p| read_small(&p)).and_then(|t| parse_macro(&t));
-                match read {
-                    Ok(m) => MacroFile { file, item: Some(m), problem: None },
-                    Err(e) => MacroFile { file, item: None, problem: Some(e) },
-                }
+            .map(|(file, m)| match m {
+                Ok(m) => MacroFile { file, item: Some(m), problem: None },
+                Err(e) => MacroFile { file, item: None, problem: Some(e) },
             })
             .collect()
     }
@@ -446,40 +442,10 @@ impl Store {
         out
     }
 
-    /// The file's text, as kept (Export).
-    pub fn read(&self, file: &str) -> Result<String, String> {
-        read_small(&self.file_path(file)?)
-    }
-
-    /// Writes a macro and returns its file. `old`: the file it was read from, kept while the
-    /// name still gives it; renamed otherwise. Another file with the same name is refused.
+    /// Writes a macro and returns its file (`Folder::save`).
     pub fn save(&self, old: Option<&str>, m: &Macro) -> Result<String, String> {
         check_macro(m)?;
-        if let Some(o) = old {
-            self.file_path(o)?;
-        }
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        let files = self.files();
-        if files.iter().any(|f| Some(f.file.as_str()) != old && f.item.as_ref().is_some_and(|x| x.name == m.name)) {
-            return Err(format!("a macro named {:?} exists already", m.name));
-        }
-        let base = slug(&m.name);
-        let file = match old {
-            Some(o) if o == base || o.strip_prefix(&base).and_then(|r| r.strip_prefix('-')).is_some_and(|n| n.parse::<u32>().is_ok()) => o.to_string(),
-            _ => {
-                let taken: HashSet<String> = files.iter().map(|f| f.file.clone()).filter(|f| Some(f.as_str()) != old).collect();
-                unique(&base, &taken)
-            }
-        };
-        let text = format_macro(m);
-        if parse_macro(&text).as_ref() != Ok(m) {
-            return Err("the macro would not read back as written".into());
-        }
-        crate::settings::write_private(&self.file_path(&file)?, &text)?;
-        if let Some(o) = old.filter(|o| *o != file) {
-            remove(&self.file_path(o)?)?;
-        }
-        Ok(file)
+        self.macros.save(old, m, |_| Ok(()))
     }
 
     /// The starter macros already offered on this machine (SKEIN-38): `macros/.starter`, one name
@@ -520,9 +486,7 @@ impl Store {
 
     /// Removes a macro's file; one already gone is fine.
     pub fn delete(&self, file: &str) -> Result<(), String> {
-        let path = self.file_path(file)?;
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        remove(&path)
+        self.macros.delete(file)
     }
 
     /// Writes every alias to `aliases.toml` (none: the file goes).
@@ -530,7 +494,7 @@ impl Store {
         for (i, a) in aliases.iter().enumerate() {
             check_alias(a).map_err(|e| format!("alias {}: {e}", i + 1))?;
         }
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let _w = writing();
         if aliases.is_empty() {
             return remove(&self.aliases_path());
         }
@@ -561,9 +525,9 @@ impl Store {
             true
         }
         let files = self.files();
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let _w = writing();
         for f in files.iter().filter(|f| f.item.as_ref().is_some_and(|m| m.groups.iter().any(|g| g.eq_ignore_ascii_case(old)))) {
-            let path = self.file_path(&f.file)?;
+            let path = self.macros.path(&f.file)?;
             let mut doc: toml_edit::DocumentMut = read_small(&path)?.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
             if change(doc.get_mut("groups"), old, new, keep) {
                 crate::settings::write_private(&path, &doc.to_string())?;
@@ -590,7 +554,7 @@ impl Store {
     /// `macros.toml.bak`. Nothing is written unless the whole file reads. Returns what was done.
     pub fn split_legacy(&self) -> Result<Option<String>, String> {
         let legacy = self.legacy_path();
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let _w = writing();
         let text = match std::fs::read_to_string(&legacy) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -610,13 +574,13 @@ impl Store {
                             continue;
                         };
                         let name = t.get("name").and_then(|v| v.as_str()).unwrap_or("macro").to_string();
-                        let file = unique(&slug(&name), &taken);
+                        let file = unique(&slug(&name, "macro"), &taken);
                         taken.insert(file.clone());
                         let text = match toml::Value::Table(t.clone()).try_into::<Macro>() {
                             Ok(m) => format_macro(&m),
                             Err(_) => toml::to_string(&t).map_err(|e| e.to_string())?,
                         };
-                        writes.push((self.file_path(&file)?, text));
+                        writes.push((self.macros.path(&file)?, text));
                     }
                 }
                 ("alias", toml::Value::Array(items)) => aliases.extend(items),
@@ -746,59 +710,6 @@ pub fn format_macro(m: &Macro) -> String {
     doc.to_string()
 }
 
-/// A file name the store made or accepts: no folder, nothing hidden, so it can never name a path
-/// outside `macros/`.
-pub fn valid_file(file: &str) -> bool {
-    !file.is_empty()
-        && file.len() <= 128
-        && !file.starts_with('.')
-        && !file.chars().any(|c| matches!(c, '/' | '\\' | '\0' | ':'))
-}
-
-/// A file name from a macro's name: lower-case letters and digits, `-` for the rest.
-pub fn slug(name: &str) -> String {
-    slug_or(name, "macro")
-}
-
-/// [`slug`], or `none` when nothing is left of the name.
-pub(crate) fn slug_or(name: &str, none: &str) -> String {
-    let mut out = String::new();
-    for c in name.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let out = out.trim_matches('-');
-    let out: String = out.chars().take(48).collect();
-    let out = out.trim_end_matches('-');
-    if out.is_empty() { none.to_string() } else { out.to_string() }
-}
-
-/// `base`, or `base-2`, `base-3`… when taken.
-pub(crate) fn unique(base: &str, taken: &HashSet<String>) -> String {
-    (1..)
-        .map(|n| if n == 1 { base.to_string() } else { format!("{base}-{n}") })
-        .find(|f| !taken.contains(f))
-        .expect("a free name")
-}
-
-pub(crate) fn read_small(path: &Path) -> Result<String, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    if meta.len() > MAX_FILE_BYTES {
-        return Err("too large to be a macro or a query".into());
-    }
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
-}
-
-pub(crate) fn remove(path: &Path) -> Result<(), String> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-        _ => Ok(()),
-    }
-}
-
 // ---------- Starter macros (SKEIN-35) ----------
 
 /// Skein's starter macros, for every system: Docker, compose, disk, git, and for ssh sessions
@@ -820,6 +731,7 @@ pub fn starter() -> Vec<Macro> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::valid_file;
 
     const SAMPLE: &str = r#"
 [[macro]]
@@ -860,6 +772,16 @@ name = "ll"
 expansion = "ls -l"
 hosts = ["prod-db-1"]
 "#;
+
+    #[test]
+    fn an_ask_may_have_a_default() {
+        for ok in ["{{ask:a}}", "{{ask:Path:`C:\\r`}}\\r", "{{ask:Doc:`{\"a\":{\"b\":1}}`}} {{host}}", "{{ask:a:``}}", "{{ask:From 10:30}}"] {
+            assert!(check_placeholders(ok).is_ok(), "{ok}");
+        }
+        for no in ["{{ask::`x`}}", "{{ask: :`x`}}", "{{ask:a:`x`}", "{{ask:a:`x`}} {{nothing}}"] {
+            assert!(check_placeholders(no).is_err(), "{no}");
+        }
+    }
 
     #[test]
     fn design_example_parses() {
@@ -1063,10 +985,10 @@ expansion = "a\nb"
 
     #[test]
     fn file_names_come_from_the_name_and_never_name_a_path() {
-        assert_eq!(slug("pg-activity"), "pg-activity");
-        assert_eq!(slug("Restart  nginx (prod)!"), "restart-nginx-prod");
-        assert_eq!(slug("日本"), "macro");
-        assert_eq!(slug(&"a".repeat(80)).len(), 48);
+        assert_eq!(slug("pg-activity", "macro"), "pg-activity");
+        assert_eq!(slug("Restart  nginx (prod)!", "macro"), "restart-nginx-prod");
+        assert_eq!(slug("日本", "macro"), "macro");
+        assert_eq!(slug(&"a".repeat(80), "macro").len(), 48);
         for ok in ["pg-activity", "My Macro", "a"] {
             assert!(valid_file(ok), "{ok}");
         }
@@ -1075,7 +997,7 @@ expansion = "a\nb"
         }
         let (_t, s) = store();
         assert!(s.delete("../hosts").is_err());
-        assert!(s.read("a/b").is_err());
+        assert!(s.folder().text("a/b").is_err());
     }
 
     #[test]
@@ -1125,7 +1047,7 @@ expansion = "a\nb"
         // Saved again under the same name: the same file.
         m.bar = false;
         assert_eq!(s.save(Some(&file), &m).unwrap(), "pg-activity");
-        assert!(!s.read("pg-activity").unwrap().contains("bar"));
+        assert!(!s.folder().text("pg-activity").unwrap().contains("bar"));
         // Renamed: a new file, the old one gone.
         m.name = "PG activity (prod)".into();
         let renamed = s.save(Some(&file), &m).unwrap();

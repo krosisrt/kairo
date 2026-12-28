@@ -32,7 +32,7 @@ to your servers with the `ssh` program of your system. Files and terminals are t
 | [12-remote-files.md](12-remote-files.md) | The files of a host and of FTP servers: look around, upload, download |
 | [13-running-commands.md](13-running-commands.md) | Commands in a note, and the `kairo` command |
 | [14-macros-and-aliases.md](14-macros-and-aliases.md) | Lines you send often, under a name or a key; secrets in them |
-| [15-databases.md](15-databases.md) | SQLite and PostgreSQL: reading, changing, saved queries |
+| [15-databases.md](15-databases.md) | SQLite and PostgreSQL: reading, changing, saved queries, how tables point to each other |
 | [16-session-logs.md](16-session-logs.md) | What is kept of a session, reading it, playing it again |
 | [17-make-it-yours.md](17-make-it-yours.md) | Themes, fonts, shortcuts, file types |
 | [18-coming-from-skein.md](18-coming-from-skein.md) | Bring things over from Skein, and what has another place or key |

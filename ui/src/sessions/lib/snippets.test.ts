@@ -3,10 +3,8 @@ import type { AliasData, MacroData } from './macroEdit';
 import {
   aliasLibrary,
   aliasTypeText,
-  library,
   newAliasProblem,
   preview,
-  search,
   searchAliases,
   sendsSecret,
   typeRefusal,
@@ -25,30 +23,6 @@ const FILES = [
 ];
 
 describe('snippets', () => {
-  it("puts the tab's macros first, each group by name, and skips a file it could not read", () => {
-    const lib = library(FILES, ['tail', 'disk']);
-    expect(lib.map((s) => [s.macro.name, s.here])).toEqual([
-      ['disk', true],
-      ['tail', true],
-      ['pg-activity', false],
-      ['sudo', false],
-    ]);
-    expect(lib.find((s) => s.macro.name === 'pg-activity')?.where).toBe('db-*');
-    expect(lib[0].where).toBe('everywhere');
-  });
-
-  it('searches name, description, keys and what it sends; this tab first', () => {
-    const lib = library(FILES, ['tail', 'disk']);
-    expect(search(lib, '').length).toBe(4);
-    expect(search(lib, 'app log').map((s) => s.macro.name)).toEqual(['tail']);
-    expect(search(lib, 'df').map((s) => s.macro.name)).toEqual(['disk']);
-    expect(search(lib, 'ctrl+alt').map((s) => s.macro.name)).toEqual(['disk']);
-    expect(search(lib, 'psql').map((s) => s.macro.name)).toEqual(['pg-activity']);
-    // A match here comes before a better one elsewhere.
-    const both = library([{ file: 'a', macro: m('ls') }, { file: 'b', macro: m('lsblk') }], ['lsblk']);
-    expect(search(both, 'ls').map((s) => s.macro.name)).toEqual(['lsblk', 'ls']);
-  });
-
   it('shows the first thing a macro sends, without its Enter', () => {
     expect(preview(FILES[0].macro!)).toBe('tail -f /var/log/app.log');
     expect(preview(m('x', { steps: [{ sleep: 1 }, { send: 'a\tb\r' }] }))).toBe('a\\tb');

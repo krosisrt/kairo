@@ -2,7 +2,7 @@
 title: "Coming from Skein"
 description: "Bring over your hosts, macros and passwords, and find what has another place or key"
 order: 18
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: skein.overview -->
@@ -60,7 +60,7 @@ macOS asks for each password separately, because it belongs to another app. Type
 | The number of sessions in the title bar | Click in the empty search field: it lists the open sessions |
 | Layouts and themes among the commands | Layouts are behind the arrow of the split button, themes in **Settings** |
 | **Open Logs in Kairo** | The text of a session opens in a tab of the same window |
-| The settings of the app | **Terminal**, **Connections**, **Macros** and **Secrets** in **Settings** |
+| The settings of the app | **Terminal**, **Connections**, **Library** and **Secrets** in **Settings** |
 
 The commands `skein list` and `skein run` are `kairo list` and `kairo run`. The Linux package also gives the old names, so that programs
 which call them go on working.

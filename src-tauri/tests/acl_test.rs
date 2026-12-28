@@ -73,8 +73,9 @@ const SETTINGS_SHARE: &[&str] = &[
     "macro_import",
     "macro_export",
     "aliases_save",
-    // Their keys only matter to Settings › Shortcuts.
     "queries_list",
+    "query_save",
+    "query_delete",
     "rules_list",
     "rules_save",
     "appearance_settings",

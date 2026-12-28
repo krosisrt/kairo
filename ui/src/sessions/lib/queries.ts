@@ -2,10 +2,9 @@
  * Saved queries (SKEIN-68, docs/postgres/PROPOSAL.md §7, §10): the parts without a screen. The
  * files are the core's (`src/queries.rs`).
  *
- * **Loading a query never runs it.** Which of the two a gesture does is decided in one place,
+ * **Loading a query never runs it**, and it runs by itself only when it says so. Which of the two a gesture does is decided in one place,
  * `action`, and what each does in another, `useQuery`: both are tested for every way in.
  */
-import { rank } from '$lib/fuzzy';
 import type { Host } from './hosts.svelte';
 import { matchKeys, parseKeys } from './macros';
 import type { Platform } from './platform';
@@ -19,10 +18,14 @@ export const ENGINES: Record<Engine, string> = { postgres: 'PostgreSQL', sqlite:
 /** A query, as the core's `queries::Query`. */
 export interface Query {
   name: string;
+  description?: string | null;
+  /** A Lucide icon's name and its colour, as a macro's. */
+  icon?: string | null;
+  color?: string | null;
   word?: string | null;
   keys?: string | null;
   bar: boolean;
-  /** Its shortcut and its button on the bar run it instead of loading it. */
+  /** Choosing it runs it instead of loading it. */
   run: boolean;
   engine?: Engine | null;
   hosts?: string[];
@@ -49,14 +52,17 @@ export const isSaved = (f: QueryFile): f is Saved => f.query !== null;
 // ----- Loading or running -----
 
 /** Every way a saved query is chosen. */
-export const WAYS = ['click', 'enter', 'new-tab', 'palette', 'word', 'bar', 'shortcut', 'play', 'mod-enter', 'palette-mod-enter'] as const;
+export const WAYS = ['click', 'enter', 'new-tab', 'palette', 'word', 'bar', 'shortcut', 'insert', 'play', 'mod-enter', 'palette-mod-enter'] as const;
 export type Way = (typeof WAYS)[number];
 
-/** What choosing a query does. Only its play button and ⌘Enter run it; its shortcut and its button
- *  on the bar do when the query says so (`run`). Everything else loads. */
+/** The ways that follow the query's own setting (`run`); the word typed in the editor and a new tab load. */
+const CHOICES: readonly Way[] = ['click', 'enter', 'palette', 'bar', 'shortcut'];
+
+/** What choosing a query does. Its play button and ⌘Enter run it, Insert loads it; a choice does what
+ *  the query says (owner, 2026-12-27; until 1.9 only its shortcut and the bar did). */
 export function action(q: Pick<Query, 'run'>, way: Way): 'load' | 'run' {
   if (way === 'play' || way === 'mod-enter' || way === 'palette-mod-enter') return 'run';
-  if ((way === 'shortcut' || way === 'bar') && q.run === true) return 'run';
+  if (CHOICES.includes(way) && q.run === true) return 'run';
   return 'load';
 }
 
@@ -65,15 +71,16 @@ export interface QueryTab {
   dialect(): string | null;
   /** A statement is running. */
   busy(): boolean;
-  /** Puts the query in the editor, as one edit, and has it checked. Runs nothing. */
-  load(q: Saved): void;
+  /** Puts the query in the editor, as one edit, and has it checked. Runs nothing. `reuse`: not again when
+   *  it is there. False when it cannot be put there; the tab has said why. */
+  load(q: Saved, reuse?: boolean): boolean;
   /** Asks for the values; false when the user leaves. */
-  ask(labels: string[]): Promise<boolean>;
+  ask(labels: string[], fallbacks: Record<string, string>): Promise<boolean>;
   /** Waits for a connection that is opening. False when there is none: it opens none again. */
   connected(): Promise<boolean>;
   /** The editor's text. */
   text(): string;
-  /** Runs the text, always reading only. */
+  /** Runs the query `load` put there, always reading only. */
   read(): Promise<void>;
   say(what: string): void;
 }
@@ -85,19 +92,18 @@ export async function useQuery(q: Saved, what: 'load' | 'run', tab: QueryTab): P
     return tab.busy();
   };
   if (busy()) return;
-  if (what !== 'run') return tab.load(q);
+  if (what !== 'run') return void tab.load(q);
   const several = statements(q.query.sql, tab.dialect()).length;
   if (several !== 1) {
-    tab.load(q);
-    if (several) tab.say(`“${q.query.name}” holds ${several} statements, so it was not run. Run each from the editor.`);
+    if (tab.load(q) && several) tab.say(`“${q.query.name}” holds ${several} statements, so it was not run. Run each from the editor.`);
     return;
   }
   const b = bind(q.query.sql, tab.dialect());
   // What is wrong shows where it is.
-  if (b.problem) return tab.load(q);
-  if (b.labels.length && !(await tab.ask(b.labels))) return;
+  if (b.problem) return void tab.load(q);
+  if (b.labels.length && !(await tab.ask(b.labels, b.fallbacks))) return;
   if (busy()) return;
-  tab.load(q);
+  if (!tab.load(q, true)) return;
   const loaded = tab.text();
   if (!(await tab.connected())) return tab.say(`“${q.query.name}” was not run: there is no connection. It is in the editor.`);
   // Changed, or run by hand, while it connected: that is the user's now.
@@ -112,38 +118,6 @@ export function whereOf(q: Query): string {
   const names = [...(q.hosts ?? []), ...(q.groups ?? [])];
   if (names.length) return names.join(', ');
   return q.engine ? `Any ${ENGINES[q.engine]}` : 'Every database';
-}
-
-export interface Section {
-  title: string;
-  items: Saved[];
-}
-
-const FIT: Fit[] = ['host', 'group', 'everywhere'];
-
-/** The list's sections: what applies to `host` (null: no database is in front), the closest
- *  first, and what does not. */
-export function sections(files: readonly QueryFile[], host: string | null): { here: Section[]; others: Saved[] } {
-  const all = files.filter(isSaved);
-  const fit = (q: Saved): Fit | null => {
-    if (host !== null) return fitOf(q, host);
-    return q.query.hosts?.length ? 'host' : q.query.groups?.length ? 'group' : 'everywhere';
-  };
-  const here: Section[] = [];
-  for (const one of FIT) {
-    const some = new Map<string, Saved[]>();
-    for (const q of all) if (fit(q) === one) some.set(whereOf(q.query), [...(some.get(whereOf(q.query)) ?? []), q]);
-    for (const [title, items] of [...some].sort(([a], [b]) => a.localeCompare(b))) here.push({ title, items: items.sort((a, b) => a.query.name.localeCompare(b.query.name)) });
-  }
-  return { here, others: all.filter((q) => fit(q) === null).sort((a, b) => a.query.name.localeCompare(b.query.name)) };
-}
-
-/** The queries that match what was typed: name, short word, shortcut, where, and text. */
-export function findQueries(files: readonly QueryFile[], typed: string): QueryFile[] {
-  if (!typed.trim()) return [...files];
-  const hits = new Set(rank(typed, files.filter(isSaved), (f) => [f.query.name, f.query.word ?? '', f.query.keys ?? '', whereOf(f.query)]).map((h) => h.item.file));
-  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  return files.filter((f) => hits.has(f.file) || (f.query && words.every((w) => f.query?.sql.toLowerCase().includes(w))));
 }
 
 /** How a query applies to a database, named by its host or, for a SQLite file opened by itself, by its

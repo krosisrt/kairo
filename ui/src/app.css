@@ -146,3 +146,12 @@ button > svg.lucide-icon:only-child { display: block; margin: auto; }
 :root[data-theme="dark"] .csv-c4 { color: #c586c0; }
 :root[data-theme="dark"] .csv-c5 { color: #569cd6; }
 
+
+/* A text button that is on: filled with the accent, as the kit's Segmented and its icon buttons. The kit
+   gives a pressed .tk-btn no look of its own; this goes when it does (owner, 2026-12-27). */
+:root .tk-btn[aria-pressed="true"],
+:root .tk-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}

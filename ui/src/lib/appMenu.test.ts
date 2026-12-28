@@ -96,7 +96,7 @@ describe('appMenu', () => {
     expect(off).not.toContain('find');
     expect(off).not.toContain('findReplace');
     // Only what needs a terminal is left.
-    expect(entries(true).filter((e) => e.disabled).map((e) => e.id)).toEqual(['hostFiles', 'macroList', 'macroBar', 'broadcast']);
+    expect(entries(true).filter((e) => e.disabled).map((e) => e.id)).toEqual(['hostFiles', 'macroBar', 'broadcast']);
     const there = appMenu({ editor: false, showHidden: false, terminal: true }, () => {}).find((g) => g.id === 'session')?.entries ?? [];
     expect(there.some((e) => e !== 'line' && e.disabled)).toBe(false);
   });

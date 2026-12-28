@@ -121,7 +121,7 @@
     </div>
   {/if}
   <footer>
-    <span>A choice goes into the editor; it does not run. Statements with PASSWORD, or with a login in an address, are not kept.</span>
+    <span>A choice goes into the editor; it does not run. What may hold a password, a token or a key is not kept.</span>
     <button class="tk-btn" disabled={!all?.length} onclick={onclear}>Clear History…</button>
   </footer>
 </div>

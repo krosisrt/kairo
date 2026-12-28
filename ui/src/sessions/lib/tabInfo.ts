@@ -5,6 +5,7 @@
  */
 
 import { unclearPassword, withoutPassword } from './address';
+import { mayHoldSecret } from './secretText';
 
 /** A local shell (or a profile or command), an ssh session, a host's files with no terminal, a
  *  logged session's replay, or a database's query tab. */
@@ -54,18 +55,14 @@ export function readSession(x: unknown, max = MAX_SQL): TabSession | null {
   return null;
 }
 
-/** A text with a password in it is not written to a file, by the rule of the query history
- *  (`may_keep` in skein/src/db/mod.rs): the word, or a login in an address. */
-function mayKeep(text: string): boolean {
-  if (/password/i.test(text)) return false;
-  return !text.split('://').slice(1).some((rest) => {
-    const address = /^[^\s'"]*/.exec(rest)![0];
-    return address.slice(0, Math.max(0, address.lastIndexOf('@'))).includes(':');
-  });
+/** Why a database tab's text is not written with its tab, by the rule of the query history too; null: it is. */
+export function whyNotKept({ sql = '', was = '' }: Partial<TabSession>): 'secret' | 'long' | null {
+  if (sql.length > MAX_SQL) return 'long';
+  return mayHoldSecret(sql) || mayHoldSecret(was) ? 'secret' : null;
 }
 
 export function saveSession(s: TabSession): TabSession | null {
-  return s.kind === 'replay' ? null : { kind: s.kind, target: s.target, title: s.title, ...(s.file ? { file: s.file } : {}), ...(s.kind === 'database' && mayKeep(s.sql ?? '') && mayKeep(s.was ?? '') ? textOf(s, MAX_SQL) : {}) };
+  return s.kind === 'replay' ? null : { kind: s.kind, target: s.target, title: s.title, ...(s.file ? { file: s.file } : {}), ...(s.kind === 'database' && !whyNotKept(s) ? textOf(s, MAX_SQL) : {}) };
 }
 
 /** `base`, or `base (2)`, `base (3)`… when another tab already has the name. */

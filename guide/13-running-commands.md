@@ -2,7 +2,7 @@
 title: "Running commands"
 description: "Run a command from a note, choose where it runs, and use Kairo from other programs"
 order: 13
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: commands.overview -->

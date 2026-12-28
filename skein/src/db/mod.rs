@@ -14,10 +14,11 @@
 pub mod browse;
 pub mod export;
 pub mod held;
+pub mod secrets;
 pub mod postgres;
 pub mod sqlite;
 
-use browse::{Ask, Names, Objects, Page, Schema, Structure};
+use browse::{Ask, Names, Objects, Page, Relations, Schema, Structure};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -255,6 +256,14 @@ impl Database {
         }
     }
 
+    /// How tables point to each other: around the table `name`, or in the whole schema.
+    pub async fn relations(&self, schema: &str, name: Option<&str>) -> Result<Relations, DbError> {
+        match self {
+            Database::Postgres(p) => p.relations(schema, name).await,
+            Database::Sqlite(s) => s.relations(schema, name).await,
+        }
+    }
+
     /// At most `size` rows of a table, reading only.
     pub async fn page(&self, ask: &Ask, size: usize) -> Result<Page, DbError> {
         match self {
@@ -280,18 +289,10 @@ impl Database {
     }
 }
 
-/// Whether the query history may keep a statement (docs/postgres/PROPOSAL.md §4): never one with
-/// PASSWORD in it, in whatever form, nor an address that carries one (`postgresql://user:pw@host`,
-/// as a subscription, `dblink` or `COPY … PROGRAM` takes).
+/// Whether the query history may keep a statement (docs/postgres/PROPOSAL.md §4): never one that may
+/// hold a password, a token or a key ([`secrets`]).
 pub fn may_keep(sql: &str) -> bool {
-    !sql.trim().is_empty() && !sql.to_ascii_uppercase().contains("PASSWORD") && !sql.split("://").skip(1).any(login_in_address)
-}
-
-/// Whether what follows `://` starts with `user:password@`. The password may hold anything but a
-/// space or a quote, so the last `@` before one of those counts.
-fn login_in_address(rest: &str) -> bool {
-    let address = rest.split(|c: char| c.is_whitespace() || c == '\'' || c == '"').next().unwrap_or_default();
-    address.rsplit_once('@').is_some_and(|(login, _)| login.contains(':'))
+    !sql.trim().is_empty() && !secrets::may_hold_secret(sql)
 }
 
 /// A statement's result.
@@ -486,20 +487,6 @@ mod tests {
         assert_eq!((first_word(hidden).as_str(), first_word_flat(hidden).as_str()), ("", "vacuum"));
         assert_eq!(first_word_flat("/*/ a */ -- b\n (select 1)"), "select");
         assert_eq!(first_word_flat("/* never closed é"), "");
-    }
-
-    #[test]
-    fn the_history_never_takes_a_password() {
-        assert!(may_keep("select * from orders"));
-        for no in ["alter role app Password 'x'", "select 1 -- the password", "create user a encrypted PASSWORD $$x$$", "select password_hash from users", "  \n"] {
-            assert!(!may_keep(no), "{no}");
-        }
-        for no in ["create subscription s connection 'postgresql://app:made-up@db1/shop' publication p", "select * from dblink('postgres://a:x/y@h/d', 'select 1')", "select 'http://x.example', 'https://u:t@h'"] {
-            assert!(!may_keep(no), "{no}");
-        }
-        for yes in ["select 'https://example.org:8443/a'", "select 'postgresql://app@db1/shop'", "select * from t where url like 'https://%' and mail = 'a:b@c'"] {
-            assert!(may_keep(yes), "{yes}");
-        }
     }
 
     #[test]

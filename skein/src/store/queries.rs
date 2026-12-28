@@ -1,7 +1,7 @@
 //! The query history of a database host (SKEIN-68, docs/postgres/PROPOSAL.md §4; owner,
 //! 2026-12-24): the statements run, when, how long they took and how many rows came. Never a
-//! result, never why one failed (a server's message can quote data), and never a statement with
-//! PASSWORD in it ([`crate::db::may_keep`]). It goes with its host.
+//! result, never why one failed (a server's message can quote data), and never a statement that may
+//! hold a password, a token or a key ([`crate::db::may_keep`]). It goes with its host.
 //! A SQLite file opened by itself has no host: its statements are kept by its path
 //! (docs/one-app/PLAN.md §9).
 
@@ -104,9 +104,41 @@ impl Store {
                    row_count INTEGER NOT NULL,
                    more INTEGER NOT NULL
                  );
-                 CREATE INDEX IF NOT EXISTS file_query_path ON file_query(path, id);",
+                 CREATE INDEX IF NOT EXISTS file_query_path ON file_query(path, id);
+                 CREATE TABLE IF NOT EXISTS query_rule (rule INTEGER NOT NULL);",
             )
-            .map_err(err)
+            .map_err(err)?;
+        self.forget_secrets()
+    }
+
+    /// Statements kept under an older rule that this one leaves out are deleted, once (owner,
+    /// 2026-12-27), and written over in the file, so nothing of them is left to be read there.
+    fn forget_secrets(&self) -> Result<(), String> {
+        use crate::db::secrets::RULE;
+        let done: i64 = self.db.query_row("SELECT coalesce(max(rule), 0) FROM query_rule", [], |r| r.get(0)).map_err(err)?;
+        if done >= RULE {
+            return Ok(());
+        }
+        let was: i64 = self.db.query_row("PRAGMA secure_delete", [], |r| r.get(0)).map_err(err)?;
+        let _: i64 = self.db.query_row("PRAGMA secure_delete = ON", [], |r| r.get(0)).map_err(err)?;
+        let tx = self.db.unchecked_transaction().map_err(err)?;
+        for table in ["query", "file_query"] {
+            let gone: Vec<i64> = {
+                let mut st = tx.prepare(&format!("SELECT id, sql FROM {table}")).map_err(err)?;
+                let all = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
+                all.filter_map(|r| r.map(|(id, sql)| (!crate::db::may_keep(&sql)).then_some(id)).transpose()).collect::<Result<_, _>>().map_err(err)?
+            };
+            for id in gone {
+                tx.execute(&format!("DELETE FROM {table} WHERE id = ?1"), [id]).map_err(err)?;
+            }
+        }
+        tx.execute("DELETE FROM query_rule", []).map_err(err)?;
+        tx.execute("INSERT INTO query_rule (rule) VALUES (?1)", [RULE]).map_err(err)?;
+        tx.commit().map_err(err)?;
+        // The log beside the file held them too. Another Kairo at work on it empties it later.
+        let _ = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let _: i64 = self.db.query_row(&format!("PRAGMA secure_delete = {was}"), [], |r| r.get(0)).map_err(err)?;
+        Ok(())
     }
 
     /// Notes a statement that ran. The one before it run again takes its place. Returns its
@@ -219,6 +251,37 @@ mod tests {
         assert!(s.record_query(&a, "alter role app password 'x'", 1, Outcome::Failed, 0, false).unwrap().is_none());
         assert!(s.record_query(&a, "  ", 1, Outcome::Done, 0, false).unwrap().is_none());
         assert!(texts(&s, &a).is_empty());
+    }
+
+    #[test]
+    fn what_an_older_rule_kept_goes_once_and_from_the_file_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("skein.db");
+        let made_up = "zq-made-up-for-this-test";
+        let file = Whose::File("/x/a.db".into());
+        let put = |s: &Store| {
+            for (table, column, key) in [("query", "connection_id", s.list().unwrap()[0].id.clone()), ("file_query", "path", "/x/a.db".to_string())] {
+                for sql in ["select 1".to_string(), format!("select * from apps where api_key = '{made_up}'")] {
+                    s.db.execute(&format!("INSERT INTO {table} ({column}, sql, ran_at, elapsed_ms, outcome, row_count, more) VALUES (?1, ?2, '', 1, 'done', 1, 0)"), params![key, sql]).unwrap();
+                }
+            }
+        };
+        let holds = || std::fs::read_dir(dir.path()).unwrap().any(|f| std::fs::read(f.unwrap().path()).unwrap().windows(made_up.len()).any(|w| w == made_up.as_bytes()));
+        let host = {
+            let s = Store::open(&path).unwrap().0;
+            let host = host(&s, "a");
+            put(&s);
+            s.db.execute("DELETE FROM query_rule", []).unwrap();
+            host
+        };
+        assert!(holds());
+        let s = Store::open(&path).unwrap().0;
+        assert_eq!([texts(&s, &host), texts(&s, &file)], [["select 1"], ["select 1"]]);
+        assert!(!holds());
+        // Once: what is there later went through `record_query`.
+        put(&s);
+        drop(s);
+        assert_eq!(texts(&Store::open(&path).unwrap().0, &file).len(), 3);
     }
 
     #[test]

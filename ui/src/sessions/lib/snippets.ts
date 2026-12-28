@@ -1,45 +1,14 @@
 /**
- * The macro list (SKEIN-30, docs/next/snippets.md; "Snippets" until 2026-12-17): the macros as a searchable library beside
- * the terminal, and the aliases (SKEIN-49). The pure parts, tested in snippets.test.ts: the order
- * (this tab's first), the search, what a row shows, what "Type" may type, and a new alias.
+ * What the Library shows and does with a macro (SKEIN-30, docs/next/snippets.md; `library.ts` has the list), and
+ * the aliases in it (SKEIN-49). The pure parts, tested in snippets.test.ts: what a row shows, what
+ * Insert may type, and a new alias.
  */
 import { rank } from '$lib/fuzzy';
 import { aliasProblem, forEdit, whereText, type AliasData, type MacroData } from './macroEdit';
 
-export interface Snippet {
-  macro: MacroData;
-  /** Its file in `macros/` (for Edit). */
-  file: string;
-  /** It applies to the focused tab, so it can run there. */
-  here: boolean;
-  /** Where it applies, in words. */
-  where: string;
-}
-
-/** The macro files as the library: this tab's first, then the others; each group by name.
- *  `here`: the names of the macros that apply to the focused tab (the pane's `macroList`). */
-export function library(files: readonly { file: string; macro: MacroData | null }[], here: readonly string[]): Snippet[] {
-  const on = new Set(here);
-  const out: Snippet[] = [];
-  for (const f of files) {
-    if (!f.macro) continue;
-    const m = f.macro;
-    out.push({ macro: m, file: f.file, here: on.has(m.name), where: whereText(m.groups, m.hosts, m.where ?? '') });
-  }
-  return out.sort((a, b) => Number(b.here) - Number(a.here) || a.macro.name.localeCompare(b.macro.name));
-}
-
-/** All the text a step sends, for the search. */
-function sentText(m: MacroData): string {
+/** All the text it sends, for the search. */
+export function sentText(m: MacroData): string {
   return m.steps.map((s) => ('send' in s ? forEdit(s.send) : '')).join(' ');
-}
-
-/** The library filtered by a query over name, description, keys and what it sends; the best
- *  matches first within each group (this tab's, then the others). An empty query keeps the order. */
-export function search(items: readonly Snippet[], query: string): Snippet[] {
-  if (!query.trim()) return [...items];
-  const hits = rank(query, [...items], (s) => [s.macro.name, s.macro.description ?? '', s.macro.keys ?? '', sentText(s.macro)]);
-  return hits.sort((a, b) => Number(b.item.here) - Number(a.item.here) || b.match.score - a.match.score).map((h) => h.item);
 }
 
 /** What a row shows under its name: the first thing it sends, as the editor shows it. */
@@ -52,7 +21,7 @@ export function sendsSecret(m: MacroData): boolean {
   return m.steps.some((s) => 'send' in s && /\{\{\s*secret:/.test(s.send));
 }
 
-/** Why "Type" (⌥-click) cannot type this macro, or null when it can: only a macro of `send`
+/** Why Insert (⌥-click) cannot type this macro, or null when it can: only a macro of `send`
  *  steps, and never one that sends a secret (it would be typed where it can be seen). */
 export function typeRefusal(m: MacroData): string | null {
   if (m.steps.some((s) => !('send' in s))) return `${m.name} waits or pauses between its steps: run it instead.`;

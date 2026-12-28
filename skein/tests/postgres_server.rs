@@ -274,6 +274,21 @@ async fn structure(c: &Postgres, server: &str) {
     assert_eq!(events.partitions[0].definition, "FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')");
     assert!(c.structure("sales", "large").await.unwrap().query.unwrap().contains("JOIN sales.region"));
     assert!(c.structure("sales", "gone").await.unwrap_err().to_string().contains("sales.gone"));
+
+    // Relations: the schema's, then around one table.
+    let r = c.relations("sales", None).await.unwrap();
+    assert_eq!(r.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Order Lines", "region"], "{server}");
+    assert_eq!((r.found, r.alone), (2, 2), "{server}: events and log");
+    let l = &r.links[0];
+    assert_eq!((r.links.len(), l.from, l.to, l.unique, l.optional), (1, 0, 1, false, false), "{server}");
+    assert_eq!((l.from_columns.join(","), l.to_columns.join(",")), ("region_id".into(), "id".into()), "{server}");
+    let marks: Vec<_> = r.tables[0].columns.iter().take(3).map(|c| (c.name.as_str(), c.key, c.foreign)).collect();
+    assert_eq!(marks, [("region_id", true, true), ("id", true, false), ("Note", false, false)], "{server}");
+    let r = c.relations("sales", Some("region")).await.unwrap();
+    assert_eq!((r.tables[0].name.as_str(), r.tables.len(), r.links.len(), r.alone), ("region", 2, 1, 0), "{server}");
+    assert!(c.relations("sales", Some("log")).await.unwrap().tables.is_empty(), "{server}");
+    assert!(c.relations("sales", Some("gone")).await.unwrap_err().to_string().contains("sales.gone"), "{server}");
+    assert_eq!(c.relations("nope", None).await.unwrap(), Default::default(), "{server}");
 }
 
 async fn pages(c: &Postgres, server: &str) {
@@ -667,6 +682,8 @@ async fn thousands_of_tables() {
     assert_eq!(timed!("names alone", c.names(None, "ord")).unwrap().items.len(), 1);
     assert_eq!(timed!("a table's columns", c.columns_of("many.table_05000")).unwrap().items.len(), 3);
     assert_eq!(timed!("a table's structure", c.structure("many", "table_05000")).indexes.len(), 1);
+    assert_eq!(timed!("a schema's relations", c.relations("many", None)).alone, 10_000);
+    assert!(timed!("a table's relations", c.relations("many", Some("table_05000"))).tables.is_empty());
     let ask = Ask { schema: "many".into(), name: "table_05000".into(), ..Ask::default() };
     assert_eq!(timed!("a table's rows", c.page(&ask, 500)).key, ["id"]);
     assert!(slow.is_empty(), "too slow: {slow:?}");

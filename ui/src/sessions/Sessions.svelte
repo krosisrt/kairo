@@ -27,6 +27,7 @@
   import { openTabMenu } from '$lib/tabMenu';
   import { type HandedTab, openSettingsWindow } from '$lib/tauri';
   import type { AppSettings } from '$lib/settings';
+  import { DEFAULT_DIAGRAM_LOOKS } from '$lib/diagramLooks';
   import FolderInfo from '$sessions/FolderInfo.svelte';
   import HostInfo from '$sessions/HostInfo.svelte';
   import { duration, noticeText, type Notice } from '$sessions/notices';
@@ -38,7 +39,6 @@
   import LogsPanel from '$sessions/LogsPanel.svelte';
   import ReplayTab from '$sessions/ReplayTab.svelte';
   import DatabaseTab from '$sessions/DatabaseTab.svelte';
-  import QueryPanel from '$sessions/QueryPanel.svelte';
   import QueryPick from '$sessions/QueryPick.svelte';
   import QuerySave from '$sessions/QuerySave.svelte';
   import QueryValues from '$sessions/QueryValues.svelte';
@@ -46,9 +46,10 @@
   import { queries, watchQueries } from '$sessions/queries.svelte';
   import { aboutText } from '$sessions/databases';
   import { clock, dayLabel, hostFolder, type LogSession } from '$sessions/logs';
-  import MacroPanel from '$sessions/MacroPanel.svelte';
+  import LibraryPanel from '$sessions/LibraryPanel.svelte';
+  import type { Entry } from '$sessions/library';
   import { requestMacroOpen } from '$sessions/macroOpen';
-  import type { Snippet } from '$sessions/snippets';
+  import type { MacroData } from '$sessions/macroEdit';
   import { hasControls, inSight } from '$lib/controls';
   import { shellQuote } from '$sessions/files';
   import { DEBUG_LEVELS } from '$sessions/debuglog';
@@ -101,6 +102,7 @@
     void hosts.load().then(colourTabs);
     void hosts.watch();
     void watchQueries();
+    void watchRenamed();
     // The at-start tunnels (SKEIN-29) once this window can ask for their logins.
     void watchPrompts().then(() => tunnels.launch());
     void watchMacroTest();
@@ -348,18 +350,17 @@
     if (t) t.notify = t.notify ? undefined : true;
   }
 
-  // ----- Beside the terminals, on the right: the Files panel (SKEIN-24), the macro list
-  // (SKEIN-30, once "Snippets") or the session logs (SKEIN-53), one at a time. Files and Logs
-  // open from the toolbar, the list from the button at the right of a pane's macro bar; each
-  // from a shortcut and the palette (owner, 2026-12-17: no switch in the panel's header, no
-  // second toolbar button for macros) -----
+  // ----- Beside the terminals, on the right: the Files panel (SKEIN-24), the Library
+  // (macros, queries and aliases; docs/commands/PROPOSAL.md) or the session logs (SKEIN-53), one at a
+  // time. Files and Logs open from the toolbar, the Library from the button on a pane's macro bar or a
+  // database tab's toolbar; each from a shortcut and the palette (owner, 2026-12-17: no switch in the
+  // panel's header, no second toolbar button for macros) -----
   const SIDE_PANEL = 'skein.sidePanel';
+  /** 'macros' and 'queries' are both the Library: which of them it was opened for. */
   type SidePanel = 'files' | 'macros' | 'logs' | 'queries';
   let sidePanel = $state<SidePanel | null>(readSidePanel());
   const filesOpen = $derived(sidePanel === 'files');
-  const macrosOpen = $derived(sidePanel === 'macros');
   const logsOpen = $derived(sidePanel === 'logs');
-  const queriesOpen = $derived(sidePanel === 'queries');
   function readSidePanel(): SidePanel | null {
     try {
       const v = localStorage.getItem(SIDE_PANEL);
@@ -383,14 +384,12 @@
   function toggleFiles(open: boolean) {
     showSide(open ? 'files' : sidePanel === 'files' ? null : sidePanel);
   }
-  function toggleMacroList(open: boolean) {
-    showSide(open ? 'macros' : sidePanel === 'macros' ? null : sidePanel);
+  function toggleLibrary(open: boolean) {
+    showSide(open ? (panelTab && database === null ? 'macros' : 'queries') : isLibrary(sidePanel) ? null : sidePanel);
   }
+  const isLibrary = (p: SidePanel | null) => p === 'macros' || p === 'queries';
   function toggleLogs(open: boolean) {
     showSide(open ? 'logs' : sidePanel === 'logs' ? null : sidePanel);
-  }
-  function toggleQueries(open: boolean) {
-    showSide(open ? 'queries' : sidePanel === 'queries' ? null : sidePanel);
   }
   /** The host folder the Logs panel starts on: the focused tab's log's, else its host's. */
   const logsHost = $derived.by(() => {
@@ -412,11 +411,11 @@
     const day = dayLabel(s.started, Date.now());
     tabs.open('replay', s.host, `${s.tab} · ${day === 'Today' ? '' : `${day} `}${clock(s.started)}`, hosts.find(s.host)?.tabColor ?? null, {}, { host: s.host, stem: s.stem });
   }
-  /** The list button on a pane's macro bar: the list is the focused tab's, so a press in another
-   *  pane focuses that one (the list follows it) rather than closing the list. */
-  function macroListFrom(key: number) {
-    if (macrosOpen && tabs.current?.key !== key) tabs.focusTab(key);
-    else toggleMacroList(!macrosOpen);
+  /** The Library's button in a pane: the list is the focused tab's, so a press in another pane focuses
+   *  that one (the list follows it) rather than closing it. */
+  function libraryFrom(key: number) {
+    if (libraryOpen && tabs.current?.key !== key) tabs.focusTab(key);
+    else toggleLibrary(!libraryOpen);
   }
   /** The terminal the panels at the right (files, macros) are about: the one in front or, while a
    *  document or another tab is, the last one that was, so a panel stays as it is beside a note. */
@@ -426,29 +425,33 @@
   });
   const terminals = $derived(tabs.tabs.filter((t) => hasSession(t.kind)));
   const panelTab = $derived(hasSession(tabs.current?.kind) ? tabs.current : (terminals.find((t) => t.key === lastTerminal) ?? terminals.at(-1)));
+  /** The database in front. */
+  const database = $derived(tabs.current?.kind === 'database' ? (tabs.current.file ?? tabs.current.target ?? null) : null);
+  /** The Library, unless it was opened for a terminal and there is none left. */
+  const libraryOpen = $derived(sidePanel === 'queries' || (sidePanel === 'macros' && (!!panelTab || database !== null)));
   /** That terminal, brought to the front: what is run or typed from a panel is seen there. */
   function paneOfPanel(): TerminalPane | undefined {
     if (panelTab && tabs.current?.key !== panelTab.key) tabs.focusTab(panelTab.key);
     return panelTab ? panes[panelTab.key] : undefined;
   }
-  /** A click in the macro list: as ⌘K runs a macro (every broadcast tab that has it). */
-  function runSnippet(name: string) {
+  /** A click on a macro in the Library: as ⌘K runs a macro (every broadcast tab that has it). */
+  function runFromLibrary(name: string) {
     const pane = paneOfPanel();
     if (!runMacroEverywhere(name)) pane?.runMacroNamed(name);
     focusTerminal();
   }
-  async function typeSnippet(s: Snippet): Promise<string | null> {
+  async function typeFromLibrary(m: MacroData): Promise<string | null> {
     const pane = paneOfPanel();
     if (!pane) return 'There is no tab to type into.';
-    return pane.typeMacro(s.macro);
+    return pane.typeMacro(m);
   }
-  /** A click on an alias in the macro list (SKEIN-49): its text typed into the focused tab. */
+  /** A click on an alias in the Library (SKEIN-49): its text typed into the focused tab. */
   function typeAliasText(text: string): string | null {
     const pane = paneOfPanel();
     if (!pane) return 'There is no tab to type into.';
     return pane.typeText(text);
   }
-  /** Settings › Macros on a macro, or on a new draft (Save Selection as Macro, a recording). */
+  /** Settings › Library on a macro or a query, or on a new draft (Save Selection as Macro, a recording). */
   function editMacro(req: Parameters<typeof requestMacroOpen>[0]) {
     void requestMacroOpen(req).catch((e) => console.error('open the macro failed:', e));
   }
@@ -534,11 +537,17 @@
   // ---------------------------------------------------------------------------
   type Given = { text: string; none: boolean };
   let queryPick = $state<{ q: Saved; way: Way } | null>(null);
-  let queryValues = $state.raw<{ name: string; database: string; labels: string[]; last: Record<string, Given>; resolve: (v: Record<string, Given> | null) => void } | null>(null);
-  let querySave = $state.raw<{ old: Saved | null; sql: string; host: Host | null; resolve: (file: string | null) => void } | null>(null);
+  let queryValues = $state.raw<{ name: string; database: string; labels: string[]; fallbacks: Record<string, string>; last: Record<string, Given>; resolve: (v: Record<string, Given> | null) => void } | null>(null);
+  let querySave = $state.raw<{ sql: string; host: Host | null; resolve: (file: string | null) => void } | null>(null);
   const queryDialog = $derived(!!queryPick || !!queryValues || !!querySave);
-  /** The database in front. */
-  const database = $derived(tabs.current?.kind === 'database' ? (tabs.current.file ?? tabs.current.target ?? null) : null);
+
+  /** The Library goes with the last database tab (owner, 2026-12-27), when it was opened for one. */
+  const databaseTabs = $derived(tabs.tabs.filter((t) => t.kind === 'database').length);
+  let hadDatabases = false;
+  $effect(() => {
+    if (hadDatabases && !databaseTabs) untrack(() => sidePanel === 'queries' && showSide(null));
+    hadDatabases = databaseTabs > 0;
+  });
 
   /** Sends a query to the tab in front when it applies there, else opens a tab for it: on its
    *  only database, or the one chosen. */
@@ -561,13 +570,14 @@
     await tick();
     await databases[t.key]?.take(q, way);
   }
-  function askValues(name: string, database: string, labels: string[], last: Record<string, Given>) {
+  function askValues(name: string, database: string, labels: string[], fallbacks: Record<string, string>, last: Record<string, Given>) {
     return new Promise<Record<string, Given> | null>((done) => {
       queryValues?.resolve(null);
       queryValues = {
         name,
         database,
         labels,
+        fallbacks,
         last,
         resolve(v) {
           queryValues = null;
@@ -577,26 +587,31 @@
       };
     });
   }
-  function saveQuery(old: Saved | null, sql: string, host: string | null) {
+  function saveQuery(sql: string, host: string | null) {
     return new Promise<string | null>((done) => {
       querySave?.resolve(null);
       querySave = {
-        old,
         sql,
         host: (host && hosts.find(host)) || null,
         resolve(file) {
           querySave = null;
-          // Its tabs follow the file, which has the name's.
-          if (old && file && file !== old.file) for (const d of Object.values(databases)) d?.renamed(old.file, file, old.query.sql);
           done(file);
           void tick().then(focusTerminal);
         },
       };
     });
   }
-  async function deleteQuery(q: Saved) {
-    if (!(await confirmAction(`Delete the query “${q.query.name}”?`, `Its file queries/${q.file}.sql is deleted. Text already in an editor stays there.`, 'Delete'))) return;
-    await invoke('query_delete', { file: q.file }).catch((e) => say(`Not deleted: ${e}`));
+  /** A query was given another name: its file is the name's, and the tabs that hold it follow. */
+  async function watchRenamed() {
+    const { listen } = await import('@tauri-apps/api/event');
+    await listen<{ from: string; to: string }>('query-renamed', ({ payload }) => {
+      for (const d of Object.values(databases)) d?.renamed(payload.from, payload.to);
+    });
+  }
+  async function deleteEntry(e: Entry) {
+    const after = e.kind === 'query' ? `Its file queries/${e.file}.sql is deleted. Text already in an editor stays there.` : `Its file macros/${e.file}.toml is deleted.`;
+    if (!(await confirmAction(`Delete the ${e.kind} “${e.name}”?`, after, 'Delete'))) return;
+    await invoke(e.kind === 'query' ? 'query_delete' : 'macro_delete', { file: e.file }).catch((err) => say(`Not deleted: ${err}`));
   }
   /** The list's +: a tab to write in, on the database in front or the only one. */
   function newQuery() {
@@ -688,7 +703,6 @@
       return { id: `tunnel:${t.host}:${t.name}`, label: `${on ? 'Stop' : 'Start'} tunnel: ${t.name} on ${t.host}`, run: () => tunnelRun(t, !on) };
     }),
     ...(tabs.current ? [{ id: 'record', label: 'Record macro in this tab', run: () => tabs.current && panes[tabs.current.key]?.startRecording() }] : []),
-    ...(database || hosts.list.hosts.some((h) => isDatabase(h.kind)) ? [{ id: 'queries', label: queriesOpen ? 'Hide saved queries' : 'Show saved queries', run: () => toggleQueries(!queriesOpen) }] : []),
     ...queries.files
       .filter(isSaved)
       .filter((q) => (database ? applies(q, database) : q.databases.length > 0))
@@ -1233,7 +1247,7 @@
     try {
       const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
       const here = getCurrentWebviewWindow();
-      // Settings › Macros' Run on the current tab (SKEIN-13): sent to this window only.
+      // Settings › Library's Run on the current tab (SKEIN-13): sent to this window only.
       await here.listen<Macro>('macro-test', ({ payload }) => {
         const t = tabs.current;
         const pane = t ? panes[t.key] : undefined;
@@ -1454,7 +1468,7 @@
         toggleFiles(!filesOpen);
         return true;
       case 'macroList':
-        toggleMacroList(!macrosOpen);
+        toggleLibrary(!libraryOpen);
         return true;
       case 'sessionLogs':
         toggleLogs(!logsOpen);
@@ -1588,32 +1602,24 @@
       oncd={cdHere}
       copy={(text) => void clipboardWrite(text)}
     />
-  {:else if macrosOpen && panelTab}
-    <MacroPanel
+  {:else if libraryOpen}
+    <LibraryPanel
+      {database}
       here={currentMacros.map((m) => m.name)}
       hereAliases={currentAliases}
-      aliasHost={panes[panelTab.key]?.aliasHost() ?? null}
-      tabLabel={panelTab.kind === 'ssh' ? (panelTab.target ?? panelTab.title) : 'Local shell'}
-      {os}
-      {mod}
-      onrun={runSnippet}
-      ontype={typeSnippet}
-      ontypetext={typeAliasText}
-      onedit={(file) => editMacro({ file })}
-      oneditaliases={() => editMacro({ aliases: true })}
-      onnew={() => openSettings('macros')}
-      onclose={() => toggleMacroList(false)}
-    />
-  {:else if queriesOpen}
-    <QueryPanel
-      host={database}
+      aliasHost={(panelTab && panes[panelTab.key]?.aliasHost()) ?? null}
+      terminal={!panelTab ? null : panelTab.kind === 'ssh' ? (panelTab.target ?? panelTab.title) : 'Local shell'}
       {os}
       mod={plain}
-      onuse={chooseQuery}
-      onedit={(q) => void saveQuery(q, q.query.sql, database)}
-      ondelete={(q) => void deleteQuery(q)}
-      onnew={newQuery}
-      onclose={() => toggleQueries(false)}
+      onrun={runFromLibrary}
+      oninsert={typeFromLibrary}
+      onquery={chooseQuery}
+      ontypetext={typeAliasText}
+      onedit={(e) => editMacro(e.kind === 'query' ? { query: e.file } : { file: e.file })}
+      ondelete={(e) => void deleteEntry(e)}
+      oneditaliases={() => editMacro({ aliases: true })}
+      onnew={(kind) => (kind === 'query' ? newQuery() : openSettings('macros'))}
+      onclose={() => toggleLibrary(false)}
     />
   {:else if logsOpen}
     <LogsPanel host={logsHost} {os} onreplay={openReplay} onclose={() => toggleLogs(false)} />
@@ -1674,14 +1680,12 @@
           mod={plain}
           copy={(text) => void clipboardWrite(text)}
           onfocused={() => focused(tab.key)}
-          listOpen={queriesOpen && tabs.current?.key === tab.key}
-          onlist={() => {
-            if (queriesOpen && tabs.current?.key !== tab.key) tabs.focusTab(tab.key);
-            else toggleQueries(!queriesOpen);
-          }}
+          listOpen={libraryOpen && tabs.current?.key === tab.key}
+          onlist={() => libraryFrom(tab.key)}
           onquery={(q, way) => (way === 'new-tab' ? void queryTab(q, way, tab.file ?? tab.target ?? '') : void databases[tab.key]?.take(q, way))}
-          onsaveas={(sql, host) => saveQuery(null, sql, host)}
+          onsaveas={saveQuery}
           askvalues={askValues}
+          looks={settings.diagramLooks ?? DEFAULT_DIAGRAM_LOOKS}
           onnotone={() => layout.showAsFile(tab.id)}
           bind:this={databases[tab.key]}
         />
@@ -1715,8 +1719,8 @@
         {confirmPaste}
         {ask}
         showBar={macroBar}
-        listOpen={macrosOpen && tabs.current?.key === tab.key}
-        onlist={() => macroListFrom(tab.key)}
+        listOpen={libraryOpen && tabs.current?.key === tab.key}
+        onlist={() => libraryFrom(tab.key)}
         onbroadcast={(data) => broadcastFrom(tab.key, data)}
         onrunmacro={runMacroEverywhere}
         onnotify={(n) => void osNotify(tab, n)}
@@ -1738,6 +1742,7 @@
             who={tab.kind === 'ssh' ? `${hosts.find(tab.target ?? '')?.kind === 'mosh' ? 'mosh' : 'ssh'} ${tab.target}` : (tab.target ?? 'local shell')}
             label={stateLabel[tab.state]}
             filesText={filesText(tab)}
+            lock={tab.db?.state === 'open' ? (tab.db.unlocked ? { text: 'Can change data', warn: true } : { text: 'Read-only', warn: false }) : null}
             right={tab.db?.about ? { text: aboutText(tab.db.about), title: tab.db.about.protection.detail, warn: tab.db.about.protection.warn } : null}
             onmenu={showBarMenu}
             onfiles={() => void showFolder()}
@@ -1880,7 +1885,7 @@
           <h2 id="question-title">{question.title}</h2>
           <p>{question.text}</p>
           {#if question.input}
-            <input class="question-input" bind:value={question.value} bind:this={questionFocus} spellcheck="false" />
+            <input class="question-input" bind:value={question.value} bind:this={questionFocus} spellcheck="false" placeholder={question.fallback} />
           {/if}
           <div class="modal-buttons tk-dialog-actions">
             <button class="tk-btn tk-dialog" type="button" onclick={() => answer(false)}>Cancel</button>
@@ -2004,10 +2009,10 @@
   />
 {/if}
 {#if queryValues}
-  <QueryValues name={queryValues.name} database={queryValues.database} labels={queryValues.labels} last={queryValues.last} onanswer={queryValues.resolve} />
+  <QueryValues name={queryValues.name} database={queryValues.database} labels={queryValues.labels} fallbacks={queryValues.fallbacks} last={queryValues.last} onanswer={queryValues.resolve} />
 {/if}
 {#if querySave}
-  <QuerySave old={querySave.old} sql={querySave.sql} host={querySave.host} engines={queryEngines} {os} onclose={querySave.resolve} />
+  <QuerySave sql={querySave.sql} host={querySave.host} engines={queryEngines} {os} onclose={querySave.resolve} />
 {/if}
 
 <style>

@@ -227,6 +227,20 @@
   white-space: pre-wrap;
 }
 
+/* ---------- A database's relations (RelationsView.svelte) ---------- */
+:root .relations-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  background: var(--diagram-card, #ffffff);
+}
+/* An auto margin centres it, and unlike `center` leaves its start in reach when it is larger. */
+:root .relations-svg { flex: none; box-sizing: content-box; width: var(--drawn); margin: auto; padding: 16px; }
+:root .relations-svg > svg { display: block; width: 100%; height: auto; max-width: none !important; }
+:root .relations-svg g.entity { cursor: pointer; }
+
 /* ---------- PlantUML diagram view ---------- */
 :root .puml-view {
   flex: 1;

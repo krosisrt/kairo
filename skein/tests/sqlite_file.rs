@@ -304,6 +304,19 @@ async fn browsing_and_structure() {
     assert_eq!(c.structure("main", "notes").await.unwrap().columns.len(), 1);
     assert!(c.structure("main", "gone").await.is_err());
 
+    // Relations: a key without the other's columns means its primary key.
+    let r = c.relations("main", None).await.unwrap();
+    let tables: Vec<_> = r.tables.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!((tables, r.found, r.alone), (vec!["Order Lines", "customers", "points_two", "pairs"], 4, 0));
+    let links: Vec<_> = r.links.iter().map(|l| (l.from, l.to, l.from_columns.join(","), l.to_columns.join(","), l.unique, l.optional)).collect();
+    assert_eq!(links, [(0, 1, "customer".into(), "id".into(), false, true), (2, 3, "x,y".into(), "k,n".into(), false, true)]);
+    let marks: Vec<_> = r.tables[0].columns.iter().map(|c| (c.name.as_str(), c.key, c.foreign)).collect();
+    assert_eq!(marks, [("a", true, false), ("b", true, false), ("customer", false, true), ("twice", false, false)]);
+    let r = c.relations("main", Some("customers")).await.unwrap();
+    assert_eq!((r.tables[0].name.as_str(), r.tables.len(), r.links.len(), r.alone), ("customers", 2, 1, 0));
+    assert_eq!((r.links[0].from, r.links[0].to), (1, 0));
+    assert!(c.relations("main", Some("gone")).await.is_err());
+
     // Names.
     let names = |schema: Option<&'static str>, t: &'static str| {
         let c = &c;
@@ -423,7 +436,46 @@ async fn thousands_of_tables() {
     let at = Instant::now();
     c.structure("main", "device_05000").await.unwrap();
     took("structure", at);
+    let at = Instant::now();
+    let r = c.relations("main", None).await.unwrap();
+    took("the schema's relations", at);
+    assert_eq!((r.tables[0].name.as_str(), r.tables.len(), r.links.len(), r.found), ("hub", 60, 59, 10_001));
+    let at = Instant::now();
+    assert_eq!(c.relations("main", Some("device_05000")).await.unwrap().tables.len(), 2);
+    took("a table's relations", at);
     println!("SQLite, 10,000 tables: {}", said.join(", "));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn relations_of_every_kind() {
+    let f = Folder::new();
+    let (p, _) = f.made(
+        "kinds.db",
+        "create table person (id integer primary key, boss int references person, mail text unique);
+         create table passport (person integer primary key references PERSON (id), country text references country);
+         create table badge (id integer primary key, person int not null unique references person, code text references person (mail));
+         create table half (id integer primary key, person int references person);
+         create unique index some on half (person) where id > 5;
+         create table lost (id integer primary key, a int references nowhere);
+         create table alone (id integer primary key);",
+    );
+    let c = open(&p).await;
+    let r = c.relations("main", None).await.unwrap();
+    let name = |i: usize| r.tables[i].name.as_str();
+    let mut links: Vec<_> = r.links.iter().map(|l| (name(l.from), name(l.to), l.from_columns[0].as_str(), l.to_columns[0].as_str(), l.unique, l.optional)).collect();
+    links.sort();
+    assert_eq!(links, [
+        ("badge", "person", "code", "mail", false, true),
+        ("badge", "person", "person", "id", true, false),
+        // An index on some of the rows does not make them one to one.
+        ("half", "person", "person", "id", false, true),
+        // A key to a table there is not (`country`) is not drawn.
+        ("passport", "person", "person", "id", true, false),
+        ("person", "person", "boss", "id", false, true),
+    ]);
+    assert_eq!((name(0), r.found, r.alone), ("person", 4, 2));
+    let none = c.relations("main", Some("alone")).await.unwrap();
+    assert!(none.tables.is_empty() && none.links.is_empty());
 }
 
 // ----- Writing (P6) -----

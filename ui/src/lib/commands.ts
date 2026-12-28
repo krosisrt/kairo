@@ -60,7 +60,7 @@ export const COMMANDS: AppCommand[] = [
   { id: 'newTunnel', label: 'New Tunnel…', menu: 'Session' },
   { id: 'splitWith', label: 'Split with…', menu: 'Session' },
   { id: 'hostFiles', label: 'Files of the Host', menu: 'Session', terminal: true },
-  { id: 'macroList', label: 'Macros', menu: 'Session', terminal: true },
+  { id: 'macroList', label: 'Library', menu: 'Session' },
   { id: 'macroBar', label: 'Macro Bar', menu: 'Session', terminal: true },
   { id: 'broadcast', label: 'Broadcast Input', menu: 'Session', terminal: true },
   { id: 'sessionLogs', label: 'Session Logs', menu: 'Session' },

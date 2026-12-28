@@ -2,11 +2,51 @@
 title: "What’s new"
 description: "What changed in each version of Kairo"
 order: 20
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: whats-new.latest -->
 # What’s new
+
+---
+
+<!-- topic: whats-new.1-10-0 -->
+## 1.10.0
+
+### New
+
+- **Relations:** a drawing of how the tables of a database point to each other, around one table or for a whole schema. You can export it as
+  a note, PNG or SVG. [15-databases.md](15-databases.md#databases.relations) has the details.
+- **Each query has its own Run button and keeps its result.** With several queries in the editor, there is a tab for each result. A tab
+  holds 10 results at most, fewer if they are very large.
+- **The Library** has your macros, saved queries and aliases in one list, and **Settings** › **Library** is the one page to edit them.
+  A query can now have an icon, a colour and a description, as a macro can, and you can export and import it.
+- **A default for a value that is asked for:** ``{{ask:Status:`open`}}`` uses `open` if you leave the field empty, in macros and in queries.
+- **The bar of a database tab** keeps its buttons in one place. The padlock says whether the tab can change data.
+
+### Works differently
+
+- **A saved query you choose goes below the text in the editor,** with its name and description as a comment. Before, it took the place of the
+  text. A statement from **History** goes below too.
+- **Settings** › **Macros** is now **Settings** › **Library**.
+- **Run when chosen** counts for a click in the Library too, not only for the shortcut and the button on the bar. It still only reads.
+- **The Library** closes with the last database tab, if you opened it from one.
+- **Buttons where one of a group is chosen,** such as **Rows** and **Structure**, show the chosen one in the accent colour.
+
+### Your data is safer
+
+- **SQL that may hold a token or a key is not kept,** neither in the history nor with the tab. Before, only the word `password` and a login in
+  an address were looked for. The bar says **Not kept** when a text is gone after a restart.
+- **Old statements that may hold a secret are deleted** from the history at the first start, for good. Copies stay in Kairo’s own daily
+  backups until newer ones take their place: it keeps seven.
+
+### Good to know
+
+- **If you go back to 1.9.1,** it does not read a saved query that has an icon, a colour or a description. The file stays as it is.
+
+### Fixed
+
+- In the SQL editor, a long line that was scrolled sideways showed through the line numbers.
 
 ---
 

@@ -218,6 +218,7 @@ mod tests {
             databases::db_objects,
             databases::db_find,
             databases::db_structure,
+            databases::db_relations,
             databases::db_page,
             databases::db_names,
             databases::db_columns,

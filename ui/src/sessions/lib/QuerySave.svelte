@@ -1,76 +1,59 @@
 <script lang="ts">
   /**
-   * A saved query's name and settings (SKEIN-68; mockup docs/mockups/Postgres.html): a new one
-   * from the editor or the history, or one of the list. The core checks and writes its file.
+   * A new saved query's name and settings (SKEIN-68), from the editor or the history; one that is there
+   * is edited in Settings › Library, with the same fields. The core checks and writes its file.
    */
   import { invoke } from '@tauri-apps/api/core';
   import { fadeMotion } from '@krosis/theme-kit/svelte';
   import { onMount } from 'svelte';
   import type { Host } from './hosts.svelte';
   import { appHas } from './appKeys';
-  import { keysFromEvent } from './macroEdit';
-  import { showKeys, whyNotKeys } from './macros';
+  import KeysField from './KeysField.svelte';
+  import LookField from './LookField.svelte';
+  import { whyNotKeys } from './macros';
   import type { Platform } from './platform';
-  import { keysTaken, scopeOf, scopes, type Engine, type Query, type Saved } from './queries';
+  import { keysTaken, scopes, type Engine, type Query } from './queries';
 
   let {
-    old,
     sql,
     host,
     engines,
     os,
     onclose,
   }: {
-    /** The query edited, or null for a new one. */
-    old: Saved | null;
-    /** A new one's text. */
     sql: string;
     /** The database it was written on. */
     host: Host | null;
     /** The kinds of database there are hosts of. */
     engines: Engine[];
     os: Platform;
-    /** Its file and text once saved, else null. */
+    /** Its file once saved, else null. */
     onclose: (file: string | null) => void;
   } = $props();
 
-  /* A copy taken once: the dialog edits it. */
   // svelte-ignore state_referenced_locally
-  const q: Query = old ? $state.snapshot(old.query) as Query : { name: '', bar: false, run: false, sql };
-  // svelte-ignore state_referenced_locally
-  const all = scopes(host, old ? q : null, engines);
-  let name = $state(q.name);
-  let scope = $state((old && scopeOf(q, all)?.id) || all[0].id);
-  let keys = $state(q.keys ?? '');
-  let word = $state(q.word ?? '');
-  let bar = $state(q.bar);
-  let run = $state(q.run);
+  const all = scopes(host, null, engines);
+  let name = $state('');
+  let description = $state('');
+  let icon = $state('');
+  let color = $state('');
+  let scope = $state(all[0].id);
+  let keys = $state('');
+  let word = $state('');
+  let bar = $state(false);
+  let run = $state(false);
   let error = $state('');
   let saving = $state(false);
   let first: HTMLInputElement;
   onMount(() => first.focus());
 
-  // The recorder, as Settings › Macros'.
   let recording = $state(false);
-  let swallowUp = false;
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (recording) recording = false;
-      else onclose(null);
-      return;
-    }
-    if (!recording) return;
+    // Escape ends the recording first (KeysField), or closes the colours.
+    if (e.key !== 'Escape' || recording || e.defaultPrevented || document.querySelector('.tk-colour-pop')) return;
     e.preventDefault();
     e.stopPropagation();
-    const k = keysFromEvent(e);
-    if (!k) return;
-    const taken = keysTaken(e, os) || whyNotKeys(k);
-    error = taken ? `${showKeys(k, os)}: ${taken}` : '';
-    if (!taken) keys = k;
-    recording = false;
-    swallowUp = true;
+    onclose(null);
   }
 
   async function save() {
@@ -83,10 +66,10 @@
     // Taken by the app since it was given, or written in the file by hand.
     error = appHas(keys, os);
     if (error) return;
-    const query: Query = { name: name.trim(), word: word.trim() || null, keys: keys || null, bar, run, engine: s.engine, hosts: s.hosts, groups: s.groups, sql: q.sql };
+    const query: Query = { name: name.trim(), description: description.trim() || null, icon: icon || null, color: color || null, word: word.trim() || null, keys: keys || null, bar, run, engine: s.engine, hosts: s.hosts, groups: s.groups, sql };
     saving = true;
     try {
-      onclose(await invoke<string>('query_save', { file: old?.file ?? null, query }));
+      onclose(await invoke<string>('query_save', { file: null, query }));
     } catch (e) {
       error = String(e);
     } finally {
@@ -95,13 +78,7 @@
   }
 </script>
 
-<svelte:window
-  onkeydowncapture={onKey}
-  onkeyupcapture={(e) => {
-    if (swallowUp) e.preventDefault();
-    swallowUp = false;
-  }}
-/>
+<svelte:window onkeydowncapture={onKey} />
 
 <div class="back tk-backdrop" in:fadeMotion={{ speed: 'slow' }} out:fadeMotion>
   <form
@@ -114,19 +91,20 @@
       void save();
     }}
   >
-    <h2 id="query-title">{old ? 'Edit Query' : 'Save Query'}</h2>
+    <h2 id="query-title">Save Query</h2>
     <div class="grid">
       <label for="q-name">Name</label>
       <input id="q-name" bind:value={name} bind:this={first} />
+      <label for="q-description">Description</label>
+      <input id="q-description" bind:value={description} maxlength="200" placeholder="One line, shown in the Library" />
       <label for="q-scope">Applies to</label>
       <select id="q-scope" bind:value={scope}>
         {#each all as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
       </select>
-      <span class="label">Shortcut</span>
-      <span class="keys">
-        <button type="button" class="tk-btn" class:tk-on={recording} onclick={() => (recording = !recording)}>{recording ? 'Press the keys…' : keys ? showKeys(keys, os) : 'None'}</button>
-        {#if keys && !recording}<button type="button" class="tk-btn" onclick={() => (keys = '')}>Clear</button>{/if}
-      </span>
+      <span class="label">Keys</span>
+      <KeysField bind:value={keys} bind:recording {os} refuse={(e, k) => keysTaken(e, os) || whyNotKeys(k)} onrefused={(why) => (error = why)} />
+      <span class="label top">Look</span>
+      <LookField bind:icon bind:color name={name.trim() || 'New query'} kind="query" />
       <label for="q-word">Short word</label>
       <input id="q-word" class="mono short" bind:value={word} />
       <span></span>
@@ -135,7 +113,7 @@
       <div class="boxes">
         <label><input type="checkbox" bind:checked={bar} /> Show on the bar under the results</label>
         <label><input type="checkbox" bind:checked={run} /> Run when chosen</label>
-        <p class="help">Its shortcut and its button on the bar then run it at once, read-only, instead of loading it.</p>
+        <p class="help">A click in the Library, its shortcut and its button on the bar then run it at once, read-only, instead of loading it.</p>
       </div>
     </div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -151,7 +129,7 @@
     z-index: 1000;
   }
   .box.tk-dialog-box {
-    width: min(460px, calc(100% - 32px));
+    width: min(520px, calc(100% - 32px));
   }
   .grid {
     display: grid;
@@ -183,9 +161,9 @@
   input.short {
     width: 120px;
   }
-  .keys {
-    display: flex;
-    gap: 6px;
+  .top {
+    align-self: start;
+    padding-top: 6px;
   }
   .boxes {
     display: flex;

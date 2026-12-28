@@ -4,6 +4,8 @@
  * to tell a `;` that ends a statement from one inside a string, a name or a comment.
  */
 
+import { ASK_WITH_DEFAULT, askOf } from './askText';
+
 /** What differs between the databases' SQL, by the name the core gives (`About.dialect`). */
 export interface Lexis {
   /** `$$ … $$` and `$tag$ … $tag$` strings. */
@@ -69,12 +71,12 @@ export function past(sql: string, i: number, lx: Lexis): number {
     if (tag) return find(tag, i + tag.length);
   }
   // A value's place, `{{ask:Label}}`: its label is words, not SQL.
-  if (c === '{' && sql[i + 1] === '{') return i + (HOLE.exec(sql.slice(i, i + 300))?.[0].length ?? 0);
+  if (c === '{' && sql[i + 1] === '{') return i + (HOLE.exec(sql.slice(i, i + 1000))?.[0].length ?? 0);
   return i;
 }
 
-/** `{{ask:Label}}`, as the macros write it, on one line. */
-const HOLE = /^\{\{([^{}\n]*)\}\}/;
+/** `{{ask:Label}}` or ``{{ask:Label:`default`}}``, as the macros write it, on one line. */
+const HOLE = new RegExp(`^${ASK_WITH_DEFAULT}|^\\{\\{[^{}\\n]*\\}\\}`);
 
 /** Each statement, without the space around it and its `;`. Comments alone are none. */
 export function statements(sql: string, dialect: string | null = null): Span[] {
@@ -126,9 +128,8 @@ export function statements(sql: string, dialect: string | null = null): Span[] {
 }
 
 /** The statement a caret at `pos` is in or just after; on a blank stretch the one before it, and
- *  before any the first. */
-export function statementAt(sql: string, pos: number, dialect: string | null = null): Span | null {
-  const all = statements(sql, dialect);
+ *  before any the first. `all`: the text's statements, when they are known. */
+export function statementAt(sql: string, pos: number, dialect: string | null = null, all = statements(sql, dialect)): Span | null {
   let found: Span | null = all[0] ?? null;
   for (const s of all) if (s.from <= pos) found = s;
   // At the very start of the next one's line, before it: that one.
@@ -159,14 +160,14 @@ export function wordFrom(sql: string, at: number): Span {
 // ----- Values: `{{ask:Label}}` (PROPOSAL.md §7) -----
 
 /** The places of the values in a text: each `{{…}}` outside strings, names and comments. */
-export function holes(sql: string, dialect: string | null = null): (Span & { label: string | null })[] {
-  const out: (Span & { label: string | null })[] = [];
+export function holes(sql: string, dialect: string | null = null): (Span & { label: string | null; fallback: string })[] {
+  const out: ReturnType<typeof holes> = [];
   const lx = lexis(dialect);
   for (let i = 0; i < sql.length; ) {
     const next = past(sql, i, lx);
     if (next > i && sql[i] === '{') {
-      const inside = sql.slice(i + 2, next - 2);
-      out.push({ from: i, to: next, label: inside.startsWith('ask:') ? inside.slice(4).trim() || null : null });
+      const ask = askOf(sql.slice(i + 2, next - 2));
+      out.push({ from: i, to: next, label: ask?.label || null, fallback: ask?.fallback ?? '' });
     }
     i = next > i ? next : i + 1;
   }
@@ -179,16 +180,33 @@ export interface Bound {
   sql: string;
   /** What each stands for, in order. The same label twice is one value. */
   labels: string[];
+  /** By label, the value when its field is left empty; '': it has none. */
+  fallbacks: Record<string, string>;
   /** Why it cannot be sent, and where. */
   problem: (Span & { text: string }) | null;
   /** An offset in `sql` as one in the text it came from. */
   back(at: number): number;
 }
 
+/** The first `{{ask:…}}` or `{{secret:…}}` on one line of a quoted text. */
+function holeIn(text: string): (Span & { ask: boolean }) | null {
+  let end = -1;
+  let line = -1;
+  for (const m of text.matchAll(/\{\{(ask|secret):/g)) {
+    const at = m.index + m[0].length;
+    if (end < at) end = text.indexOf('}}', at);
+    if (end < 0) return null;
+    if (line < at) line = (text.indexOf('\n', at) + 1 || Infinity) - 1;
+    if (end < line) return { from: m.index, to: end + 2, ask: m[1] === 'ask' };
+  }
+  return null;
+}
+
 /** Puts `$1`… where `{{ask:Label}}` stands. A value is never written into the SQL: it goes to the
  *  database apart, so nothing in it can be read as SQL. */
 export function bind(sql: string, dialect: string | null = null): Bound {
   const labels: string[] = [];
+  const fallbacks: Record<string, string> = {};
   let problem: Bound['problem'] = null;
   const wrong = (at: Span, text: string) => {
     if (!problem || at.from < problem.from) problem = { from: at.from, to: at.to, text };
@@ -206,6 +224,7 @@ export function bind(sql: string, dialect: string | null = null): Bound {
     }
     let n = labels.indexOf(h.label);
     if (n < 0) n = labels.push(h.label) - 1;
+    fallbacks[h.label] ||= h.fallback;
     out += sql.slice(done, h.from);
     // Never one word with what is beside it: `id{{ask:x}}` must not become the name `id$1`.
     if (/[\w$\u0080-\uffff]$/.test(out)) out += ' ';
@@ -223,8 +242,8 @@ export function bind(sql: string, dialect: string | null = null): Bound {
   for (let i = 0; i < sql.length; ) {
     const next = past(sql, i, lx);
     if (next > i && sql[i] !== '{' && !sql.startsWith('--', i) && !sql.startsWith('/*', i)) {
-      const m = /\{\{(ask|secret):[^{}\n]*\}\}/.exec(sql.slice(i, next));
-      if (m) wrong({ from: i + m.index, to: i + m.index + m[0].length }, m[1] === 'ask' ? 'A value is never inside quotes: take the quotes around it away.' : 'A query cannot use a secret from the keychain.');
+      const m = holeIn(sql.slice(i, next));
+      if (m) wrong({ from: i + m.from, to: i + m.to }, m.ask ? 'A value is never inside quotes: take the quotes around it away.' : 'A query cannot use a secret from the keychain.');
     } else if (next === i && sql[i] === '$' && /^\$\d/.test(sql.slice(i, i + 2)) && !/[\w$]/.test(sql[i - 1] ?? '')) {
       if (found.length && !own) wrong({ from: i, to: i + 2 }, 'Write every value as {{ask:Label}}, or none.');
       own = true;
@@ -234,6 +253,7 @@ export function bind(sql: string, dialect: string | null = null): Bound {
   return {
     sql: out,
     labels,
+    fallbacks,
     problem,
     back(at) {
       let p = pieces[0];

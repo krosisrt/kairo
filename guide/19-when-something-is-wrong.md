@@ -2,7 +2,7 @@
 title: "When something is wrong"
 description: "A file that is not found, a document you cannot change, a host that does not answer, and a copy of your data"
 order: 19
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: help.overview -->

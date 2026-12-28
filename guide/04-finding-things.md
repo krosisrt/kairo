@@ -2,7 +2,7 @@
 title: "Finding things"
 description: "The search field and its prefixes, Find in many files, and replacing with a way back"
 order: 4
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: search.overview -->

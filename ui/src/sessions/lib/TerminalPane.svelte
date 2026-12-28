@@ -6,8 +6,7 @@
    */
   import { onDestroy, onMount, untrack } from 'svelte';
   import Icon from './Icon.svelte';
-  import LucideIcon from './LucideIcon.svelte';
-  import { iconNode } from './lucide.svelte';
+  import BarButton from './BarButton.svelte';
   import DebugPanel from './DebugPanel.svelte';
   import { typeable } from '$lib/controls';
   import { osc7Path, titleCwd } from './files';
@@ -83,15 +82,15 @@
     confirmPaste: (text: string) => Promise<boolean>;
     /** The macro bar under the terminal (the toolbar's ⚡ toggles it for every tab). */
     showBar?: boolean;
-    /** The macro list beside the terminals shows this tab's macros (its button on the bar, on). */
+    /** The Library beside the terminals is this tab's (its button on the bar, on). */
     listOpen?: boolean;
-    /** The button at the right of the bar: the macro list (every macro and alias, searchable). */
+    /** The button at the right of the bar: the Library (every macro, query and alias, searchable). */
     onlist?: () => void;
     /** Settings covers the terminal: it must not take the keys (they would reach a shell the
      *  user cannot see, and its log). */
     covered?: boolean;
     /** Asks the user something (a macro's {{ask:…}}, a secret's first use); null: cancelled. */
-    ask: (q: { title: string; text: string; input: boolean }) => Promise<string | null>;
+    ask: (q: { title: string; text: string; input: boolean; fallback?: string }) => Promise<string | null>;
     /** Broadcast is on and this tab is included: what it sends, for the other tabs. */
     onbroadcast?: (data: string) => void;
     /** A macro started here; true when the app ran it in the broadcast tabs instead. */
@@ -990,7 +989,7 @@
           return '';
         }
       },
-      ask: (label) => ask({ title: m.name, text: label, input: true }),
+      ask: (label, fallback) => ask({ title: m.name, text: label, input: true, fallback }),
     };
   }
 
@@ -1052,7 +1051,7 @@
     if (m) void startMacro(m);
   }
 
-  /** The macro list's Type (⌥-click, SKEIN-30): the macro's text typed into this tab without
+  /** The Library's Insert (⌥-click, SKEIN-30): the macro's text typed into this tab without
    *  the final Enter, so the line can be changed before it runs. Only a macro of `send` steps
    *  without a secret. Returns why it was not typed, or null (typed, or the user cancelled an
    *  {{ask:…}}). */
@@ -1119,7 +1118,7 @@
     takeFocus();
   }
 
-  /** Stops and opens what was recorded in Settings › Macros as a new draft (nothing saved). */
+  /** Stops and opens what was recorded in Settings › Library as a new draft (nothing saved). */
   export function stopRecording() {
     const r = recorder;
     const steps = r?.finish() ?? [];
@@ -1145,7 +1144,7 @@
     endRecording();
   }
 
-  /** Settings › Macros' Run on the current tab: the macro as it stands in the editor (SKEIN-13). */
+  /** Settings › Library' Run on the current tab: the macro as it stands in the editor (SKEIN-13). */
   export function runMacroNow(m: Macro) {
     void startMacro(m);
   }
@@ -1393,26 +1392,16 @@
           </span>
         {/if}
         <span class="rec-grow"></span>
-        <button class="tk-btn tk-primary" onclick={stopRecording} title="Open it in Settings › Macros, to read and save">Stop</button>
+        <button class="tk-btn tk-primary" onclick={stopRecording} title="Open it in Settings › Library, to read and save">Stop</button>
         <button class="tk-btn" onclick={discardRecording}>Discard</button>
       {:else if running}
         <span class="running">▶ {running.name}…</span>
         <button class="tk-btn" onclick={() => running?.stop.abort()}>Stop</button>
       {:else if showBar}
         {#each macros.filter((m) => m.bar) as m (m.name)}
-          {@const icon = m.icon && ui.macroBar !== 'label' && iconNode(m.icon) ? m.icon : null}
-          <button
-            class="tk-btn"
-            class:icon-only={icon && ui.macroBar === 'icon'}
-            onclick={() => trigger(m)}
-            title={m.keys ? `${m.name} (${showKeys(m.keys, os)})` : m.name}
-            aria-label={m.name}
-          >
-            {#if icon}<LucideIcon name={icon} size={13} color={m.color ?? 'currentColor'} />{/if}
-            {#if !icon || ui.macroBar !== 'icon'}<span style:color={icon ? null : (m.color ?? null)}>{m.name}</span>{/if}
-          </button>
+          <BarButton name={m.name} icon={m.icon} color={m.color} title={m.keys ? `${m.name} (${showKeys(m.keys, os)})` : m.name} onclick={() => trigger(m)} />
         {:else}
-          <span class="none">No macros on the bar for this host: Settings › Macros, “Show on the bar”.</span>
+          <span class="none">No macros on the bar for this host: Settings › Library, “Show on the bar”.</span>
         {/each}
       {/if}
       {#if macroError}
@@ -1421,7 +1410,7 @@
       {/if}
       </div>
       {#if showBar && !recState && !running && onlist}
-        {@const ltitle = withKey('All macros and aliases', 'macroList', os, 'terminal')}
+        {@const ltitle = withKey('Library', 'macroList', os, 'terminal')}
         <!-- At the right end (owner, 2026-12-17): every macro and alias, in the list beside the
              terminals. On while the list shows this tab's. -->
         <button class="tk-icon-btn tk-small list" class:tk-on={listOpen} aria-pressed={listOpen} aria-label={ltitle} title={ltitle} onclick={onlist}
@@ -1542,12 +1531,6 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-  }
-  /* SKEIN-39: an icon alone is a square button. */
-  .macro-bar button.icon-only {
-    padding-inline: 4px;
-    min-width: 22px;
-    justify-content: center;
   }
   /* Recording (SKEIN-30): the bar in the danger tint, as broadcast's banner. */
   .macro-bar.recording {

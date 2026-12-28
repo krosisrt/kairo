@@ -1,9 +1,10 @@
 /**
- * Settings › Macros (SKEIN-13): a macro as the editor holds it, and back. The files and their
+ * Settings › Library (SKEIN-13): a macro as the editor holds it, and back. The files and their
  * checks are the core's (`src/macros.rs`); these are the editor's own conversions, and quick
  * hints shown before Save (the core's check on Save is the one that counts).
  */
-import { whyNotKeys, type Step } from './macros';
+import { askOf } from './askText';
+import { placeholders, whyNotKeys, type Step } from './macros';
 
 /** Where a macro runs (SKEIN-35): ssh sessions only, or local shells only; unset: every terminal. */
 export type Place = 'remote' | 'local';
@@ -149,8 +150,8 @@ export function whereText(groups: string[] = [], hosts: string[] = [], place: Pl
   return parts.filter(Boolean).join(' · ') || 'everywhere';
 }
 
-/** What is wrong with an alias as typed, or undefined: the rules of Settings › Macros › Aliases
- *  and of the macro list's Add (SKEIN-49). */
+/** What is wrong with an alias as typed, or undefined: the rules of Settings › Library › Aliases
+ *  and of the Library's Add (SKEIN-49). */
 export function aliasProblem(name: string, expansion: string): string | undefined {
   if (!name || /\s/.test(name) || name.startsWith('\\')) return 'One word, not starting with \\.';
   if (!expansion.trim()) return 'What does it expand to?';
@@ -168,7 +169,6 @@ export function starterPicks(items: readonly { name: string; present: boolean }[
   return Object.fromEntries(items.map((x) => [x.name, !x.present && (prev ? !!prev[x.name] : first)]));
 }
 
-const PLACEHOLDER = /\{\{([^}]*)\}\}/g;
 const SECRET_NAME = /^[A-Za-z0-9._@-]{1,128}$/;
 
 /** What is wrong with a draft, by field; empty when it may be saved. */
@@ -180,12 +180,12 @@ export function draftProblems(d: Draft): { name?: string; keys?: string; steps: 
   if (d.steps.length === 0) out.none = 'A macro needs at least one step.';
   out.steps = d.steps.map((s) => {
     if (s.kind === 'send') {
-      for (const m of s.text.matchAll(PLACEHOLDER)) {
-        const p = m[1] ?? '';
+      for (const { from, to } of placeholders(s.text)) {
+        const p = s.text.slice(from + 2, to - 2);
         const ok =
           ['host', 'user', 'date', 'clipboard'].includes(p) ||
           (p.startsWith('secret:') && SECRET_NAME.test(p.slice(7))) ||
-          (p.startsWith('ask:') && p.slice(4).trim() !== '');
+          !!askOf(p)?.label;
         if (!ok) return `Unknown placeholder {{${p}}}.`;
       }
       return undefined;

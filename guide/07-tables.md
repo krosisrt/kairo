@@ -2,7 +2,7 @@
 title: "Tables"
 description: "CSV, JSON and Excel files as tables: sort, filter, group, and change a CSV cell by cell"
 order: 7
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: tables.overview -->

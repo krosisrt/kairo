@@ -2,7 +2,7 @@
 title: "Settings"
 description: "Every setting of every page: what it does, and what it is before you change it"
 order: 103
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: reference.settings -->
@@ -168,9 +168,9 @@ These are for all terminals. One host can have its own values for the sessions, 
 ---
 
 <!-- topic: reference.settings.other -->
-## Macros, Secrets and About
+## Library, Secrets and About
 
-- **Macros** has your macros and aliases: [14-macros-and-aliases.md](../14-macros-and-aliases.md#macros.overview).
+- **Library** has your macros, saved queries and aliases: [14-macros-and-aliases.md](../14-macros-and-aliases.md#macros.overview).
 - **Secrets** has a **Name** and a **Value**, the buttons **Store**, **Is it stored?** and **Delete**, and the names of what is stored. The
   value goes to the keychain of your system only. On Linux this needs a [Secret Service](../01-concepts.md#concepts.data). How to use them:
   [14-macros-and-aliases.md](../14-macros-and-aliases.md#macros.secrets).

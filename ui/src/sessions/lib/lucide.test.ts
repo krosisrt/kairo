@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { icons } from 'lucide';
+import { ICONS } from './library';
 import { iconNode, kebab, loadIcons, pascal, searchIcons } from './lucide.svelte';
 
 beforeAll(loadIcons);
@@ -21,6 +22,9 @@ describe('lucide names', () => {
     expect(iconNode('database')?.[0][0]).toBeTypeOf('string');
     expect(iconNode('no-such-icon')).toBeNull();
     expect(iconNode('')).toBeNull();
+  });
+  it('has every icon the Library offers', () => {
+    for (const n of [...ICONS.macro, ...ICONS.query]) expect(iconNode(n), n).not.toBeNull();
   });
   it('searches with prefix matches first', () => {
     const r = searchIcons('server');

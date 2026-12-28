@@ -1,10 +1,12 @@
-//! Settings › Macros (SKEIN-13, docs/macros/PLAN.md): the macro files and the aliases for the
+//! Settings › Library (SKEIN-13, docs/macros/PLAN.md): the macro files and the aliases for the
 //! editor, saving and deleting them, Import… and Export… (the panels opened here, so the page
 //! never names a path), and Run on the current tab.
 
 use crate::hosts::Hosts;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use skein::library::Item;
 use skein::macros::{self, Alias, Macro, MacroFile, Store};
+use skein::queries;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 /// A file picked for Import… is small; anything larger is not a macro file.
@@ -89,7 +91,7 @@ pub struct Starter {
     present: bool,
 }
 
-/// Settings › Macros › Restore starter macros: the set this system offers, each marked when a
+/// Settings › Library › Restore starter macros: the set this system offers, each marked when a
 /// macro of its name exists; the missing ones (deleted) can be added back.
 #[tauri::command]
 pub fn macros_starter(state: State<'_, Hosts>) -> Result<Vec<Starter>, String> {
@@ -114,60 +116,94 @@ pub fn macros_add_starter(state: State<'_, Hosts>, app: AppHandle, names: Vec<St
     Ok(added)
 }
 
+/// Which of the two (docs/commands/PROPOSAL.md).
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Macro,
+    Query,
+}
+
 #[derive(Serialize)]
 pub struct Imported {
+    kind: Kind,
     /// The files written, in order.
     files: Vec<String>,
     /// What was left out, and names changed because they were taken.
     notes: Vec<String>,
 }
 
-/// Import…: the Open panel as a sheet on the Settings window; a macro file, or an old
-/// macros.toml with several. A name already in use gets " 2", " 3"…
+/// Import…: the Open panel as a sheet on the Settings window; a macro file, an old macros.toml with
+/// several, or a query's `.sql` file. A name already in use gets " 2", " 3"…
 #[tauri::command]
 pub async fn macro_import(window: WebviewWindow, state: State<'_, Hosts>, app: AppHandle) -> Result<Option<Imported>, String> {
     use tauri_plugin_dialog::DialogExt;
     let store = store(&state)?.clone();
-    let picked = window.dialog().file().set_parent(&window).set_title("Import a macro").add_filter("Macro", &["toml"]).blocking_pick_file();
+    let picked = window.dialog().file().set_parent(&window).set_title("Import a macro or a query").add_filter("Macro or query", &["toml", "sql"]).blocking_pick_file();
     let Some(picked) = picked else { return Ok(None) };
     let path = picked.into_path().map_err(|e| e.to_string())?;
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_IMPORT_BYTES {
-        return Err("that is not a macro file".into());
+        return Err("that is not a macro or a query file".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|_| "that file is not text".to_string())?;
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sql")) {
+        let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let got = import_query(&state, &name, &text)?;
+        changed(&app);
+        return Ok(Some(got));
+    }
     let (found, mut notes) = macros::parse_import(&text)?;
-    let taken: Vec<String> = store.files().into_iter().filter_map(|f| f.item.map(|m| m.name)).collect();
     let mut files = Vec::new();
     for mut m in found {
         let wanted = m.name.clone();
-        let mut n = 2;
-        while taken.contains(&m.name) || files.iter().any(|(_, name): &(String, String)| *name == m.name) {
-            m.name = format!("{wanted} {n}");
-            n += 1;
-        }
+        m.name = store.folder().free_name(&wanted);
         if m.name != wanted {
             notes.push(format!("{wanted:?} was taken: imported as {:?}", m.name));
         }
-        let file = store.save(None, &m)?;
-        files.push((file, m.name));
+        files.push(store.save(None, &m)?);
     }
     changed(&app);
-    Ok(Some(Imported { files: files.into_iter().map(|(f, _)| f).collect(), notes }))
+    Ok(Some(Imported { kind: Kind::Macro, files, notes }))
 }
 
-/// Export…: the Save panel as a sheet, offering `<file>.toml`; the macro's file is copied there.
+/// A query's file, taken in. Its shortcut stays behind when something here has it.
+fn import_query(state: &Hosts, name: &str, text: &str) -> Result<Imported, String> {
+    let store = state.query_store.as_ref().ok_or("Kairo has no config folder for queries")?;
+    let mut q = queries::Query::read(name, text)?;
+    let mut notes = Vec::new();
+    let wanted = std::mem::take(&mut q.name);
+    q.name = store.folder().free_name(&wanted);
+    if q.name != wanted {
+        notes.push(format!("{wanted:?} was taken: imported as {:?}", q.name));
+    }
+    if let Some(k) = q.keys.clone() {
+        let form = macros::keys_form(&k);
+        let of_macro = state.macros().macros.into_iter().find(|m| m.keys.as_deref().is_some_and(|k| macros::keys_form(k) == form)).map(|m| m.name);
+        if let Some(who) = of_macro.or_else(|| store.with_keys(&k)) {
+            notes.push(format!("{k} is the shortcut of {who:?}: imported without it"));
+            q.keys = None;
+        }
+    }
+    let file = store.save(None, &q, &state.macros().macros)?;
+    Ok(Imported { kind: Kind::Query, files: vec![file], notes })
+}
+
+/// Export…: the Save panel as a sheet, offering the file's own name; the file is copied there.
 #[tauri::command]
-pub async fn macro_export(window: WebviewWindow, state: State<'_, Hosts>, file: String) -> Result<bool, String> {
+pub async fn macro_export(window: WebviewWindow, state: State<'_, Hosts>, kind: Kind, file: String) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
-    let text = store(&state)?.read(&file)?;
+    let (text, what, ext) = match kind {
+        Kind::Macro => (store(&state)?.folder().text(&file)?, "macro", "toml"),
+        Kind::Query => (state.query_store.as_ref().ok_or("Kairo has no config folder for queries")?.folder().text(&file)?, "query", "sql"),
+    };
     let picked = window
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("Export the macro")
-        .set_file_name(format!("{file}.toml"))
-        .add_filter("Macro", &["toml"])
+        .set_title(format!("Export the {what}"))
+        .set_file_name(format!("{file}.{ext}"))
+        .add_filter(if kind == Kind::Macro { "Macro" } else { "Query" }, &[ext])
         .blocking_save_file();
     let Some(picked) = picked else { return Ok(false) };
     let path = picked.into_path().map_err(|e| e.to_string())?;

@@ -6,9 +6,10 @@
 //! key, there never NULL. A view or a virtual table has neither, and no order.
 
 use super::{error, prepare, rows, DbError, Sqlite};
-use crate::db::browse::{begins, in_filter, page_sql, quoted, Ask, Index, Kind, Name, NameKind, Named, Names, Object, Objects, Page, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
+use crate::db::browse::{around, begins, in_filter, most_related, page_sql, quoted, Ask, Index, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, ToSql};
+use std::collections::{HashMap, HashSet};
 
 // A value in SQL here is `?1`, never `$1`: to SQLite that is a name, numbered by where it first stands.
 
@@ -233,6 +234,90 @@ fn structure(c: &Connection, schema: &str, name: &str) -> Result<Structure, DbEr
     Ok(Structure { kind: t.kind, rows: None, comment: None, columns: t.columns, indexes, constraints, referenced_by, partitioned_by: None, partitions: vec![], more_partitions: false, query })
 }
 
+/// A foreign key as SQLite tells it: a row for each of its columns.
+struct Key {
+    from: usize,
+    to: usize,
+    columns: Vec<String>,
+    /// None: the other's primary key.
+    there: Vec<Option<String>>,
+}
+
+/// A foreign key stays in its schema, and SQLite keeps no name for it.
+fn relations(c: &Connection, schema: &str, name: Option<&str>) -> Result<Relations, DbError> {
+    let tables = all(c, "select l.name from pragma_table_list l where l.schema = ?1 and l.type = 'table' and l.name not like 'sqlite\\_%' escape '\\' order by l.name", &[&schema], |r| r.get::<_, String>(0))?;
+    let at: HashMap<String, usize> = tables.iter().enumerate().map(|(i, t)| (t.to_ascii_lowercase(), i)).collect();
+    let centre = match name {
+        Some(n) => Some(*at.get(&n.to_ascii_lowercase()).ok_or_else(|| DbError::other(format!("there is no {schema}.{n} any more")))?),
+        None => None,
+    };
+    let mut keys: Vec<Key> = Vec::new();
+    let mut foreign: HashSet<(usize, String)> = HashSet::new();
+    let rows = all(
+        c,
+        "select l.name, f.id, f.\"table\", f.\"from\", f.\"to\" from pragma_table_list l, pragma_foreign_key_list(l.name, l.schema) f where l.schema = ?1 and l.type = 'table' order by l.name, f.id, f.seq",
+        &[&schema],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?)),
+    )?;
+    let mut last = None;
+    for (from, id, to, column, there) in rows {
+        let Some(&here) = at.get(&from.to_ascii_lowercase()) else { continue };
+        foreign.insert((here, column.to_ascii_lowercase()));
+        // SQLite takes a key to a table there is not.
+        let Some(&other) = at.get(&to.to_ascii_lowercase()) else { continue };
+        if last != Some((here, id)) {
+            keys.push(Key { from: here, to: other, columns: vec![], there: vec![] });
+            last = Some((here, id));
+        }
+        let k = keys.last_mut().unwrap();
+        k.columns.push(column);
+        k.there.push(there);
+    }
+    let ends = |keys: &[Key]| keys.iter().map(|k| (k.from, k.to)).collect::<Vec<_>>();
+    if let Some(centre) = centre {
+        let near = around(&ends(&keys), centre);
+        keys.retain(|k| near.contains(&k.from) && near.contains(&k.to));
+    }
+    let (shown, found) = most_related(&ends(&keys), centre);
+    let alone = if name.is_none() { tables.len() - found } else { 0 };
+    let place: HashMap<usize, usize> = shown.iter().enumerate().map(|(i, t)| (*t, i)).collect();
+    let made = shown.iter().map(|t| table(c, schema, &tables[*t])).collect::<Result<Vec<_>, _>>()?;
+    let mut links = Vec::new();
+    for k in keys {
+        let (Some(&from), Some(&to)) = (place.get(&k.from), place.get(&k.to)) else { continue };
+        let is = |a: &str| k.columns.iter().any(|b| a.eq_ignore_ascii_case(b));
+        // An INTEGER PRIMARY KEY has no index of its own.
+        let mut unique = !made[from].key.is_empty() && made[from].key.iter().all(|c| is(c));
+        if !unique {
+            let indexes = all(
+                c,
+                "select i.name, k.name from pragma_index_list(?1, ?2) i, pragma_index_info(i.name, ?2) k where i.\"unique\" and not i.partial",
+                &[&tables[k.from], &schema],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            )?;
+            let mut all_in: HashMap<String, bool> = HashMap::new();
+            for (index, column) in indexes {
+                *all_in.entry(index).or_insert(true) &= column.is_some_and(|c| is(&c));
+            }
+            unique = all_in.into_values().any(|v| v);
+        }
+        let optional = made[from].columns.iter().any(|c| c.nullable && is(&c.name));
+        let to_columns = k.there.iter().enumerate().map(|(i, t)| t.clone().or_else(|| made[to].key.get(i).cloned()).unwrap_or_default()).collect();
+        links.push(Link { name: String::new(), from, to, from_columns: k.columns, to_columns, unique, optional });
+    }
+    let tables = shown
+        .iter()
+        .zip(made)
+        .map(|(t, m)| Related {
+            schema: schema.into(),
+            name: tables[*t].clone(),
+            kind: m.kind,
+            columns: m.columns.into_iter().map(|c| RelatedColumn { foreign: foreign.contains(&(*t, c.name.to_ascii_lowercase())), name: c.name, type_name: c.type_name, key: c.key }).collect(),
+        })
+        .collect();
+    Ok(Relations { tables, links, found, alone })
+}
+
 fn names(c: &Connection, schema: Option<&str>, prefix: &str) -> Result<Names, DbError> {
     let (begins, schema) = (begins(prefix), schema.and_then(|s| path(s).pop()));
     let which = "l.name like ?1 escape '\\' and (?2 is null or l.schema = ?2 collate nocase) order by l.schema <> 'main', l.name";
@@ -288,6 +373,11 @@ impl Sqlite {
     pub async fn structure(&self, schema: &str, name: &str) -> Result<Structure, DbError> {
         let (schema, name) = (schema.to_string(), name.to_string());
         self.on(move |c| structure(c, &schema, &name)).await
+    }
+
+    pub async fn relations(&self, schema: &str, name: Option<&str>) -> Result<Relations, DbError> {
+        let (schema, name) = (schema.to_string(), name.map(String::from));
+        self.on(move |c| relations(c, &schema, name.as_deref())).await
     }
 
     pub async fn page(&self, ask: &Ask, size: usize) -> Result<Page, DbError> {

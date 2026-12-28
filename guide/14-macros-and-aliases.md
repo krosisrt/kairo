@@ -2,7 +2,7 @@
 title: "Macros, aliases and secrets"
 description: "Keep the commands you often type, record them, send passwords from the keychain, and act on output"
 order: 14
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: macros.overview -->
@@ -11,6 +11,8 @@ reviewed: 1.9.1 cfe9e124
 A **macro** types something into a terminal for you: one command, or several steps that wait for each other. An **alias** is a short word
 that becomes a longer command when you press Enter. Both live in Kairo and work in its terminals on every host. Nothing is installed there.
 
+The **Library** holds them, together with the [saved queries](15-databases.md#databases.queries) of your databases.
+
 ---
 
 <!-- topic: macros.run -->
@@ -18,16 +20,17 @@ that becomes a longer command when you press Enter. Both live in Kairo and work 
 
 Kairo comes with macros for common jobs, such as `disk`, `compose-logs` and `failed-units`. There are several ways to run one:
 
-- **The macro list:** <kbd data-key="macroList" data-in="terminal">⌘⇧S</kbd> opens it beside the terminal. It shows the macros for this
-  terminal first, then the others under **Other hosts**. A click on a macro for this terminal runs it. Those under **Other hosts** do not
-  run here.
+- **The Library:** <kbd data-key="macroList" data-in="terminal">⌘⇧S</kbd> opens it beside the terminal. It shows the macros for this
+  terminal first. A click runs one. The others are folded below, and do not run here. **Macros**, **Queries** and **Aliases** at the top
+  show only one kind, and the field finds a macro by its name, its description, its keys, its hosts or what it types.
 - **The macro bar:** <i data-icon="zap"></i> **Macro bar** in the title bar shows a row of buttons under every terminal. You choose which
   macros are on it. At first there are none.
 - **The search field:** type the name of the macro and choose **Run macro**.
 - **A key** that you give the macro.
 
-To change a command before it runs, hold <kbd>⌥</kbd>, on Linux <kbd>Alt</kbd>, and click the macro in the list. Kairo types it without the
-last Enter. If the macro has several lines, those before the last one run at once. This works for macros that only send text and no secret.
+To change a command before it runs, hold <kbd>⌥</kbd>, on Linux <kbd>Alt</kbd>, and click the macro in the Library, or click
+<i data-icon="keyboard"></i> **Type it without Enter** on its line. Kairo types it without the last Enter. If the macro has several lines,
+those before the last one run at once. This works for macros that only send text and no secret.
 
 One macro runs in a terminal at a time. While it runs, **Stop** is under the terminal. If a macro ends early, the reason is there too.
 
@@ -41,7 +44,7 @@ One macro runs in a terminal at a time. While it runs, **Stop** is under the ter
 
 1. Right-click in the terminal and choose **Record Macro…**
 2. Type your commands. The bar under the terminal counts the lines.
-3. Click **Stop**. The macro opens in **Settings** › **Macros**.
+3. Click **Stop**. The macro opens in **Settings** › **Library**.
 4. Read it, give it a name, and click **Save**. Nothing is kept before that.
 
 Kairo records each command as the screen shows it, and waits for the prompt before the next one. A line that is not shown while you type,
@@ -55,7 +58,7 @@ You can also select commands in a terminal, right-click and choose **Save Select
 <!-- topic: macros.make.write -->
 ### Write it
 
-**New macro** in **Settings** › **Macros** starts an empty one. A macro has one or more steps:
+**New macro** in **Settings** › **Library** starts an empty one. A macro has one or more steps:
 
 | Step | What it does |
 | --- | --- |
@@ -76,6 +79,7 @@ In a **Send** step you can use:
 | `{{date}}` | Today, as `2027-01-31` |
 | `{{clipboard}}` | What is in the clipboard. If it has several lines, Kairo asks first, as with a paste |
 | `{{ask:Service}}` | What you type when the macro asks for “Service”, at the moment it comes to that step. Cancel stops the macro |
+| ``{{ask:Service:`nginx`}}`` | The same, with a default: leave the field empty and the macro types `nginx` |
 | `{{secret:name}}` | A [secret](14-macros-and-aliases.md#macros.secrets) |
 
 An example that follows the log of a service you name:
@@ -83,6 +87,19 @@ An example that follows the log of a service you name:
 ```text
 journalctl -fu {{ask:Service}}\r
 ```
+
+With a default between backticks, <kbd>⏎</kbd> alone is enough for the usual answer. A macro can ask for more than one value:
+
+```text
+journalctl -u {{ask:Service:`nginx`}} --since "{{ask:Since:`1 hour ago`}}"\r
+grep -E '{{ask:Pattern:`[0-9]+: (error|fail)`}}' {{ask:File:`/var/log/syslog`}}\r
+```
+
+- The field shows the default in grey. What you type takes its place.
+- The default is typed exactly as it stands between the backticks: `\d` stays `\d`, and `\r` in it is not <kbd>⏎</kbd>. Quotes, colons and
+  braces need nothing in front of them.
+- It has to be on one line, and ends at the first backtick with `}}` right after it.
+- Without the backticks there is no default: `{{ask:From 10:30}}` asks for “From 10:30”.
 
 **Run on the current tab** tries the macro as it stands, saved or not, in the terminal of the window you used last.
 
@@ -104,11 +121,19 @@ Kairo also refuses <kbd>Shift</kbd> alone with a letter, and keys that the shell
 
 **Show on the bar under the terminal** puts the macro on the macro bar.
 
+<!-- topic: macros.look -->
+### Give it a look
+
+- **Description** is a line that the Library shows under the name.
+- **Look** gives the macro an icon and a colour. Search the icons, or take one of those that are offered.
+- **Bar shows** says what the buttons on the bars have: **Icon and label**, **Icon only** or **Label only**. It counts for all macros and
+  saved queries. One without an icon shows its name.
+
 <!-- topic: macros.share -->
 ### Give it to someone
 
-**Export…** writes the macro to a file, with its keys and the hosts it is for, and **Import…** reads one. A secret is not in the file, only
-its name: the other person stores one of their own under the same name.
+**Export…** writes the macro to a file, with its look, its keys and the hosts it is for, and **Import…** reads one. A secret is not in the
+file, only its name: the other person stores one of their own under the same name. Both work for a saved query too.
 
 If you deleted one of the macros that came with Kairo, **Restore starter macros** brings it back.
 
@@ -154,8 +179,8 @@ The passwords of your hosts are a subject of their own: see [Passwords](11-ssh-h
 
 With the alias `ll` for `ls -la`, you type `ll /var/log`, press <kbd>⏎</kbd>, and the host receives `ls -la /var/log`.
 
-To add one, open the macro list and click the **+** beside **Aliases**. Type the word and the command, and choose **Every session** or
-**This host**. All aliases are in **Settings** › **Macros** › **Aliases**, where you can also limit one to folders.
+To add one, open the Library, choose **Aliases** and click the **+** at the top. Type the word and the command, and choose **Every
+session** or **This host**. All aliases are in **Settings** › **Library** › **Aliases**, where you can also limit one to folders.
 
 - **The words after it,** if there are any, follow the command. To put them in another place, write `{{1}}`, `{{2}}` in the command. With
   `journalctl -fu {{1}}` for `jf`, `jf nginx` becomes `journalctl -fu nginx`.

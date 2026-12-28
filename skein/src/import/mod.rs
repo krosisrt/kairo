@@ -266,7 +266,7 @@ fn secret_names(from: &Source, hosts: Option<&Hosts>) -> Result<Vec<Secret>, Str
     }
     let macros = from.macros();
     for f in macros.files() {
-        let text = macros.read(&f.file).unwrap_or_default();
+        let text = macros.folder().text(&f.file).unwrap_or_default();
         for name in named_in(&text) {
             add(name, format!("macro {}", f.item.as_ref().map_or(f.file.as_str(), |m| m.name.as_str())));
         }

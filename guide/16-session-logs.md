@@ -2,7 +2,7 @@
 title: "Session logs"
 description: "What Kairo keeps of your terminal sessions, how to read and replay it, how long it stays, and how to turn it off"
 order: 16
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: session-logs.overview -->

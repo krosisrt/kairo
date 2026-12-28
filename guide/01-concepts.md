@@ -2,7 +2,7 @@
 title: "How Kairo works"
 description: "Folders and the index, tabs, hosts and sessions, and where Kairo keeps things"
 order: 1
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: concepts.overview -->

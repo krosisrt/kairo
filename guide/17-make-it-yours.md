@@ -2,7 +2,7 @@
 title: "Make it yours"
 description: "Colours, fonts and themes, your own shortcuts, and the files that Kairo lists"
 order: 17
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: settings.overview -->
@@ -29,7 +29,7 @@ Choose a page on the left. A change works at once, in all your windows: there is
 | **Shortcuts** | Every key |
 | **Terminal** | Sessions, and the look of the terminals: [10-terminals.md](10-terminals.md#terminals.look) |
 | **Connections** | Your ssh config and Kairo's own hosts: [11-ssh-hosts.md](11-ssh-hosts.md#hosts.ssh-config) |
-| **Macros** | [14-macros-and-aliases.md](14-macros-and-aliases.md#macros.overview) |
+| **Library** | Macros, aliases and saved queries: [14-macros-and-aliases.md](14-macros-and-aliases.md#macros.overview) |
 | **Secrets** | Passwords for macros: [14-macros-and-aliases.md](14-macros-and-aliases.md#macros.secrets) |
 | **About** | The version, and a list of the keys |
 

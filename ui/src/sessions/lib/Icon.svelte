@@ -52,6 +52,9 @@
   import Table2 from 'lucide/dist/esm/icons/table-2.mjs';
   import Eye from 'lucide/dist/esm/icons/eye.mjs';
   import History from 'lucide/dist/esm/icons/rotate-ccw-clock.mjs';
+  import Scan from 'lucide/dist/esm/icons/scan.mjs';
+  import ZoomIn from 'lucide/dist/esm/icons/zoom-in.mjs';
+  import ZoomOut from 'lucide/dist/esm/icons/zoom-out.mjs';
   import TriangleAlert from 'lucide/dist/esm/icons/triangle-exclamation-point.mjs';
 
   const nodes = {
@@ -96,7 +99,7 @@
     play: Play,
     // The title bar (SKEIN-44): sessions that dropped.
     unplug: Unplug,
-    // The macro list (SKEIN-30): the library (its button on the macro bar, its header), Type,
+    // The Library (SKEIN-30): its button on the bars, its header; Insert,
     // Edit, a secret, a folded group.
     library: Library,
     type: Keyboard,
@@ -124,6 +127,10 @@
     // What a database holds: a table, a view.
     table: Table2,
     view: Eye,
+    // The drawing of its relations; the whole of it in view is a preview's icon too.
+    zoomIn: ZoomIn,
+    zoomOut: ZoomOut,
+    fit: Scan,
   } as const;
 
   let { name, size = 14, strokeWidth = 2 }: { name: keyof typeof nodes; size?: number; strokeWidth?: number } = $props();

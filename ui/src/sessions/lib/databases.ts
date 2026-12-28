@@ -152,6 +152,8 @@ export interface TabDatabase {
   about: About | null;
   /** A change waits for Commit. */
   waiting?: boolean;
+  /** It may change data. */
+  unlocked?: boolean;
 }
 
 /** The status bar's right side: `PostgreSQL 18.7 · through bastion · encrypted by ssh`. */

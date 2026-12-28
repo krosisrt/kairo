@@ -3,6 +3,7 @@
  * alias expander, which watches keystrokes. The model and scope come from the core
  * (`host_macros`).
  */
+import { askAt, askOf } from './askText';
 import type { Platform } from './platform';
 
 export type Step = { send: string } | { wait_for: string; timeout_s: number } | { sleep: number };
@@ -53,22 +54,38 @@ export interface Vars {
   user: string;
   /** Null: the user said no to several lines. */
   clipboard: () => Promise<string | null>;
-  /** Asks for a value; null: the user cancelled. */
-  ask: (label: string) => Promise<string | null>;
+  /** Asks for a value; null: the user cancelled. `fallback`: shown while nothing is typed, and then the value. */
+  ask: (label: string, fallback: string) => Promise<string | null>;
 }
+
+/** Each `{{…}}` of a step. A default is taken as it is written: no `\r` in it is Enter. */
+export function placeholders(text: string): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  const plain = /\{\{[^}]*\}\}/y;
+  const seen = {};
+  for (let at = 0; (at = text.indexOf('{{', at)) >= 0; ) {
+    plain.lastIndex = at;
+    const to = askAt(text, at, seen)?.to ?? (plain.test(text) ? plain.lastIndex : 0);
+    if (to) out.push({ from: at, to });
+    at = to || at + 1;
+  }
+  return out;
+}
+const asked = (p: string): [string, string] => {
+  const a = askOf(p)!;
+  return [a.label, a.fallback];
+};
 
 /** A `send` step's text as parts to send: plain text, with secrets kept apart (they go
  *  straight from the keychain to the session, never through the UI). */
 export async function resolveSend(raw: string, vars: Vars, now = new Date()): Promise<Part[] | null> {
   const parts: Part[] = [];
   let text = '';
-  const re = /\{\{([^}]*)\}\}/g;
   let at = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(raw)) !== null) {
-    text += unescape(raw.slice(at, m.index));
-    at = m.index + m[0].length;
-    const p = m[1];
+  for (const { from, to } of placeholders(raw)) {
+    text += unescape(raw.slice(at, from));
+    at = to;
+    const p = raw.slice(from + 2, to - 2);
     if (p === 'host') text += vars.host;
     else if (p === 'user') text += vars.user;
     else if (p === 'date') text += isoDate(now);
@@ -77,14 +94,15 @@ export async function resolveSend(raw: string, vars: Vars, now = new Date()): Pr
       if (v === null) return null;
       text += v;
     } else if (p.startsWith('ask:')) {
-      const v = await vars.ask(p.slice(4));
+      const [label, fallback] = asked(p);
+      const v = await vars.ask(label, fallback);
       if (v === null) return null;
-      text += v;
+      text += v || fallback;
     } else if (p.startsWith('secret:')) {
       if (text) parts.push({ text });
       text = '';
       parts.push({ secret: p.slice(7) });
-    } else text += m[0];
+    } else text += raw.slice(from, to);
   }
   text += unescape(raw.slice(at));
   if (text) parts.push({ text });

@@ -6,8 +6,9 @@
 //! planner's estimates (`reltuples`): counting would read whole tables.
 
 use super::{DbError, Postgres};
-use crate::db::browse::{begins, full, in_filter, page_sql, Ask, Index, Kind, Name, NameKind, Named, Names, Object, Objects, Page, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
+use crate::db::browse::{begins, full, in_filter, most_related, page_sql, Ask, Index, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
 use futures_util::future::{try_join, try_join3};
+use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 use tokio_postgres::types::{ToSql, Type};
@@ -59,6 +60,48 @@ select k.conrelid::pg_catalog.regclass::pg_catalog.text, pg_catalog.pg_get_const
 from pg_catalog.pg_constraint k
 where k.confrelid = pg_catalog.to_regclass($1) and k.contype = 'f' and k.conparentid = 0
 order by 1, k.conname";
+
+/// Foreign keys, each with its two tables and what is needed to draw it. A partition's copies of its
+/// table's keys are left out (`conparentid`).
+const LINKS: &str = "
+select k.conname::pg_catalog.text, k.conrelid, k.confrelid,
+  array(select a.attname::pg_catalog.text from pg_catalog.unnest(k.conkey) with ordinality x(num, pos)
+        join pg_catalog.pg_attribute a on a.attrelid = k.conrelid and a.attnum = x.num order by x.pos),
+  array(select a.attname::pg_catalog.text from pg_catalog.unnest(k.confkey) with ordinality x(num, pos)
+        join pg_catalog.pg_attribute a on a.attrelid = k.confrelid and a.attnum = x.num order by x.pos),
+  exists (select 1 from pg_catalog.pg_index i where i.indrelid = k.conrelid and i.indisunique and i.indisvalid
+          and i.indpred is null and i.indexprs is null
+          and (i.indkey::pg_catalog.int2[])[0:i.indnkeyatts - 1] <@ k.conkey),
+  exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = k.conrelid and a.attnum = any (k.conkey) and not a.attnotnull)
+from pg_catalog.pg_constraint k
+join pg_catalog.pg_class f on f.oid = k.conrelid
+join pg_catalog.pg_class t on t.oid = k.confrelid
+where k.contype = 'f' and k.conparentid = 0";
+
+/// Those of a schema's tables, to other schemas' too.
+const OF_SCHEMA: &str = "
+  and (select n.oid from pg_catalog.pg_namespace n where n.nspname = $1) in (f.relnamespace, t.relnamespace)";
+
+/// Those of a table, and those among the tables these join.
+const AROUND: &str = "
+  and k.conrelid in (select id from near) and k.confrelid in (select id from near)";
+const NEAR: &str = "
+with near as (
+  select pg_catalog.to_regclass($1)::pg_catalog.oid as id
+  union select n.confrelid from pg_catalog.pg_constraint n where n.contype = 'f' and n.conparentid = 0 and n.conrelid = pg_catalog.to_regclass($1)
+  union select n.conrelid from pg_catalog.pg_constraint n where n.contype = 'f' and n.conparentid = 0 and n.confrelid = pg_catalog.to_regclass($1))";
+
+/// The columns of the tables drawn, by their numbers (`{1,2}`).
+const RELATED: &str = "
+select c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text, a.attname::pg_catalog.text, pg_catalog.format_type(a.atttypid, a.atttypmod),
+  exists (select 1 from pg_catalog.pg_constraint k where k.conrelid = c.oid and k.contype = 'p' and a.attnum = any (k.conkey)),
+  exists (select 1 from pg_catalog.pg_constraint k where k.conrelid = c.oid and k.contype = 'f' and a.attnum = any (k.conkey)),
+  c.relkind::pg_catalog.text
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+where c.oid = any ($1::pg_catalog.oid[])
+order by c.oid, a.attnum";
 
 /// The primary key's own columns, in its order (not those an index only carries along).
 const KEY: &str = "
@@ -175,6 +218,55 @@ impl Postgres {
             more_partitions: parts.len() > MAX_FOUND,
             partitions: named(&parts[..parts.len().min(MAX_FOUND)])?,
         })
+    }
+
+    /// How a schema's tables point to each other, or those around one of them. Two trips: which
+    /// tables there are, then the columns of those drawn.
+    pub async fn relations(&self, schema: &str, name: Option<&str>) -> Result<Relations, DbError> {
+        const ITSELF: &str = "select pg_catalog.to_regclass($1)::pg_catalog.oid, 0::pg_catalog.int8";
+        const ALONE: &str = "
+            select null::pg_catalog.oid, pg_catalog.count(*) from pg_catalog.pg_class c
+            where c.relnamespace = (select n.oid from pg_catalog.pg_namespace n where n.nspname = $1)
+              and c.relkind in ('r', 'p') and not c.relispartition
+              and c.oid not in (select k.conrelid from pg_catalog.pg_constraint k where k.contype = 'f' and k.conparentid = 0
+                                union all select k.confrelid from pg_catalog.pg_constraint k where k.contype = 'f' and k.conparentid = 0)";
+        const ORDER: &str = "\norder by f.relname, k.conname, k.oid";
+        let (of, about, links) = match name {
+            Some(name) => (full(schema, name), ITSELF, format!("{NEAR}{LINKS}{AROUND}{ORDER}")),
+            None => (schema.to_string(), ALONE, format!("{LINKS}{OF_SCHEMA}{ORDER}")),
+        };
+        let of = [of.as_str()];
+        let _turn = self.turn.lock().await;
+        let (about, keys) = self.within(try_join(self.ask(about, &of), self.ask(&links, &of))).await?;
+        let Some(about) = about.first() else { return Ok(Relations::default()) };
+        let centre: Option<u32> = get(about, 0)?;
+        if let (Some(name), None) = (name, centre) {
+            return Err(DbError::other(format!("there is no {schema}.{name} any more")));
+        }
+        let ends = keys.iter().map(|r| Ok((get::<u32>(r, 1)?, get::<u32>(r, 2)?))).collect::<Result<Vec<_>, DbError>>()?;
+        let (shown, found) = most_related(&ends, centre);
+        let place: HashMap<u32, usize> = shown.iter().enumerate().map(|(i, t)| (*t, i)).collect();
+        let mut tables: Vec<Related> = shown.iter().map(|_| Related { schema: String::new(), name: String::new(), kind: Kind::Table, columns: vec![] }).collect();
+        if !shown.is_empty() {
+            let numbers = format!("{{{}}}", shown.iter().map(u32::to_string).collect::<Vec<_>>().join(","));
+            for r in self.within(self.ask(RELATED, &[&numbers])).await? {
+                let Some(&i) = place.get(&get::<u32>(&r, 0)?) else { continue };
+                let t = &mut tables[i];
+                (t.schema, t.name, t.kind) = (get(&r, 1)?, get(&r, 2)?, kind(&get::<String>(&r, 7)?));
+                t.columns.push(RelatedColumn { name: get(&r, 3)?, type_name: get(&r, 4)?, key: get(&r, 5)?, foreign: get(&r, 6)? });
+            }
+        }
+        let links = keys.iter().zip(ends).filter_map(|(r, (from, to))| {
+            let (from, to) = (*place.get(&from)?, *place.get(&to)?);
+            // Dropped between the two trips.
+            if tables[from].name.is_empty() || tables[to].name.is_empty() {
+                return None;
+            }
+            let link = || -> Result<Link, DbError> { Ok(Link { name: get(r, 0)?, from, to, from_columns: get(r, 3)?, to_columns: get(r, 4)?, unique: get(r, 5)?, optional: get(r, 6)? }) };
+            Some(link())
+        });
+        let links = links.collect::<Result<_, DbError>>()?;
+        Ok(Relations { tables, links, found, alone: get::<i64>(about, 1)?.max(0) as usize })
     }
 
     /// The columns of a table's primary key, in its order.

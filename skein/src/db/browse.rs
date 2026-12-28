@@ -7,11 +7,15 @@
 
 use super::Rows;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 /// Objects listed for one schema. Past it the list says so, and its search finds the rest.
 pub const MAX_OBJECTS: usize = 20_000;
 /// Answers to a search, and names offered at a time.
 pub const MAX_FOUND: usize = 200;
+/// Tables in one drawing of relations: past it nobody can read it, and drawing it takes long.
+pub const MAX_RELATED: usize = 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +113,82 @@ pub struct Structure {
     pub more_partitions: bool,
     /// A view's query.
     pub query: Option<String>,
+}
+
+// ----- Relations (OCU-94) -----
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelatedColumn {
+    pub name: String,
+    pub type_name: String,
+    /// In the primary key.
+    pub key: bool,
+    /// In a foreign key, drawn here or not.
+    pub foreign: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Related {
+    pub schema: String,
+    pub name: String,
+    pub kind: Kind,
+    pub columns: Vec<RelatedColumn>,
+}
+
+/// A foreign key: `from` holds the columns, `to` is what they point to, both as places in
+/// [`Relations::tables`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Link {
+    /// Empty: the database gives it none.
+    pub name: String,
+    pub from: usize,
+    pub to: usize,
+    pub from_columns: Vec<String>,
+    pub to_columns: Vec<String>,
+    /// At most one row of `from` for each of `to`.
+    pub unique: bool,
+    /// A row of `from` may point to nothing.
+    pub optional: bool,
+}
+
+/// How tables point to each other: those around one table, or a schema's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Relations {
+    /// The table asked about first, then those with the most relations. Empty: there are none.
+    pub tables: Vec<Related>,
+    pub links: Vec<Link>,
+    /// How many tables have a relation: more than `tables` past [`MAX_RELATED`].
+    pub found: usize,
+    /// The schema's tables with none, which are not in the drawing.
+    pub alone: usize,
+}
+
+/// The tables to draw of those `links` join, and how many they are in all: `centre` first, then
+/// those with the most relations.
+pub(super) fn most_related<T: Copy + Eq + Hash>(links: &[(T, T)], centre: Option<T>) -> (Vec<T>, usize) {
+    let mut count: HashMap<T, usize> = HashMap::new();
+    let mut found = Vec::new();
+    for t in links.iter().flat_map(|&(a, b)| [a, b]) {
+        let n = count.entry(t).or_default();
+        if *n == 0 {
+            found.push(t);
+        }
+        *n += 1;
+    }
+    let all = found.len();
+    // A stable sort: those with as many stay in the order they came in.
+    found.sort_by_key(|t| (Some(*t) != centre, std::cmp::Reverse(count[t])));
+    found.truncate(MAX_RELATED);
+    (found, all)
+}
+
+/// The links of `centre`, and those among the tables these join.
+pub(super) fn around<T: Copy + Eq + Hash>(links: &[(T, T)], centre: T) -> HashSet<T> {
+    let mut near: HashSet<T> = links.iter().filter(|(a, b)| *a == centre || *b == centre).flat_map(|&(a, b)| [a, b]).collect();
+    near.insert(centre);
+    near
 }
 
 // ----- A table's rows -----
@@ -265,6 +345,18 @@ mod tests {
         assert_eq!(in_filter("a = 1", Some((4, 1))), None);
         assert_eq!(in_filter("a = 1", Some((1, 15))), None);
         assert_eq!(in_filter("", Some((3, 1))), None);
+    }
+
+    #[test]
+    fn the_tables_with_the_most_relations() {
+        // 0 is joined to 1 to 99, and 99 to itself and 98.
+        let mut links: Vec<(usize, usize)> = (1..100).map(|n| (n, 0)).collect();
+        links.extend([(99, 99), (99, 98)]);
+        let (tables, all) = most_related(&links, None);
+        assert_eq!((tables.len(), all, &tables[..4]), (MAX_RELATED, 100, &[0, 99, 98, 1][..]));
+        assert_eq!(most_related(&links, Some(50)).0[..3], [50, 0, 99]);
+        assert_eq!(most_related::<usize>(&[], None), (vec![], 0));
+        assert_eq!(around(&links, 98), HashSet::from([98, 0, 99]));
     }
 
     #[test]

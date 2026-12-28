@@ -27,6 +27,8 @@
     "allow-set-check-updates",
     "allow-set-shortcuts",
     "allow-queries-list",
+    "allow-query-save",
+    "allow-query-delete",
     "allow-update-system",
     "allow-apply-window-vibrancy",
     "allow-set-app-theme",

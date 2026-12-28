@@ -17,7 +17,7 @@
   import type { Look } from '$sessions/skeinImport';
   import SecretsPanel from '$sessions/SecretsPanel.svelte';
   import SshConfigPanel from '$sessions/SshConfigPanel.svelte';
-  import MacrosPanel from '../sessions/settings/MacrosPanel.svelte';
+  import LibraryPage from '../sessions/settings/LibraryPage.svelte';
   import SessionsPanel from '../sessions/settings/SessionsPanel.svelte';
   import SkeinImport from '../sessions/settings/SkeinImport.svelte';
   import TerminalPanel from '../sessions/settings/TerminalPanel.svelte';
@@ -90,7 +90,7 @@
 
 <div class="page">
   {#if page === 'macros'}
-    <MacrosPanel />
+    <LibraryPage />
   {:else if page === 'terminal'}
     <TerminalPanel {recent} />
   {:else if page === 'connections'}

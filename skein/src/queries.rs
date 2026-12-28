@@ -12,23 +12,19 @@
 //! ```
 //!
 //! - `hosts=` and `groups=`, comma-separated, as a macro's; neither: everywhere. `engine=postgres`
-//!   or `sqlite`; none: both. `bar`: on the bar under the results. `run`: its shortcut and its
-//!   button on the bar run it instead of loading it.
+//!   or `sqlite`; none: both. `bar`: on the bar under the results. `run`: choosing it
+//!   runs it instead of loading it. `description=`, `icon=`, `color=`: how it looks, as a macro does (since 1.10.0; an
+//!   older Kairo does not read a file that has one of them).
 //! - A file without that line is a query too, named as its file.
 //! - A file that does not read is reported, and the others still load.
 
-use crate::macros::{check_keys, keys_form, read_small, remove, slug_or, unique, valid_file, Fit, Macro, Macros};
+use crate::library::{check_look, writing, Folder, Item};
+use crate::macros::{check_keys, keys_form, Fit, Macro, Macros};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 /// How the first line starts.
 const HEAD: &str = "--:";
-const MAX_FILES: usize = 1000;
-
-/// Writes take this, so two never interleave.
-static WRITE: Mutex<()> = Mutex::new(());
 
 /// The databases a query is written for: the kinds of host that open as a query tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +48,15 @@ impl Engine {
 #[serde(deny_unknown_fields)]
 pub struct Query {
     pub name: String,
+    /// One line on what it is for, as a macro's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// A Lucide icon for the bar and the list, as a macro's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `#rrggbb`: the icon's colour, and the label's when there is no icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     /// The word the editor offers to replace by the query.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<String>,
@@ -60,7 +65,7 @@ pub struct Query {
     pub keys: Option<String>,
     #[serde(default)]
     pub bar: bool,
-    /// Its shortcut and its button on the bar run it, reading only, instead of loading it.
+    /// Choosing it (in the list, on the bar, by its shortcut) runs it, reading only, instead of loading it.
     #[serde(default)]
     pub run: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +111,7 @@ pub fn check(q: &Query) -> Result<(), String> {
             return Err(format!("word={w:?}: one word of letters, digits and _, not starting with a digit"));
         }
     }
+    check_look(q.description.as_deref(), q.icon.as_deref(), q.color.as_deref())?;
     if let Some(k) = &q.keys {
         check_keys(k).map_err(|e| format!("keys={k:?}: {e}"))?;
     }
@@ -139,6 +145,9 @@ pub fn parse(file: &str, text: &str) -> Result<Query, String> {
             };
             match k.as_str() {
                 "name" => q.name = v,
+                "description" => q.description = Some(v),
+                "icon" => q.icon = Some(v),
+                "color" => q.color = Some(v),
                 "word" => q.word = Some(v),
                 "keys" => q.keys = Some(v),
                 "bar" => q.bar = flag()?,
@@ -152,7 +161,7 @@ pub fn parse(file: &str, text: &str) -> Result<Query, String> {
                 }
                 "hosts" => q.hosts = list(),
                 "groups" => q.groups = list(),
-                _ => return Err(first(format!("unknown key {k:?} (name, word, keys, bar, run, engine, hosts, groups)"))),
+                _ => return Err(first(format!("unknown key {k:?} (name, description, icon, color, word, keys, bar, run, engine, hosts, groups)"))),
             }
         }
     }
@@ -169,6 +178,11 @@ pub fn format(q: &Query) -> String {
     };
     let mut line = format!("{HEAD} name=\"{}\"", q.name.replace('\\', "\\\\").replace('"', "\\\""));
     let mut add = |k: &str, v: &str| line.push_str(&format!(" {k}={}", quoted(v)));
+    for (key, value) in [("description", &q.description), ("icon", &q.icon), ("color", &q.color)] {
+        if let Some(v) = value {
+            add(key, v);
+        }
+    }
     if let Some(w) = &q.word {
         add("word", w);
     }
@@ -192,49 +206,50 @@ pub fn format(q: &Query) -> String {
     format!("{line}\n{}\n", q.sql.trim_end())
 }
 
+impl Item for Query {
+    const WHAT: &'static str = "query";
+    const FOLDER: &'static str = "queries";
+    const EXTENSION: &'static str = ".sql";
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn read(file: &str, text: &str) -> Result<Self, String> {
+        parse(file, text)
+    }
+    fn write(&self) -> String {
+        format(self)
+    }
+}
+
 /// Where the queries are kept: `queries/` in skein's config folder.
 #[derive(Clone, Debug)]
 pub struct Store {
-    dir: PathBuf,
+    queries: Folder<Query>,
 }
 
 impl Store {
     /// `dir`: skein's config folder (the folder of hosts.toml).
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir: dir.join("queries") }
+        Self { queries: Folder::new(&dir) }
     }
 
     pub fn dir(&self) -> &PathBuf {
-        &self.dir
+        self.queries.dir()
     }
 
-    fn path(&self, file: &str) -> Result<PathBuf, String> {
-        if !valid_file(file) {
-            return Err(format!("{file:?} is not a query file name"));
-        }
-        Ok(self.dir.join(format!("{file}.sql")))
-    }
-
-    fn read(&self, file: &str) -> Result<Query, String> {
-        parse(file, &read_small(&self.path(file)?)?)
+    /// The queries' own folder: reading and deleting one.
+    pub fn folder(&self) -> &Folder<Query> {
+        &self.queries
     }
 
     /// Every file, by name. A shortcut that a macro or an earlier query has too is taken off the
     /// query and said, so no key does two things.
     pub fn files(&self, macros: &[Macro]) -> Vec<QueryFile> {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return Vec::new() };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".sql")).map(str::to_string))
-            .filter(|n| valid_file(n))
-            .collect();
-        names.sort();
-        names.truncate(MAX_FILES);
         let mut taken: Vec<(String, String)> = macros.iter().filter_map(|m| Some((keys_form(m.keys.as_deref()?), format!("the macro {:?}", m.name)))).collect();
-        names
+        self.queries
+            .files()
             .into_iter()
-            .map(|file| match self.read(&file) {
+            .map(|(file, q)| match q {
                 Ok(mut q) => {
                     let mut problem = None;
                     if let Some(k) = q.keys.clone() {
@@ -270,51 +285,29 @@ impl Store {
     pub fn save(&self, old: Option<&str>, q: &Query, macros: &[Macro]) -> Result<String, String> {
         let q = Query { sql: q.sql.replace("\r\n", "\n").trim_end().to_string(), ..q.clone() };
         check(&q)?;
-        if let Some(o) = old {
-            self.path(o)?;
-        }
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        let files = self.files(&[]);
-        let others = || files.iter().filter(|f| Some(f.file.as_str()) != old);
-        if others().any(|f| f.query.as_ref().is_some_and(|x| x.name == q.name)) {
-            return Err(format!("a query named {:?} exists already", q.name));
-        }
-        if let Some(k) = &q.keys {
+        self.queries.save(old, &q, |_| {
+            let Some(k) = &q.keys else { return Ok(()) };
             let form = keys_form(k);
             let same = |keys: &Option<String>| keys.as_deref().is_some_and(|k| keys_form(k) == form);
             if let Some(m) = macros.iter().find(|m| same(&m.keys)) {
                 return Err(format!("{k} is the shortcut of the macro {:?}", m.name));
             }
-            if let Some(x) = others().filter_map(|f| f.query.as_ref()).find(|x| same(&x.keys)) {
+            // As the list has them: of two files with one shortcut, only the first holds it.
+            let mut held = self.files(&[]).into_iter().filter(|f| Some(f.file.as_str()) != old).filter_map(|f| f.query);
+            if let Some(x) = held.find(|x| same(&x.keys)) {
                 return Err(format!("{k} is the shortcut of the query {:?}", x.name));
             }
-        }
-        let base = slug_or(&q.name, "query");
-        let file = match old {
-            Some(o) if o == base || o.strip_prefix(&base).and_then(|r| r.strip_prefix('-')).is_some_and(|n| n.parse::<u32>().is_ok()) => o.to_string(),
-            _ => {
-                let taken: HashSet<String> = others().map(|f| f.file.clone()).collect();
-                unique(&base, &taken)
-            }
-        };
-        let text = format(&q);
-        if parse(&file, &text).as_ref() != Ok(&q) {
-            return Err("the query would not read back as written".into());
-        }
-        crate::settings::write_private(&self.path(&file)?, &text)?;
-        if let Some(o) = old.filter(|o| *o != file) {
-            remove(&self.path(o)?)?;
-        }
-        Ok(file)
+            Ok(())
+        })
     }
 
     /// Writes a query's text and leaves its first line as it is. `was`: the text it had when it
     /// was read; false, and nothing written, when the file holds another one now (changed in
     /// another editor or window).
     pub fn save_text(&self, file: &str, sql: &str, was: &str) -> Result<bool, String> {
-        let path = self.path(file)?;
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        let text = read_small(&path)?;
+        let path = self.queries.path(file)?;
+        let _w = writing();
+        let text = self.queries.text(file)?;
         let now = parse(file, &text)?;
         if now.sql != was.replace("\r\n", "\n").trim_end() {
             return Ok(false);
@@ -337,18 +330,16 @@ impl Store {
 
     /// Removes a query's file; one already gone is fine.
     pub fn delete(&self, file: &str) -> Result<(), String> {
-        let path = self.path(file)?;
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-        remove(&path)
+        self.queries.delete(file)
     }
 
     /// A folder of the list renamed: the queries for `old` are for `new`; for both when `keep`
     /// (as `macros::Store::rename_group`). A file that does not read is left alone.
     pub fn rename_group(&self, old: &str, new: &str, keep: bool) -> Result<(), String> {
-        let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let _w = writing();
         for f in self.files(&[]) {
             // From the file, not the list: a shortcut taken off there stays in the file.
-            let Ok(mut q) = self.read(&f.file) else { continue };
+            let Ok(mut q) = self.queries.read(&f.file) else { continue };
             let Some(at) = q.groups.iter().position(|g| g.eq_ignore_ascii_case(old)) else { continue };
             match q.groups.iter().any(|g| g.eq_ignore_ascii_case(new)) {
                 true if keep => continue,
@@ -359,7 +350,7 @@ impl Store {
             // A name with a comma cannot be written here: the query keeps the old one, and says
             // nothing wrong.
             if check(&q).is_ok() {
-                crate::settings::write_private(&self.path(&f.file)?, &format(&q))?;
+                crate::settings::write_private(&self.queries.path(&f.file)?, &format(&q))?;
             }
         }
         Ok(())
@@ -409,6 +400,7 @@ mod tests {
         assert_eq!(parse("x", &format(&q)), Ok(q.clone()));
         q.hosts = vec!["shop-*".into(), "db 1".into()];
         q.groups = vec!["Lab two".into()];
+        (q.description, q.icon, q.color) = (Some("What it \"is\" for".into()), Some("chart-bar".into()), Some("#aa3355".into()));
         (q.word, q.keys, q.engine, q.bar, q.run) = (Some("big".into()), Some("Cmd+Shift+1".into()), Some(Engine::Sqlite), true, true);
         assert_eq!(parse("x", &format(&q)), Ok(q));
     }
@@ -425,17 +417,19 @@ mod tests {
         put(&s, "g-flag", "--: bar=maybe\nselect 1");
         std::fs::write(s.dir().join("h-bytes.sql"), b"select '\xff\xfe'").unwrap();
         std::fs::write(s.dir().join("i-huge.sql"), vec![b'x'; 300 * 1024]).unwrap();
+        put(&s, "j-icon", "--: icon=../x\nselect 1");
+        put(&s, "k-color", "--: color=red\nselect 1");
         put(&s, "good", ORDERS);
         put(&s, "plain", "select 2");
         std::fs::write(s.dir().join("notes.txt"), "not a query").unwrap();
         std::fs::create_dir(s.dir().join("folder.sql")).unwrap();
         let files = s.files(&[]);
-        assert_eq!(files.len(), 11);
+        assert_eq!(files.len(), 13);
         for f in &files {
             let good = ["good", "plain"].contains(&f.file.as_str());
             assert_eq!((f.query.is_some(), f.problem.is_none()), (good, good), "{f:?}");
         }
-        assert_eq!(s.warnings(&[]).len(), 9);
+        assert_eq!(s.warnings(&[]).len(), 11);
         assert_eq!(s.warnings(&[])[0], "queries/a-quote.sql: the first line: name: a quote is not closed");
     }
 

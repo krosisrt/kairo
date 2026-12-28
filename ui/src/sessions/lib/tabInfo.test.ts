@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { againTitle, readLive, readSession, saveSession } from './tabInfo';
+import { againTitle, readLive, readSession, saveSession, whyNotKept } from './tabInfo';
 
 describe('a saved session', () => {
   it('a password that an older Kairo kept in an address goes', () => {
@@ -35,6 +35,10 @@ describe('a saved session', () => {
     for (const sql of ["alter role app PassWord 'x'", "select dblink('postgresql://app:x@db1/shop', 'select 1')"]) expect(saveSession({ ...at, sql })).toEqual(at);
     const sql = "select 'https://example.com/a', now()::date, 'anna@example.com'";
     expect(saveSession({ ...at, sql })).toEqual({ ...at, sql });
+  });
+
+  it('and the tab can say why', () => {
+    expect([{ sql: 'select 1' }, { sql: "set app.token to 'x'" }, { sql: 'select 1', was: "set app.token to 'x'" }, { sql: 'x'.repeat(300_000) }, {}].map(whyNotKept)).toEqual([null, 'secret', 'secret', 'long', null]);
   });
 
   it('of a saved query without the text it had, only the typed text is taken', () => {

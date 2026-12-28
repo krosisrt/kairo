@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * A Lucide icon to pick: a search box and a grid of matches (a few suggestions when the box is
-   * empty). Hosts (HostInfo) and macros (Settings › Macros, SKEIN-39) share it.
+   * empty). Hosts (HostInfo) and macros and queries (Settings › Library, SKEIN-39) share it.
    */
   import LucideIcon from './LucideIcon.svelte';
   import { searchIcons } from './lucide.svelte';
@@ -22,7 +22,7 @@
   const hits = $derived(searchIcons(query, 40));
 </script>
 
-<input class="icon-search" bind:value={query} placeholder="Find a Lucide icon: server, database…" spellcheck="false" aria-label="Find an icon" />
+<input class="icon-search" bind:value={query} placeholder="Find a Lucide icon: server, database…" spellcheck="false" aria-label="Find an icon" onkeydown={(e) => e.key === 'Enter' && e.preventDefault()} />
 <div class="icon-grid">
   {#each query ? hits : suggested as name (name)}
     <button type="button" class:on={name === value} onclick={() => onpick(name)} title={name} aria-label="Icon {name}">

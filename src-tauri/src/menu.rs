@@ -126,7 +126,7 @@ const SESSION_ITEMS: &[(&str, &str)] = &[
     ("splitWith", "Split with…"),
     ("", ""),
     ("hostFiles", "Files of the Host"),
-    ("macroList", "Macros"),
+    ("macroList", "Library"),
     ("macroBar", "Macro Bar"),
     ("broadcast", "Broadcast Input"),
     ("", ""),

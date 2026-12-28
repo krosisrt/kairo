@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { action, applies, findQueries, keysTaken, scopeOf, scopes, sections, useQuery, WAYS, whereOf, withKeys, withWord, type Query, type QueryFile, type QueryTab, type Saved } from './queries';
+import { action, applies, keysTaken, scopeOf, scopes, useQuery, WAYS, fitOf, whereOf, withKeys, withWord, type Query, type QueryFile, type QueryTab, type Saved } from './queries';
 
 const query = (q: Partial<Query> = {}): Query => ({ name: 'Orders', bar: false, run: false, sql: 'select 1', ...q });
 const saved = (q: Partial<Query> = {}, databases: QueryFile['databases'] = []): Saved => ({ file: (q.name ?? 'orders').toLowerCase().replace(/ /g, '-'), query: query(q), problem: null, databases });
 
 /** A tab that writes down what is done to it. */
-function tab(o: Partial<{ busy: boolean; answer: boolean; connected: boolean; retyped: boolean }> = {}) {
+function tab(o: Partial<{ busy: boolean; answer: boolean; connected: boolean; retyped: boolean; unclosed: boolean }> = {}) {
   const did: string[] = [];
   let text = 'mine';
   const t: QueryTab = {
@@ -14,6 +14,7 @@ function tab(o: Partial<{ busy: boolean; answer: boolean; connected: boolean; re
     load(q) {
       did.push('load');
       text = q.query.sql;
+      return !o.unclosed;
     },
     async ask(labels) {
       did.push(`ask ${labels.join()}`);
@@ -34,10 +35,10 @@ function tab(o: Partial<{ busy: boolean; answer: boolean; connected: boolean; re
 }
 
 describe('loading never runs', () => {
-  it('only play and ⌘Enter run; a shortcut and the bar when the query says so', () => {
+  it('only play and ⌘Enter run; a choice does when the query says so', () => {
     const runs = (run: boolean) => WAYS.filter((w) => action({ run }, w) === 'run');
     expect(runs(false)).toEqual(['play', 'mod-enter', 'palette-mod-enter']);
-    expect(runs(true)).toEqual(['bar', 'shortcut', 'play', 'mod-enter', 'palette-mod-enter']);
+    expect(runs(true)).toEqual(['click', 'enter', 'palette', 'bar', 'shortcut', 'play', 'mod-enter', 'palette-mod-enter']);
   });
   it('from every way that loads, whatever the query and the tab', async () => {
     for (const run of [false, true])
@@ -78,6 +79,10 @@ describe('running directly', () => {
     expect(await run('select 1', { connected: false })).toEqual(['load', 'connected?', 'say']);
     expect(await run('select 1', { retyped: true })).toEqual(['load', 'connected?']);
   });
+  it('not when it could not be put there', async () => {
+    expect(await run('select 1', { unclosed: true })).toEqual(['load']);
+    expect(await run('select 1; select 2', { unclosed: true })).toEqual(['load']);
+  });
   it('leaves a running statement alone', async () => {
     expect(await run('select 1', { busy: true })).toEqual(['say']);
     const { t, did } = tab({ busy: true });
@@ -94,29 +99,13 @@ describe('the list', () => {
     saved({ name: 'Logins', hosts: ['logs'], word: 'oc', keys: 'Ctrl+Alt+O' }, [{ host: 'logs', fit: 'host' }]),
     { file: 'broken', query: null, problem: 'the first line: …', databases: [] },
   ];
-  it('puts the closest first, and the rest apart', () => {
-    const s = sections(files, 'shop');
-    expect(s.here.map((x) => [x.title, x.items.map((i) => i.query.name)])).toEqual([
-      ['shop', ['Mine']],
-      ['Production', ['Orders']],
-      ['Any PostgreSQL', ['Sizes']],
-    ]);
-    expect(s.others.map((q) => q.query.name)).toEqual(['Logins']);
-    expect(sections(files, null).others).toEqual([]);
-    expect(sections(files, null).here.flatMap((x) => x.items)).toHaveLength(4);
+  it('says where one applies, and how closely', () => {
+    expect(files.map((f) => fitOf(f, 'shop'))).toEqual(['everywhere', 'group', 'host', null, null]);
     expect(whereOf(query())).toBe('Every database');
   });
   it('a file opened by itself takes what is for every database, or every SQLite one', () => {
     const some = [...files, saved({ name: 'Any' }), saved({ name: 'Lite', engine: 'sqlite' })];
-    expect(sections(some, '/x/shop.db').here.flatMap((x) => x.items.map((q) => q.query.name)).sort()).toEqual(['Any', 'Lite']);
-    expect(applies(files[4], '/x/shop.db')).toBe(false);
-  });
-  it('finds by name, word and text', () => {
-    const names = (t: string) => findQueries(files, t).map((f) => f.file);
-    expect(names('')).toHaveLength(5);
-    expect(names('size')).toEqual(['sizes']);
-    expect(names('relation_size')).toEqual(['sizes']);
-    expect(names('oc')).toContain('orders');
+    expect(some.filter((f) => applies(f, '/x/shop.db')).map((f) => f.file)).toEqual(['any', 'lite']);
   });
   it('a shortcut and a word take the one of the database in front', () => {
     const e = { code: 'KeyO', ctrlKey: true, altKey: true, shiftKey: false, metaKey: false };

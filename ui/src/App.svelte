@@ -1607,7 +1607,7 @@
       };
       keep(await onFilesHanded(() => void takeHanded()));
       void takeHanded();
-      // Settings › Macros' Run on the current tab, where no session was ever opened (Sessions.svelte has the rest).
+      // Settings › Library's Run on the current tab, where no session was ever opened (Sessions.svelte has the rest).
       const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
       keep(await getCurrentWebviewWindow().listen('macro-test', () => {
         if (!sessions.ui) void dialog.alert('There is no terminal here to run the macro on.');

@@ -2,7 +2,7 @@
 title: "The kairo command"
 description: "Every subcommand, option and exit code of the command line"
 order: 106
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: reference.command-line -->
@@ -63,7 +63,7 @@ Prints one line of JSON. Here it is with line breaks:
 
 ```json
 {
-  "version": "1.9.1",
+  "version": "1.10.0",
   "api": 1,
   "hosts": [
     { "alias": "web1", "group": "Production", "label": "web1", "id": "…", "kind": "ssh" }

@@ -53,6 +53,8 @@ ring = "0.17"
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
 futures-util = { version = "0.3", default-features = false }
 bytes = "1"
+# Which SQL may be kept: a text that may hold a secret is not (src/db/secrets.rs). In the tree already.
+regex = "1"
 
 # The names of the stored secrets (Settings, Secrets): keyring reads only an entry whose name is
 # known. The same crates keyring uses.

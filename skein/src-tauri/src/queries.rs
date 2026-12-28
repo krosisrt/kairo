@@ -64,11 +64,21 @@ pub fn queries_list(state: State<'_, Hosts>) -> Result<Vec<Listed>, String> {
         .collect())
 }
 
+#[derive(Clone, Serialize)]
+struct Renamed {
+    from: String,
+    to: String,
+}
+
 /// Saves a query with its settings; `file`: the one it was read from (None for a new one).
 /// Returns its file.
 #[tauri::command]
 pub fn query_save(state: State<'_, Hosts>, app: AppHandle, file: Option<String>, query: Query) -> Result<String, String> {
     let saved = store(&state)?.save(file.as_deref(), &query, &state.macros().macros)?;
+    // The tabs that hold it follow, in every window.
+    if let Some(from) = file.filter(|f| *f != saved) {
+        let _ = app.emit("query-renamed", Renamed { from, to: saved.clone() });
+    }
     changed(&app);
     Ok(saved)
 }

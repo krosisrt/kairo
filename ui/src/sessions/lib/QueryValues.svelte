@@ -11,12 +11,15 @@
     name,
     database,
     labels,
+    fallbacks,
     last,
     onanswer,
   }: {
     name: string;
     database: string;
     labels: string[];
+    /** The value of a field that is left empty, shown in it in grey. */
+    fallbacks: Record<string, string>;
     last: Record<string, Given>;
     onanswer: (values: Record<string, Given> | null) => void;
   } = $props();
@@ -31,7 +34,7 @@
   });
 
   function run() {
-    const empty = values.findIndex((v) => !v.none && !v.text);
+    const empty = values.findIndex((v, i) => !v.none && !v.text && !fallbacks[labels[i]]);
     if (empty >= 0) return fields()[empty]?.focus();
     onanswer(Object.fromEntries(labels.map((l, i) => [l, { ...values[i] }])));
   }
@@ -64,7 +67,7 @@
       {#each labels as l, i (l)}
         <label for="value-{i}">{l}</label>
         <span class="value">
-          <input id="value-{i}" value={values[i].none ? '' : values[i].text} placeholder={values[i].none ? 'NULL' : ''} oninput={(e) => (values[i] = { text: e.currentTarget.value, none: false })} />
+          <input id="value-{i}" value={values[i].none ? '' : values[i].text} placeholder={values[i].none ? 'NULL' : fallbacks[l]} oninput={(e) => (values[i] = { text: e.currentTarget.value, none: false })} />
           <button type="button" class="tk-btn" class:tk-on={values[i].none} aria-pressed={values[i].none} aria-label="{l}: no value (NULL)" onclick={() => (values[i].none = !values[i].none)}>NULL</button>
         </span>
       {/each}

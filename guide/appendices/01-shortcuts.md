@@ -123,7 +123,7 @@ new pane below.
 | Copy in a terminal | <kbd>⌘C</kbd> |  | <kbd>Ctrl+Shift+C</kbd> |
 | Paste in a terminal | <kbd>⌘V</kbd> |  | <kbd>Ctrl+Shift+V</kbd> |
 | The host’s files | <kbd>⌘⇧E</kbd> |  | <kbd>Ctrl+Shift+Alt+F</kbd> |
-| All macros and aliases | <kbd>⌘⇧S</kbd> |  | <kbd>Ctrl+Shift+Alt+S</kbd> |
+| The Library: macros, queries, aliases | <kbd>⌘⇧S</kbd> |  | <kbd>Ctrl+Shift+Alt+S</kbd> |
 | Session logs | <kbd>⌘⇧L</kbd> |  | <kbd>Ctrl+Shift+Alt+L</kbd> |
 
 ### Zoom

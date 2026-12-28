@@ -130,6 +130,7 @@
     "allow-db-objects",
     "allow-db-find",
     "allow-db-structure",
+    "allow-db-relations",
     "allow-db-page",
     "allow-db-names",
     "allow-db-columns",

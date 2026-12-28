@@ -2,7 +2,7 @@
 
 use super::Part;
 use crate::settings::write_private;
-use crate::{macros, queries, tunnels};
+use crate::{library, macros, queries, tunnels};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,7 +45,7 @@ pub fn macros(from: &macros::Store, to: &macros::Store) -> Part {
             }
             None => free(&to.macros_dir(), &f.file, "toml"),
         };
-        match from.read(&f.file).and_then(|text| write_private(&path, &text)) {
+        match from.folder().text(&f.file).and_then(|text| write_private(&path, &text)) {
             Ok(()) => out.added += 1,
             Err(e) => out.left.push(format!("{}: {e}", m.name)),
         }
@@ -91,7 +91,7 @@ pub fn queries(from: &queries::Store, to: &queries::Store) -> Part {
             Some(x) if form(x) == form(&q) => out.same += 1,
             Some(_) => out.left.push(format!("{}: Kairo has another query of that name", q.name)),
             None => {
-                let text = macros::read_small(&from.dir().join(format!("{}.sql", f.file)));
+                let text = library::read_small(&from.dir().join(format!("{}.sql", f.file)));
                 match text.and_then(|t| write_private(&free(to.dir(), &f.file, "sql"), &t)) {
                     Ok(()) => out.added += 1,
                     Err(e) => out.left.push(format!("{}: {e}", q.name)),

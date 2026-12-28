@@ -1,17 +1,16 @@
 <script lang="ts">
   /**
-   * Settings › Macros (SKEIN-13, docs/macros/PLAN.md): one file per macro in `macros/`, the
-   * aliases together in `aliases.toml`. The list on the left; on the right the macro being edited
-   * (Save writes it: a macro is several fields, and a half-typed one must not run), or the
-   * aliases. Run on the current tab tries the macro as it stands, saved or not.
+   * Settings › Library (SKEIN-13, docs/macros/PLAN.md; docs/commands/PROPOSAL.md): one file per macro in
+   * `macros/`, one per saved query in `queries/`, the aliases together in `aliases.toml`. The list on the
+   * left; on the right the one being edited (Save writes it: it is several fields, and a half-typed one
+   * must not run), or the aliases. Run on the current tab tries a macro as it stands, saved or not.
    */
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { onMount } from 'svelte';
-  import { MORE_COLOURS } from '@krosis/theme-kit';
-  import { ColourSwatch } from '@krosis/theme-kit/svelte';
   import Icon from '$sessions/Icon.svelte';
-  import IconPicker from '$sessions/IconPicker.svelte';
+  import KeysField from '$sessions/KeysField.svelte';
+  import LookField from '$sessions/LookField.svelte';
   import LucideIcon from '$sessions/LucideIcon.svelte';
   import { iconNode } from '$sessions/lucide.svelte';
   import { setMacroBar, ui } from '$sessions/interface.svelte';
@@ -27,7 +26,6 @@
     draftProblems,
     fromDraft,
     hasProblems,
-    keysFromEvent,
     newStep,
     splitList,
     starterPicks,
@@ -38,10 +36,13 @@
     type Draft,
     type MacroFile,
   } from '$sessions/macroEdit';
+  import { ENGINES, keysTaken as queryKeysTaken, whereOf, type QueryFile } from '$sessions/queries';
+  import { blankQuery, fromQueryDraft, queryProblems, toQueryDraft, type QueryDraft } from '$sessions/queryEdit';
 
   const os = platform(navigator.userAgent);
 
   let files = $state<MacroFile[]>([]);
+  let queryFiles = $state<QueryFile[]>([]);
   let savedAliases = $state<AliasData[]>([]);
   let aliasWarnings = $state<string[]>([]);
   let splitNote = $state<string | null>(null);
@@ -49,10 +50,7 @@
   let error = $state('');
   let notes = $state<string[]>([]);
 
-  // A macro's look on the bar (SKEIN-39): a Lucide icon and its colour, as a host's.
-  const MACRO_ICONS = ['terminal', 'play', 'activity', 'scroll-text', 'database', 'hard-drive', 'cpu', 'container', 'rotate-cw', 'search', 'bug', 'zap'];
-
-  type Selection = { kind: 'macro'; file: string } | { kind: 'new' } | { kind: 'aliases' } | { kind: 'starter' } | null;
+  type Selection = { kind: 'macro' | 'query'; file: string } | { kind: 'new' | 'newQuery' } | { kind: 'aliases' } | { kind: 'starter' } | null;
 
   // ----- Starter macros (SKEIN-35, docs/macros/STARTER.md). Since SKEIN-38 (owner, 2026-12-15)
   // Skein adds them by itself at the first start; this list only brings back deleted ones. -----
@@ -98,7 +96,7 @@
     error = '';
     notes = [];
     selected = { kind: 'starter' };
-    draft = null;
+    draft = query = null;
     original = '';
     try {
       await loadStarter();
@@ -119,8 +117,19 @@
   }
   let selected = $state<Selection>(null);
   let draft = $state<Draft | null>(null);
+  /** The query being edited; never both. */
+  let query = $state<QueryDraft | null>(null);
   let original = $state('');
-  const dirty = $derived(draft !== null && JSON.stringify(draft) !== original);
+  const edited = $derived(draft ?? query);
+  const dirty = $derived(edited !== null && JSON.stringify(edited) !== original);
+  let recording = $state(false);
+  /** Why the keys pressed for a query were not taken. */
+  let keysNote = $state('');
+  const queryWrong = $derived.by(() => {
+    if (!query) return null;
+    return { ...queryProblems(query), keys: keysNote || appHas(query.keys, os) || undefined };
+  });
+  const canSaveQuery = $derived(query !== null && dirty && queryWrong !== null && !queryWrong.name && !queryWrong.word && !queryWrong.sql && !appHas(query.keys, os));
   /** In a terminal, where a macro's key works, the app has it already. */
   const appKeys = (keys: string | null | undefined) => (keys && whyNotKeys(keys)) || appHas(keys, os, ['terminal']);
   const problems = $derived.by(() => {
@@ -142,6 +151,11 @@
     return sel?.kind === 'macro' ? files.find((f) => f.file === sel.file) : undefined;
   });
 
+  const currentQuery = $derived.by(() => {
+    const sel = selected;
+    return sel?.kind === 'query' ? queryFiles.find((f) => f.file === sel.file) : undefined;
+  });
+
   // The aliases as edited: groups and hosts as typed.
   interface AliasRow {
     name: string;
@@ -156,7 +170,11 @@
 
   async function load() {
     try {
-      const list = await invoke<{ files: MacroFile[]; aliases: AliasData[]; aliasWarnings: string[]; splitNote: string | null }>('macros_list');
+      const [list, saved] = await Promise.all([
+        invoke<{ files: MacroFile[]; aliases: AliasData[]; aliasWarnings: string[]; splitNote: string | null }>('macros_list'),
+        invoke<QueryFile[]>('queries_list'),
+      ]);
+      queryFiles = saved;
       files = list.files;
       savedAliases = list.aliases;
       aliasWarnings = list.aliasWarnings;
@@ -171,6 +189,11 @@
         if (f) show(f);
         else selected = null;
       }
+      if (sel?.kind === 'query' && !dirty) {
+        const f = queryFiles.find((x) => x.file === sel.file);
+        if (f) showQuery(f);
+        else selected = query = null;
+      }
     } catch (e) {
       error = String(e);
     }
@@ -179,7 +202,7 @@
   onMount(() => {
     void load().then(takeRequest);
     const un = listen('hosts-changed', () => void load());
-    // The macro list's Edit, Save Selection as Macro, a recording (SKEIN-30).
+    // The Library's Edit, Save Selection as Macro, a recording (SKEIN-30).
     const unOpen = listen('macro-open', () => void load().then(takeRequest));
     return () => {
       void un.then((f) => f());
@@ -187,12 +210,17 @@
     };
   });
 
-  /** Shows what the main window asked for: a macro's file, or a new draft (not saved). */
+  /** Shows what the main window asked for: a macro's or a query's file, or a new draft (not saved). */
   async function takeRequest() {
     const req = takeMacroOpen();
     if (!req) return;
     if ('aliases' in req) {
       await pickAliases();
+      return;
+    }
+    if ('query' in req) {
+      const f = queryFiles.find((x) => x.file === req.query);
+      if (f) await pickQuery(f);
       return;
     }
     if ('file' in req) {
@@ -204,19 +232,29 @@
     error = '';
     notes = [];
     selected = { kind: 'new' };
+    query = null;
     draft = toDraft(req.draft);
     original = '';
   }
 
   function show(f: MacroFile) {
     selected = { kind: 'macro', file: f.file };
+    query = null;
     draft = f.macro ? toDraft(f.macro) : null;
     original = JSON.stringify(draft);
     recording = false;
   }
+  function showQuery(f: QueryFile) {
+    selected = { kind: 'query', file: f.file };
+    draft = null;
+    query = f.query ? toQueryDraft(f.query) : null;
+    original = JSON.stringify(query);
+    keysNote = '';
+    recording = false;
+  }
 
   async function leave(): Promise<boolean> {
-    const name = draft?.name.trim() || 'the new macro';
+    const name = edited?.name.trim() || (query ? 'the new query' : 'the new macro');
     if (dirty && !(await confirmAction(`Discard the changes to ${name}?`, 'They have not been saved.', 'Discard'))) return false;
     if (selected?.kind === 'aliases' && aliasesDirty && !(await confirmAction('Discard the changes to the aliases?', 'They have not been saved.', 'Discard'))) return false;
     return true;
@@ -229,6 +267,25 @@
     notes = [];
     show(f);
   }
+  async function pickQuery(f: QueryFile) {
+    if (selected?.kind === 'query' && selected.file === f.file) return;
+    if (!(await leave())) return;
+    error = '';
+    notes = [];
+    showQuery(f);
+  }
+
+  async function startNewQuery(from?: QueryDraft) {
+    if (!from && !(await leave())) return;
+    error = '';
+    notes = [];
+    keysNote = '';
+    selected = { kind: 'newQuery' };
+    draft = null;
+    // Nor does it take the short word: two queries on one word, and only one is offered.
+    query = from ? { ...$state.snapshot(from), name: `${from.name} copy`, keys: '', word: '' } : blankQuery();
+    original = from ? '' : JSON.stringify(query);
+  }
 
   async function startNew(from?: Draft) {
     if (!from && !(await leave())) return;
@@ -236,6 +293,7 @@
     notes = [];
     selected = { kind: 'new' };
     // A copy does not take the original's shortcut (the Mac look: both ran on one key).
+    query = null;
     draft = from ? { ...$state.snapshot(from), name: `${from.name} copy`, keys: '' } : blankDraft();
     original = from ? '' : JSON.stringify(draft);
   }
@@ -246,7 +304,7 @@
     error = '';
     notes = [];
     selected = { kind: 'aliases' };
-    draft = null;
+    draft = query = null;
     original = '';
   }
 
@@ -264,20 +322,39 @@
     }
   }
 
+  async function saveQuery() {
+    if (!query || !canSaveQuery) return;
+    try {
+      const file = await invoke<string>('query_save', { file: selected?.kind === 'query' ? selected.file : null, query: fromQueryDraft(query) });
+      error = '';
+      original = JSON.stringify(query);
+      selected = { kind: 'query', file };
+      flashSaved();
+      await load();
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   function revert() {
+    keysNote = '';
     if (selected?.kind === 'new') draft = blankDraft();
+    else if (selected?.kind === 'newQuery') query = blankQuery();
     else if (current?.macro) draft = toDraft(current.macro);
-    original = JSON.stringify(draft);
+    else if (currentQuery?.query) query = toQueryDraft(currentQuery.query);
+    original = JSON.stringify(draft ?? query);
   }
 
   async function remove() {
-    if (selected?.kind !== 'macro') return;
-    const name = current?.macro?.name ?? selected.file;
-    if (!(await confirmAction(`Delete the macro ${name}?`, `Its file, macros/${selected.file}.toml, is removed.`, 'Delete'))) return;
+    if (selected?.kind !== 'macro' && selected?.kind !== 'query') return;
+    const { kind, file } = selected;
+    const name = (kind === 'macro' ? current?.macro?.name : currentQuery?.query?.name) ?? file;
+    const path = kind === 'macro' ? `macros/${file}.toml` : `queries/${file}.sql`;
+    if (!(await confirmAction(`Delete the ${kind} ${name}?`, `Its file, ${path}, is removed.`, 'Delete'))) return;
     try {
-      await invoke('macro_delete', { file: selected.file });
+      await invoke(kind === 'macro' ? 'macro_delete' : 'query_delete', { file });
       selected = null;
-      draft = null;
+      draft = query = null;
       original = '';
       await load();
     } catch (e) {
@@ -298,10 +375,17 @@
   async function importFile() {
     if (!(await leave())) return;
     try {
-      const got = await invoke<{ files: string[]; notes: string[] } | null>('macro_import');
+      const got = await invoke<{ kind: 'macro' | 'query'; files: string[]; notes: string[] } | null>('macro_import');
       if (!got) return;
       error = '';
       await load();
+      if (got.kind === 'query') {
+        const q = queryFiles.find((f) => f.file === got.files[0]);
+        const taken = appHas(q?.query?.keys, os);
+        notes = [...got.notes, ...(taken ? [`${q!.query!.name}: ${taken}`] : [])];
+        if (q) showQuery(q);
+        return;
+      }
       const keys = files.filter((f) => got.files.includes(f.file) && appKeys(f.macro?.keys)).map((f) => `${f.macro!.name}: ${appKeys(f.macro!.keys)}`);
       notes = [...got.notes, ...keys];
       const first = files.find((f) => f.file === got.files[0]);
@@ -312,9 +396,9 @@
   }
 
   async function exportFile() {
-    if (selected?.kind !== 'macro') return;
+    if (selected?.kind !== 'macro' && selected?.kind !== 'query') return;
     try {
-      await invoke<boolean>('macro_export', { file: selected.file });
+      await invoke<boolean>('macro_export', { kind: selected.kind, file: selected.file });
     } catch (e) {
       error = String(e);
     }
@@ -326,33 +410,6 @@
     const j = i + by;
     if (j < 0 || j >= s.length) return;
     [s[i], s[j]] = [s[j]!, s[i]!];
-  }
-
-  // ----- The key recorder -----
-  // It listens on the window: WebKit does not focus a button when it is clicked, so the button's
-  // own keydown would never come (the Mac look of 0ed1877).
-  let recording = $state(false);
-  /** The key-up of a recorded combination would press a focused button again (Space, Enter). */
-  let swallowUp = false;
-  function swallowKeyUp(e: KeyboardEvent) {
-    if (!swallowUp) return;
-    e.preventDefault();
-    swallowUp = false;
-  }
-  function recordKey(e: KeyboardEvent) {
-    if (!recording || !draft) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
-      recording = false;
-      return;
-    }
-    const k = keysFromEvent(e);
-    if (k) {
-      draft.keys = k;
-      recording = false;
-      swallowUp = true;
-    }
   }
 
   // ----- Aliases -----
@@ -383,12 +440,36 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={recordKey} onkeyupcapture={swallowKeyUp} />
+{#snippet mark(icon: string | null | undefined, color: string | null | undefined)}
+  {#if icon && iconNode(icon)}<LucideIcon name={icon} size={13} color={color ?? 'currentColor'} />{/if}
+{/snippet}
+
+{#snippet rowEnd(keys: string | null | undefined, bar: boolean | undefined)}
+  {#if keys}<span class="row-keys">{showKeys(keys, os)}</span>{/if}
+  {#if bar}<span class="row-bar" title="On the bar"><Icon name="macros" size={11} /></span>{/if}
+{/snippet}
+
+{#snippet look(d: Draft | QueryDraft, kind: 'macro' | 'query')}
+  <div class="field look">
+    <span>Look</span>
+    <LookField bind:icon={d.icon} bind:color={d.color} name={d.name.trim() || `New ${kind}`} {kind} />
+  </div>
+  <label class="field">
+    <span>Bar shows</span>
+    <select value={ui.macroBar} onchange={(e) => void setMacroBar(e.currentTarget.value).catch((err) => (error = String(err)))} aria-label="The bar shows">
+      <option value="both">Icon and label</option>
+      <option value="icon">Icon only</option>
+      <option value="label">Label only</option>
+    </select>
+  </label>
+  <p class="note-small">For every macro and query on its bar. One without an icon shows its label.</p>
+{/snippet}
 
 <div class="macros">
-  <aside class="list tk-scroll" aria-label="Macros and aliases">
+  <aside class="list tk-scroll" aria-label="Macros, queries and aliases">
     <div class="list-actions">
       <button type="button" class="tk-btn" onclick={() => startNew()}>New macro</button>
+      <button type="button" class="tk-btn" onclick={() => startNewQuery()}>New query</button>
       <button type="button" class="tk-btn" onclick={importFile}>Import…</button>
     </div>
     <h3 class="tk-side-heading">Macros</h3>
@@ -401,10 +482,9 @@
         title={f.macro ? whereText(f.macro.groups, f.macro.hosts, f.macro.where) : f.problem}
         onclick={() => pick(f)}
       >
-        {#if f.macro?.icon && iconNode(f.macro.icon)}<LucideIcon name={f.macro.icon} size={13} color={f.macro.color ?? 'currentColor'} />{/if}
+        {@render mark(f.macro?.icon, f.macro?.color)}
         <span class="row-name">{f.macro?.name ?? `${f.file}.toml`}</span>
-        {#if f.macro?.keys}<span class="row-keys">{showKeys(f.macro.keys, os)}</span>{/if}
-        {#if f.macro?.bar}<span class="row-bar" title="On the bar"><Icon name="macros" size={11} /></span>{/if}
+        {@render rowEnd(f.macro?.keys, f.macro?.bar)}
       </button>
     {:else}
       <p class="list-hint">No macros yet.</p>
@@ -417,6 +497,26 @@
         <span class="row-name">Restore starter macros</span>
         {#if starterMissing}<span class="tk-badge" title="{starterMissing} deleted">{starterMissing}</span>{/if}
       </button>
+    {/if}
+    <h3 class="tk-side-heading">Queries</h3>
+    {#each queryFiles as f (f.file)}
+      <button
+        type="button"
+        class="tk-side-row row"
+        class:tk-selected={selected?.kind === 'query' && selected.file === f.file}
+        class:broken={!f.query}
+        title={f.query ? (f.problem ?? whereOf(f.query)) : f.problem}
+        onclick={() => pickQuery(f)}
+      >
+        {@render mark(f.query?.icon, f.query?.color)}
+        <span class="row-name">{f.query?.name ?? `${f.file}.sql`}</span>
+        {@render rowEnd(f.query?.keys, f.query?.bar)}
+      </button>
+    {:else}
+      <p class="list-hint">No saved queries yet.</p>
+    {/each}
+    {#if selected?.kind === 'newQuery'}
+      <button type="button" class="tk-side-row row tk-selected"><span class="row-name">{query?.name.trim() || 'New query'}</span></button>
     {/if}
     <h3 class="tk-side-heading">Aliases</h3>
     <button type="button" class="tk-side-row row" class:tk-selected={selected?.kind === 'aliases'} onclick={pickAliases}>
@@ -452,7 +552,7 @@
       <p class="hint">
         Kairo added these common commands when it first started. Each is a macro of your own, to change or delete like any other; one you
         delete does not come back by itself: tick it here to add it again. None goes on the bar or gets a shortcut: run them from the search field ({os === 'mac' ? '⌘K' : 'Ctrl+Shift+K'}) or the
-        Macros panel beside a terminal. Nothing that removes or installs passes <code>-f</code> or <code>-y</code>: Docker and apt ask first.
+        Library beside a terminal. Nothing that removes or installs passes <code>-f</code> or <code>-y</code>: Docker and apt ask first.
       </p>
       {#each STARTER_GROUPS as g (g.place)}
         {@const items = starter.filter((x) => (x.macro.where ?? '') === g.place)}
@@ -526,17 +626,12 @@
         {#if problems.name}<p class="problem">{problems.name}</p>{/if}
         <label class="field">
           <span>Description</span>
-          <input bind:value={draft.description} spellcheck="true" maxlength="200" placeholder="One line, shown in the macro list" />
+          <input bind:value={draft.description} spellcheck="true" maxlength="200" placeholder="One line, shown in the Library" />
         </label>
 
         <div class="field">
           <span>Keys</span>
-          <div class="inline">
-            <button type="button" class="tk-btn keycap" class:recording onclick={() => (recording = !recording)}>
-              {recording ? 'Press the keys…' : draft.keys ? showKeys(draft.keys, os) : 'None'}
-            </button>
-            {#if draft.keys && !recording}<button type="button" class="tk-btn" onclick={() => draft && (draft.keys = '')}>Clear</button>{/if}
-          </div>
+          <KeysField bind:value={draft.keys} bind:recording {os} />
         </div>
         {#if problems.keys}<p class="problem">{problems.keys}</p>
         {:else if keysTaken}<p class="note-small">{showKeys(draft.keys, os)} also runs {keysTaken}: where both apply, the first in the list wins.</p>{/if}
@@ -546,42 +641,7 @@
           <span>Show on the bar under the terminal</span>
         </label>
 
-        <div class="field look">
-          <span>Look</span>
-          <div class="look-body">
-            <div class="inline">
-              <span class="preview" title="How the bar shows it">
-                {#if draft.icon && iconNode(draft.icon) && ui.macroBar !== 'label'}
-                  <LucideIcon name={draft.icon} size={14} color={draft.color || 'currentColor'} />
-                {/if}
-                {#if ui.macroBar !== 'icon' || !draft.icon || !iconNode(draft.icon)}
-                  <span style:color={draft.icon ? null : draft.color || null}>{draft.name.trim() || 'New macro'}</span>
-                {/if}
-              </span>
-              <span class="mini">Colour
-                <ColourSwatch
-                  label="Macro colour"
-                  value={draft.color || null}
-                  more={MORE_COLOURS}
-                  defaultLabel="Default"
-                  defaultNote="the normal text colour"
-                  onchange={(v) => draft && (draft.color = v ?? '')}
-                />
-              </span>
-              {#if draft.icon}<button type="button" class="tk-btn" onclick={() => draft && (draft.icon = '')}>No icon</button>{/if}
-            </div>
-            <IconPicker value={draft.icon} suggested={MACRO_ICONS} onpick={(name) => draft && (draft.icon = name)} />
-          </div>
-        </div>
-        <label class="field">
-          <span>Bar shows</span>
-          <select value={ui.macroBar} onchange={(e) => void setMacroBar(e.currentTarget.value).catch((err) => (error = String(err)))} aria-label="The bar shows">
-            <option value="both">Icon and label</option>
-            <option value="icon">Icon only</option>
-            <option value="label">Label only</option>
-          </select>
-        </label>
-        <p class="note-small">For every macro on the bar. A macro without an icon shows its label.</p>
+        {@render look(draft, 'macro')}
 
         <label class="field">
           <span>Folders</span>
@@ -649,7 +709,7 @@
       <p class="hint">
         In Send, <code>\r</code> is Enter, <code>\t</code> Tab, <code>\x03</code> Ctrl+C; <code>{'{{host}}'}</code>, <code>{'{{user}}'}</code>,
         <code>{'{{date}}'}</code>, <code>{'{{clipboard}}'}</code>, <code>{'{{secret:name}}'}</code> (from the keychain, asked the first time in each terminal)
-        and <code>{'{{ask:Label}}'}</code> (asked when it runs). Wait for takes a regular expression on the output.
+        and <code>{'{{ask:Label}}'}</code> (asked when it runs; <code>{'{{ask:Label:`default`}}'}</code> uses the default if you type nothing). Wait for takes a regular expression on the output.
       </p>
 
       <div class="foot">
@@ -659,6 +719,90 @@
           <button type="button" class="tk-btn tk-danger" onclick={remove}>Delete</button>
           <span class="file">macros/{selected.file}.toml</span>
         {/if}
+      </div>
+    {:else if query && queryWrong}
+      <div class="head">
+        <h2>{query.name.trim() || 'New query'}{#if dirty}<span class="dot" title="Not saved">{' •'}</span>{/if}</h2>
+        <div class="head-actions">
+          <button type="button" class="tk-btn" disabled={!dirty} onclick={revert}>Revert</button>
+          <button type="button" class="tk-btn tk-primary" disabled={!canSaveQuery} onclick={saveQuery}>Save</button>
+        </div>
+      </div>
+      {#if currentQuery?.problem}<p class="problem">{currentQuery.problem}</p>{/if}
+
+      <div class="form">
+        <label class="field">
+          <span>Name</span>
+          <input bind:value={query.name} spellcheck="false" placeholder="e.g. Orders of a day" />
+        </label>
+        {#if dirty && queryWrong.name}<p class="problem">{queryWrong.name}</p>{/if}
+        <label class="field">
+          <span>Description</span>
+          <input bind:value={query.description} spellcheck="true" maxlength="200" placeholder="One line, shown in the Library" />
+        </label>
+        <label class="field top">
+          <span>SQL</span>
+          <textarea class="mono" rows="9" bind:value={query.sql} spellcheck="false" autocapitalize="off" placeholder={'select * from orders where day = {{ask:Day:`2027-01-01`}}'}></textarea>
+        </label>
+        {#if dirty && queryWrong.sql}<p class="problem">{queryWrong.sql}</p>{/if}
+        <p class="note-small"><code>{'{{ask:Label}}'}</code> asks for a value when it runs; <code>{'{{ask:Label:`default`}}'}</code> uses the default if you type nothing.</p>
+
+        <div class="field">
+          <span>Keys</span>
+          <KeysField bind:value={query.keys} bind:recording {os} refuse={(e, k) => queryKeysTaken(e, os) || whyNotKeys(k)} onrefused={(why) => (keysNote = why)} />
+        </div>
+        {#if queryWrong.keys}<p class="problem">{queryWrong.keys}</p>{/if}
+        <label class="field">
+          <span>Short word</span>
+          <input class="mono word" bind:value={query.word} spellcheck="false" autocapitalize="off" aria-label="Short word" />
+        </label>
+        {#if queryWrong.word}<p class="problem">{queryWrong.word}</p>
+        {:else}<p class="note-small">Typed in the editor, it is offered to be replaced by the query.</p>{/if}
+        <label class="field check">
+          <input type="checkbox" bind:checked={query.run} />
+          <span>Run when chosen</span>
+        </label>
+        <p class="note-small">A click in the Library, its shortcut and its button on the bar then run it at once, read-only, instead of loading it.</p>
+        <label class="field check">
+          <input type="checkbox" bind:checked={query.bar} />
+          <span>Show on the bar under the results</span>
+        </label>
+
+        {@render look(query, 'query')}
+
+        <label class="field">
+          <span>Databases</span>
+          <select bind:value={query.engine} aria-label="Kind of database">
+            <option value="">Every kind</option>
+            {#each Object.entries(ENGINES) as [id, name] (id)}<option value={id}>{name} only</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>Folders</span>
+          <input bind:value={query.groups} spellcheck="false" placeholder="e.g. prod, lab" />
+        </label>
+        <label class="field">
+          <span>Hosts</span>
+          <input bind:value={query.hosts} spellcheck="false" placeholder="e.g. shop-*, reports" />
+        </label>
+        <p class="hint">Where it applies: {whereOf(fromQueryDraft(query))}. It runs reading only, and never from a macro or a trigger.</p>
+      </div>
+
+      <div class="foot">
+        <button type="button" class="tk-btn" onclick={() => query && startNewQuery(query)}>Duplicate</button>
+        {#if selected?.kind === 'query'}
+          <button type="button" class="tk-btn" disabled={dirty} title={dirty ? 'Save first: Export copies the saved file' : ''} onclick={exportFile}>Export…</button>
+          <button type="button" class="tk-btn tk-danger" onclick={remove}>Delete</button>
+          <span class="file">queries/{selected.file}.sql</span>
+        {/if}
+      </div>
+    {:else if selected?.kind === 'query' && currentQuery}
+      <div class="head"><h2>{currentQuery.file}.sql</h2></div>
+      <p class="problem">This file was not read: {currentQuery.problem}</p>
+      <p class="hint">Fix it in a text editor (Kairo reads it again when it changes), or delete it.</p>
+      <div class="foot">
+        <button type="button" class="tk-btn tk-danger" onclick={remove}>Delete</button>
+        <span class="file">queries/{currentQuery.file}.sql</span>
       </div>
     {:else if selected?.kind === 'macro' && current}
       <div class="head"><h2>{current.file}.toml</h2></div>
@@ -673,8 +817,8 @@
         <Icon name="macros" size={32} />
         <p>
           {files.length
-            ? 'Pick a macro to edit it, or make a new one.'
-            : 'No macros yet. Starter macros has common commands ready to add (Docker, git, systemd, …); New macro makes one; Import… reads a macro file or an old macros.toml.'}
+            ? 'Pick a macro or a query to edit it, or make a new one.'
+            : 'No macros yet. Starter macros has common commands ready to add (Docker, git, systemd, …); New macro makes one; Import… reads a macro, a query (.sql) or an old macros.toml.'}
         </p>
         {#if !files.length}<button type="button" class="tk-btn" onclick={pickStarter}>Show starter macros</button>{/if}
       </div>
@@ -702,6 +846,7 @@
   }
   .list-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 8px;
   }
@@ -768,8 +913,7 @@
     font-weight: 400;
   }
   .head-actions,
-  .foot,
-  .inline {
+  .foot {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -788,28 +932,9 @@
   .field > span {
     color: var(--text-secondary);
   }
-  .field.look {
+  .field.look,
+  .field.top {
     align-items: start;
-  }
-  .look-body {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-  }
-  .preview {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 8px;
-    background: var(--bg-sidebar);
-    border-radius: 5px;
-  }
-  .mini {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--text-tertiary);
   }
   .field.check {
     grid-template-columns: auto 1fr;
@@ -832,19 +957,29 @@
     width: 64px;
   }
   /* WebKit's own placeholder is nearly as bright as a value (the Mac look): the tertiary text. */
-  input::placeholder {
+  input::placeholder,
+  textarea::placeholder {
     color: var(--text-tertiary);
     opacity: 1;
   }
-  input.mono {
+  input.mono,
+  textarea {
     font-family: var(--font-mono);
   }
-  .keycap {
-    min-width: 120px;
+  textarea {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 6px 8px;
+    background: var(--bg-sidebar);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+    resize: vertical;
   }
-  .keycap.recording {
-    border-color: var(--accent-line);
-    color: var(--accent-line);
+  input.word {
+    width: 160px;
   }
   .steps-title {
     margin: 10px 0 0;

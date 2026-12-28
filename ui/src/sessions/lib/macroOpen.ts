@@ -1,5 +1,5 @@
 /**
- * The main window asks Settings › Macros to show a macro (Edit in the macro list) or a new
+ * The main window asks Settings › Library to show a macro or a query (Edit in the Library) or a new
  * draft (Save Selection as Macro, a recording: SKEIN-30). The request waits in localStorage,
  * which both windows share, so a Settings window opened just now still finds it; an event tells
  * one already open. Nothing is saved until the user presses Save there.
@@ -9,8 +9,8 @@ import type { MacroData } from './macroEdit';
 
 const KEY = 'skein.macroOpen';
 
-/** A macro's file, a new draft, or the aliases' table (Edit on an alias in Snippets, SKEIN-49). */
-export type MacroOpen = { file: string } | { draft: MacroData } | { aliases: true };
+/** A macro's file, a query's, a new draft, or the aliases' table (Edit on an alias, SKEIN-49). */
+export type MacroOpen = { file: string } | { query: string } | { draft: MacroData } | { aliases: true };
 
 export async function requestMacroOpen(req: MacroOpen): Promise<void> {
   try {
@@ -36,6 +36,7 @@ export function takeMacroOpen(): MacroOpen | null {
     const v = JSON.parse(raw) as unknown;
     if (v && typeof v === 'object' && 'aliases' in v && v.aliases === true) return { aliases: true };
     if (v && typeof v === 'object' && 'file' in v && typeof v.file === 'string') return { file: v.file };
+    if (v && typeof v === 'object' && 'query' in v && typeof v.query === 'string') return { query: v.query };
     if (v && typeof v === 'object' && 'draft' in v && v.draft && typeof v.draft === 'object') return { draft: v.draft as MacroData };
   } catch {
     /* not kept, or not ours */

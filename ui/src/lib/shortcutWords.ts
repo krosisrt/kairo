@@ -41,7 +41,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Record<string, string> }[]
     title: 'Terminal',
     items: {
       terminalFind: 'Find in the terminal', terminalCopy: 'Copy in a terminal', terminalPaste: 'Paste in a terminal', hostFiles: 'The host’s files',
-      macroList: 'All macros and aliases', sessionLogs: 'Session logs',
+      macroList: 'The Library: macros, queries, aliases', sessionLogs: 'Session logs',
     },
   },
   { title: 'Zoom', items: { zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoomReset: 'Reset zoom' } },

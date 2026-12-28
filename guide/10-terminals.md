@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Open a terminal, copy, paste and search in it, type in several at once, and set its colours"
 order: 10
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: terminals.overview -->
@@ -159,9 +159,9 @@ the [log of the session](16-session-logs.md).
 <!-- topic: terminals.keys -->
 ## Keys
 
-Kairo takes its own shortcuts and the keys of your macros. Every other key goes to the program in the terminal. On Linux the keys with
-<kbd>Ctrl</kbd> alone stay with the program, so `Ctrl+C` stops a command there. Only `Ctrl+Tab`, and `Ctrl+Space` after an alias, are
-Kairo's.
+Kairo takes its own shortcuts and the keys of your macros and saved queries. Every other key goes to the program in the terminal. On Linux
+the keys with <kbd>Ctrl</kbd> alone stay with the program, so `Ctrl+C` stops a command there. Only `Ctrl+Tab`, and `Ctrl+Space` after an
+alias, are Kairo's.
 
 [01-shortcuts.md](appendices/01-shortcuts.md) lists the keys Kairo uses in a terminal.
 

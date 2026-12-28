@@ -2,7 +2,7 @@
 title: "SSH hosts"
 description: "The host list and your ssh config, passwords, jump hosts, tunnels, and finding out why a connection fails"
 order: 11
-reviewed: 1.9.1 cfe9e124
+reviewed: 1.10.0 e9889430
 ---
 
 <!-- topic: hosts.overview -->

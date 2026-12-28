@@ -12,6 +12,8 @@ export interface Question {
   ok?: string;
   /** The text field's starting value (Rename). */
   value?: string;
+  /** What the empty field shows, in grey, and stands for. */
+  fallback?: string;
 }
 
 type Asker = (q: Question) => Promise<string | null>;

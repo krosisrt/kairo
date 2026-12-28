@@ -621,6 +621,12 @@
           "markdownDescription": "Enables the db_read command without any pre-configured scope."
         },
         {
+          "description": "Enables the db_relations command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-db-relations",
+          "markdownDescription": "Enables the db_relations command without any pre-configured scope."
+        },
+        {
           "description": "Enables the db_roll_back command without any pre-configured scope.",
           "type": "string",
           "const": "allow-db-roll-back",
@@ -2053,6 +2059,12 @@
           "type": "string",
           "const": "deny-db-read",
           "markdownDescription": "Denies the db_read command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the db_relations command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-db-relations",
+          "markdownDescription": "Denies the db_relations command without any pre-configured scope."
         },
         {
           "description": "Denies the db_roll_back command without any pre-configured scope.",

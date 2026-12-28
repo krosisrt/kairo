@@ -11,6 +11,7 @@ pub mod ftp;
 pub mod import;
 pub mod localpath;
 pub mod logging;
+pub mod library;
 pub mod macros;
 pub mod paths;
 pub mod pty;

@@ -1,7 +1,7 @@
 /**
  * Recording a macro (SKEIN-30, docs/next/snippets.md "The plan: recording"): what the user types
  * in one tab, turned into steps. Kept in memory only; a file is written only when the user saves
- * the draft in Settings › Macros (D7: keystrokes never reach the logs).
+ * the draft in Settings › Library (D7: keystrokes never reach the logs).
  *
  * - A line becomes a step at Enter: the cursor's line as the screen shows it, minus the prompt
  *   (the text left of the cursor when the line's first key was typed), so Tab completion,

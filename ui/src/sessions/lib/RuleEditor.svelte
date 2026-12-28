@@ -90,7 +90,7 @@
   onMount(load);
   onMount(loadMacroNames);
 
-  /** The macros a trigger may run, by name (Settings › Macros' files). */
+  /** The macros a trigger may run, by name (Settings › Library's files). */
   let macroNames = $state<string[]>([]);
   async function loadMacroNames() {
     try {

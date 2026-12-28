@@ -7,6 +7,7 @@ import {
   matchKeys,
   whyNotKeys,
   parseKeys,
+  placeholders,
   plain,
   resolveSend,
   runMacro,
@@ -28,8 +29,23 @@ describe('send text', () => {
   });
   it('a cancelled question stops', async () => {
     expect(await resolveSend('{{ask:x}}', { ...vars, ask: async () => null })).toBeNull();
+    // The default is as it is written: its `\\r` is no Enter.
+    const asked: string[][] = [];
+    const ask = async (...q: [string, string]) => (asked.push(q), 'typed');
+    expect(await resolveSend('a {{ask:Path:`C:\\r\\x41 {"a":{"b":1}}`}} b\\r', { ...vars, ask })).toEqual([{ text: 'a typed b\r' }]);
+    expect(asked).toEqual([['Path', 'C:\\r\\x41 {"a":{"b":1}}']]);
+    expect(await resolveSend('a {{ask:Path:`C:\\r\\x41`}} b\\r', { ...vars, ask: async () => '' })).toEqual([{ text: 'a C:\\r\\x41 b\r' }]);
+    expect(await resolveSend('a {{ask:Path:`x`}}', { ...vars, ask: async () => null })).toBeNull();
     // The clipboard's question answered with no: nothing of the step is sent.
     expect(await resolveSend('ls {{clipboard}}', { ...vars, clipboard: async () => null })).toBeNull();
+  });
+  it('finds the placeholders of a long text in no time', () => {
+    const of = (text: string) => placeholders(text).map((p) => text.slice(p.from, p.to));
+    expect(of('{{{a}} {{ask:x:`}}`}}{{ask:y:`}} {{b')).toEqual(['{{{a}}', '{{ask:x:`}}`}}', '{{ask:y:`}}']);
+    const from = performance.now();
+    placeholders(`${'{{ask:a:`}'.repeat(25_000)} }}`);
+    placeholders(`{{ask:${':`'.repeat(100_000)} }}`);
+    expect(performance.now() - from).toBeLessThan(1000);
   });
   it('plain drops colour codes', () => {
     expect(plain('\x1b[1;32mpostgres=#\x1b[0m \x1b]0;title\x07ok\r\n')).toBe('postgres=# ok\n');

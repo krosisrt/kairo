@@ -36,11 +36,12 @@ It runs on macOS 13 or later on Apple silicon, and on Linux from Debian 12 or Ub
   window at once.
 - **Spot what matters**: highlight output with your own rules, and get a notice or a sound when
   a pattern appears, and a notice when a long command finishes in another tab.
-- **Repeat** commands with macros: buttons on a bar, a searchable list or a keyboard shortcut,
-  recorded or written; and short aliases for long commands.
+- **Repeat** commands with macros, recorded or written: from a button on a bar, a keyboard shortcut
+  or the Library, one list with your macros, saved queries and short aliases for long commands.
 - **Move files** over SFTP, FTP and FTPS, beside the terminal or in a tab of their own.
 - **Query databases**: PostgreSQL, directly or through one of your hosts, and SQLite files, opened
-  like any other file. Export to CSV or JSON. A query tab only reads until you choose Unlock.
+  like any other file. Each query keeps its result, and exports to CSV or JSON. Relations draws how
+  the tables point to each other. A query tab only reads until you choose Unlock.
 - **Forward ports** through a host with tunnels that can start with Kairo and reconnect when they
   drop.
 - **Look back**: the output of every session is kept for 90 days, 5 GB at most, to replay or to

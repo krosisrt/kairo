@@ -99,6 +99,21 @@ describe('values', () => {
     expect(texts(text)).toEqual([`select {{ask:It's; "a" -- b}}`, 'select 2']);
     expect(pg(texts(text)[0])).toMatchObject({ sql: 'select $1', labels: [`It's; "a" -- b`], problem: null });
   });
+  it('a default is taken as it is written, and is never SQL', () => {
+    for (const fallback of ['42', String.raw`C:\new\r\x41 \'`, `it's; "a" -- b /* $1 $$`, '10:30:00', '{"a":{"b":1}}', '{x', '%_*?[^a]', ' two  spaces ', '{{host', '}}', 'a `b` c', '`', '']) {
+      const text = `select {{ask:Id:\`${fallback}\`}}, 1; select 2`;
+      expect(texts(text), fallback).toHaveLength(2);
+      expect(pg(texts(text)[0]), fallback).toMatchObject({ sql: 'select $1, 1', labels: ['Id'], fallbacks: fallback ? { Id: fallback } : {}, problem: null });
+    }
+    expect(pg('select {{ask:a:`1`}}, {{ask:b:`2`}}').fallbacks).toEqual({ a: '1', b: '2' });
+    expect(pg('select {{ask:a}}, {{ask:a:`1`}}, {{ask:a:`2`}}')).toMatchObject({ labels: ['a'], fallbacks: { a: '1' } });
+    expect(pg('select {{ask::`1`}}').problem?.text).toMatch(/needs a name/);
+    expect(pg("select '{{ask:a:`x`}}'").problem?.text).toMatch(/quotes/);
+  });
+  it('without backticks a colon is part of the label', () => {
+    expect(pg('select {{ask:From 10:30}}')).toMatchObject({ labels: ['From 10:30'], fallbacks: {}, problem: null });
+    expect(pg('select {{ask:From 10:30:`11:00`}}')).toMatchObject({ labels: ['From 10:30'], fallbacks: { 'From 10:30': '11:00' } });
+  });
   it('are refused in quotes, and left alone in comments', () => {
     for (const q of [`where a = '{{ask:x}}'`, `where "{{ask:x}}" = 1`, 'where a = $${{ask:x}}$$', `where a = '%{{ask:x}}%'`]) expect(pg(q).problem?.text, q).toMatch(/quotes/);
     expect(pg('select 1 -- {{ask:x}}\n/* {{secret:y}} */')).toMatchObject({ labels: [], problem: null });
@@ -111,6 +126,12 @@ describe('values', () => {
     expect(pg('select {{ask: }}').problem?.text).toMatch(/needs a name/);
     expect(pg('select {{ask:a}}, $1').problem?.text).toMatch(/every value/);
     expect(pg('select $1').problem).toBeNull();
+  });
+  it('are looked for in a long string in no time', () => {
+    const from = performance.now();
+    expect(pg(`select '${'{{ask:'.repeat(100_000)}'`).problem).toBeNull();
+    expect(performance.now() - from).toBeLessThan(1000);
+    expect(pg("select '{{ask:a\n}} {{secret:b}} {{ask:c}}'").problem).toMatchObject({ from: 19, to: 31, text: expect.stringMatching(/keychain/) });
   });
   it('an error’s place is found again in the text', () => {
     const text = 'select {{ask:Customer id}}, x{{ask:b}}, stauts from {{ask:Customer id}}';

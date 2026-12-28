@@ -13,6 +13,7 @@
   let {
     object,
     view,
+    shown,
     ask,
     busy,
     connected,
@@ -22,6 +23,8 @@
   }: {
     object: DbObject;
     view: 'rows' | 'structure';
+    /** Its relations take its place otherwise: nothing is read until it is back. */
+    shown: boolean;
     ask: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
     /** A statement of the editor is running, or its change waits: this waits for its end. */
     busy: boolean;
@@ -123,7 +126,7 @@
   // Another table, or the other view of it for the first time.
   $effect(() => {
     const [o, v] = [object, view];
-    if (busy || !connected) return;
+    if (busy || !connected || !shown) return;
     untrack(() => {
       if (v === 'rows' && rowsOf !== o) {
         rowsOf = o;
