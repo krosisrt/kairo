@@ -1246,14 +1246,15 @@
     }
   }
 
-  /** Before a text goes in: false when nobody waits for the answer any more. A caller that was told
-   *  "failed" may have tried again, so it must not run then. */
-  async function takeRun(id: number): Promise<boolean> {
+  /** Before a text goes in: 'gone' when nobody waits for the answer any more. A caller that was told
+   *  "failed" may have tried again, so it must not run then. 'no': its host is another by now, which is said. */
+  async function takeRun(id: number, trust = false): Promise<'yes' | 'gone' | 'no'> {
     try {
-      return await invoke<boolean>('control_take', { id });
+      return (await invoke<boolean>('control_take', { id, trust })) ? 'yes' : 'gone';
     } catch (err) {
-      console.error('control_take failed:', err);
-      return false;
+      say(`${err}. Nothing was run.`);
+      await controlReply(id, 1, String(err));
+      return 'no';
     }
   }
 
@@ -1344,16 +1345,11 @@
     if (r.ask) {
       const choice = await askRun(r.id, open ? `the open tab “${open.title}”` : `a new tab on ${host}`, host, text, r.enter, r.note);
       if (choice === null) return controlReply(r.id, 2, 'refused in Kairo');
-      if (!(await takeRun(r.id))) return say('What asked for this gave up meanwhile. Nothing was run.');
-      if (choice === 'trust' && host) {
-        try {
-          await invoke('host_setting_set', { alias: host, key: 'run_without_asking', value: true });
-        } catch (err) {
-          console.error(`run_without_asking for ${host}:`, err);
-        }
-      }
+      const taken = await takeRun(r.id, choice === 'trust');
+      if (taken === 'gone') return say('What asked for this gave up meanwhile. Nothing was run.');
+      if (taken === 'no') return;
       if (open && !canTakeText(open.key)) return controlReply(r.id, 4, `tab ${r.tab} closed meanwhile`);
-    } else if (!(await takeRun(r.id))) return;
+    } else if ((await takeRun(r.id)) !== 'yes') return;
     let key: number;
     if (open) {
       key = open.key;

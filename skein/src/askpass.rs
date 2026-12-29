@@ -111,13 +111,12 @@ pub fn suits(name: &str, kind: Kind) -> bool {
 }
 
 /// The kept secret that answers this prompt of the host's own; None when there is none. A host names
-/// one secret (`login_secret`); its key's passphrase can be kept beside a password, under the name
-/// Kairo gives it.
-pub fn kept_as(alias: &str, named: Option<&str>, kind: Kind, kept: impl Fn(&str) -> bool) -> Option<String> {
+/// one secret (`login_secret`); its key's passphrase can be kept beside a password: `passphrase`, the name it
+/// has for that.
+pub fn kept_as(passphrase: Option<&str>, named: Option<&str>, kind: Kind, kept: impl Fn(&str) -> bool) -> Option<String> {
     if kind == Kind::Passphrase && !named.is_some_and(|n| n.starts_with(KEY_PREFIX)) {
-        let own = secret_name(alias, kind);
-        if kept(&own) {
-            return Some(own);
+        if let Some(own) = passphrase.filter(|n| kept(n)) {
+            return Some(own.to_string());
         }
     }
     named.filter(|n| suits(n, kind)).map(str::to_string)
@@ -282,12 +281,14 @@ mod tests {
         assert_eq!(remember_as("web1", Some("key-other"), Kind::Passphrase), "key-other");
         assert_eq!(remember_as("web1", Some("shared"), Kind::Password), "shared");
         assert_eq!(remember_as("web1", None, Kind::Password), "login-web1");
-        assert_eq!(kept_as("web1", Some("login-web1"), Kind::Passphrase, with_key).as_deref(), Some("key-web1"));
-        assert_eq!(kept_as("web1", Some("login-web1"), Kind::Password, with_key).as_deref(), Some("login-web1"));
+        assert_eq!(kept_as(Some("key-web1"), Some("login-web1"), Kind::Passphrase, with_key).as_deref(), Some("key-web1"));
+        assert_eq!(kept_as(Some("key-web1"), Some("login-web1"), Kind::Password, with_key).as_deref(), Some("login-web1"));
         // One remembered before there were two names may be a passphrase.
-        assert_eq!(kept_as("web1", Some("login-web1"), Kind::Passphrase, none).as_deref(), Some("login-web1"));
-        assert_eq!(kept_as("web1", Some("key-web1"), Kind::Password, with_key), None);
-        assert_eq!(kept_as("web1", None, Kind::Password, none), None);
+        assert_eq!(kept_as(Some("key-web1"), Some("login-web1"), Kind::Passphrase, none).as_deref(), Some("login-web1"));
+        // A new host of a name that had one.
+        assert_eq!(kept_as(None, Some("login-web1"), Kind::Passphrase, with_key).as_deref(), Some("login-web1"));
+        assert_eq!(kept_as(Some("key-web1"), Some("key-web1"), Kind::Password, with_key), None);
+        assert_eq!(kept_as(Some("key-web1"), None, Kind::Password, none), None);
     }
 
     #[test]

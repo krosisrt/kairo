@@ -12,9 +12,11 @@
 //! - **Export / Import**: every connection as one TOML file; Import merges by id.
 //!
 //! P1-P2 keep a folder as a name (the config's groups, or one typed for a Skein host); per-host
-//! settings, pins and tunnels stay in hosts.toml and tunnels.toml, keyed by name (decision 4).
+//! settings, pins and tunnels stay in hosts.toml and tunnels.toml, keyed by name (decision 4), but for the
+//! login and "run without asking", which are here by id since 1.13 ([`own`]).
 
 pub mod folders;
+pub mod own;
 pub mod queries;
 pub mod sync;
 pub mod take;
@@ -399,6 +401,7 @@ impl Store {
         }
         self.folder_tables()?;
         self.query_table()?;
+        self.own_tables()?;
         self.clear_file_folder()
     }
 
@@ -472,6 +475,7 @@ impl Store {
                     params![id, new.name, new.folder, new.title, new.icon, new.notes, params, now],
                 )
                 .map_err(err)?;
+            self.takes_name(&new.name)?;
             self.db
                 .execute(
                     "INSERT INTO ssh_link (connection_id, owner, file, line, state, seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -495,13 +499,16 @@ impl Store {
         let id = new_id();
         let now = now();
         let text = serde_json::to_string(params).map_err(err)?;
-        self.db
-            .execute(
-                "INSERT INTO connection (id, name, kind, folder, title, icon, notes, params, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-                params![id, new.name, kind, new.folder, new.title, new.icon, new.notes, text, now],
-            )
-            .map_err(err)?;
+        self.together(|| {
+            self.db
+                .execute(
+                    "INSERT INTO connection (id, name, kind, folder, title, icon, notes, params, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+                    params![id, new.name, kind, new.folder, new.title, new.icon, new.notes, text, now],
+                )
+                .map_err(err)?;
+            self.takes_name(&new.name)
+        })?;
         self.get(&id)?.ok_or_else(|| err("the new connection is not there"))
     }
 
@@ -584,14 +591,18 @@ impl Store {
         Ok(())
     }
 
-    /// Renames a connection; the new name must be free.
+    /// Renames a connection; the new name must be free. What is kept by its id stays as it is.
     pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
         check_name(name)?;
         if self.by_name(name)?.is_some_and(|c| c.id != id) {
             return Err(format!("{name} is already a host in Kairo"));
         }
-        self.db.execute("UPDATE connection SET name = ?2, updated_at = ?3 WHERE id = ?1", params![id, name, now()]).map_err(err)?;
-        Ok(())
+        self.together(|| {
+            if self.db.execute("UPDATE connection SET name = ?2, updated_at = ?3 WHERE id = ?1 AND name <> ?2", params![id, name, now()]).map_err(err)? == 1 {
+                self.takes_name(name)?;
+            }
+            Ok(())
+        })
     }
 
     /// Removes a connection; its history stays, without it.
@@ -601,13 +612,17 @@ impl Store {
     }
 
     /// `missing` and `found` are one host renamed in the config: `missing` takes `found`'s name,
-    /// block and owner, keeps its own id, folder, look and history, and `found` goes. Returns the
-    /// old and new names (hosts.toml and tunnels.toml follow them).
+    /// block and owner, keeps its own id, folder, look and history, and `found` goes. What was said of
+    /// `found` alone (its login, [`own`]) was said last, and counts. Returns the old and new names
+    /// (hosts.toml and tunnels.toml follow them).
     pub fn merge_rename(&self, missing: &str, found: &str) -> Result<(String, String), String> {
         let m = self.get(missing)?.ok_or("that host is gone")?;
         let f = self.get(found)?.ok_or("that host is gone")?;
         let tx = self.db.unchecked_transaction().map_err(err)?;
         tx.execute("UPDATE history SET connection_id = ?1 WHERE connection_id = ?2", params![m.id, f.id]).map_err(err)?;
+        tx.execute("INSERT OR REPLACE INTO credential (connection_id, role, keychain_name) SELECT ?1, role, keychain_name FROM credential WHERE connection_id = ?2", params![m.id, f.id])
+            .map_err(err)?;
+        tx.execute("INSERT OR REPLACE INTO runs_free (connection_id, yes) SELECT ?1, yes FROM runs_free WHERE connection_id = ?2", params![m.id, f.id]).map_err(err)?;
         tx.execute("DELETE FROM connection WHERE id = ?1", [&f.id]).map_err(err)?;
         let params = serde_json::to_string(&f.ssh).map_err(err)?;
         tx.execute("UPDATE connection SET name = ?2, params = ?3, updated_at = ?4 WHERE id = ?1", params![m.id, f.name, params, now()]).map_err(err)?;
@@ -716,7 +731,8 @@ impl Store {
 
     /// Merges an export: a known id is updated (its name too, when free), a new one added. A new
     /// one whose name is taken is left out and said, and so are fields Kairo would not save itself.
-    /// The file may be anyone's: a host it sends elsewhere loses the password kept for it.
+    /// The file may be anyone's: a host it sends elsewhere loses the password kept for it, and is asked about
+    /// again before text runs there.
     pub fn import_toml(&self, text: &str) -> Result<ImportReport, String> {
         let file: ExportFile = toml::from_str(text).map_err(|e| format!("not an export of Kairo or Skein: {e}"))?;
         if file.version != 1 {
@@ -746,7 +762,7 @@ impl Store {
                 Some(old) => {
                     if old.name != c.name {
                         match self.rename(&old.id, &c.name) {
-                            Ok(()) => report.follow.push(Follow::Renamed(old.name.clone(), c.name.clone())),
+                            Ok(()) => report.renamed.push((old.name.clone(), c.name.clone())),
                             Err(e) => report.skipped.push(format!("{}: kept as {} ({e})", c.name, old.name)),
                         }
                     }
@@ -763,14 +779,18 @@ impl Store {
                             self.set_credential(&old.id, "password", None)?;
                             self.set_credential(&old.id, "cert_pin", None)?;
                         }
-                        if runs && old.params != c.params {
-                            report.programs.push(old.name.clone());
+                        if old.params != c.params {
+                            self.set_runs_free(&old.id, None)?;
+                            if runs {
+                                report.programs.push(old.name.clone());
+                            }
                         }
                     } else if old.owner != Owner::Config {
                         self.set_ssh(&old.id, &c.ssh)?;
                         if old.ssh.normalized() != c.ssh.normalized() {
-                            let name = self.get(&old.id)?.map_or(old.name, |c| c.name);
-                            report.follow.push(Follow::Moved(name));
+                            // Not None: its folder's login, or every host's, would answer the new address.
+                            self.set_credential(&old.id, own::LOGIN, Some(""))?;
+                            self.set_runs_free(&old.id, None)?;
                         }
                     }
                     report.updated += 1;
@@ -788,7 +808,6 @@ impl Store {
                     // The id from the file, so a second import updates it.
                     self.db.execute("UPDATE connection SET id = ?2 WHERE id = ?1", params![made.id, c.id]).map_err(err)?;
                     report.added += 1;
-                    report.follow.push(Follow::New(c.name.clone()));
                     if runs {
                         report.programs.push(c.name);
                     }
@@ -803,6 +822,7 @@ impl Store {
                         params![c.id, c.name, c.folder, c.title, c.icon, c.icon_color, c.text_color, c.notes, params, now],
                     )
                     .map_err(err)?;
+                    self.takes_name(&c.name)?;
                     // Another machine's config host is a Skein host here until a block of that
                     // name shows up (the sync then asks to link them).
                     let owner = if c.owner == Owner::Config { Owner::Skein } else { c.owner };
@@ -814,7 +834,6 @@ impl Store {
                     .map_err(err)?;
                     tx.commit().map_err(err)?;
                     report.added += 1;
-                    report.follow.push(Follow::New(c.name));
                 }
             }
         }
@@ -830,20 +849,10 @@ pub struct ImportReport {
     pub skipped: Vec<String>,
     /// New or changed ones that start a program on this computer when opened: their names.
     pub programs: Vec<String>,
-    /// What hosts.toml has to follow (`settings::follow_import`), in the order it was done.
+    /// From one name to another, in the order it was done: hosts.toml and tunnels.toml follow
+    /// (`settings::follow_import`).
     #[serde(skip)]
-    pub follow: Vec<Follow>,
-}
-
-/// A step of an import that the settings kept by a host's name have to follow.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Follow {
-    /// From one name to another: its settings go along.
-    Renamed(String, String),
-    /// A new host: what is there under its name was another's.
-    New(String),
-    /// An ssh host with a new address: the password remembered for it was for the old one.
-    Moved(String),
+    pub renamed: Vec<(String, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1123,12 +1132,12 @@ mod tests {
 
         // The same again: nothing is forgotten, nothing said.
         let r = a.import_toml(&text).unwrap();
-        assert_eq!((r.updated, r.skipped.len(), r.programs.len(), r.follow.len()), (3, 0, 0, 0), "{r:?}");
+        assert_eq!((r.updated, r.skipped.len(), r.programs.len(), r.renamed.len()), (3, 0, 0, 0), "{r:?}");
         assert_eq!(kept().as_deref(), Some("db-shop"));
 
         // Fields Kairo would not save: the old ones stay.
         let r = a.import_toml(&text.replace("10.0.0.1", "$(id)").replace("\"db.lan\"", "\"\"")).unwrap();
-        assert_eq!((r.skipped.len(), r.follow.len()), (2, 0), "{:?}", r.skipped);
+        assert_eq!((r.skipped.len(), r.renamed.len()), (2, 0), "{:?}", r.skipped);
         assert_eq!(a.get(&web.id).unwrap().unwrap().ssh.host_name.as_deref(), Some("10.0.0.1"));
         assert_eq!(kept().as_deref(), Some("db-shop"));
         let b = Store::memory();
@@ -1137,7 +1146,7 @@ mod tests {
 
         // Sent elsewhere.
         let r = a.import_toml(&text.replace("10.0.0.1", "10.6.6.6").replace("db.lan", "db.else").replace("kubectl", "other")).unwrap();
-        assert_eq!((&r.follow[..], &r.programs[..]), (&[Follow::Moved("web".into())][..], &["pod".to_string()][..]));
+        assert_eq!((r.renamed.len(), &r.programs[..]), (0, &["pod".to_string()][..]));
         assert_eq!((kept(), a.credential(&db.id, "cert_pin").unwrap()), (None, None));
     }
 

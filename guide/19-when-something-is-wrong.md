@@ -2,7 +2,7 @@
 title: "When something is wrong"
 description: "A file that is not found, a document you cannot change, a host that does not answer, and a copy of your data"
 order: 19
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: help.overview -->
@@ -91,6 +91,13 @@ terminal. Allow it in **System Settings** › **Privacy & Security** › **Local
 
 Passwords are kept in the keychain of your system and nowhere else. On Linux this needs a [Secret Service](01-concepts.md#concepts.data). If
 there is none, **Settings** › **Secrets** says that secrets are off.
+
+If a message says that the password is not kept, it also says why:
+
+- **The host was removed, or its address or login was changed** while the question was open. If the host is still there, connect
+  again and keep the password then.
+- **A mistake in `hosts.toml`:** the message names the file. Correct it, then connect again.
+- **The keychain refused.** The message has its reason.
 
 ---
 

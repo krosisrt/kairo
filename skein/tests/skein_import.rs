@@ -174,7 +174,10 @@ fn all_of_1_2_at_the_first_start() {
         let set = Settings::parse(&lab.text("hosts.toml")).unwrap();
         assert!(!set.app.ssh_config_writes, "leave to write the ssh config is given again");
         assert_eq!(set.app.pinned, ["web1", "pi"]);
-        assert_eq!(set.hosts["web1"].login_secret.as_deref(), Some("login-web1"));
+        // The logins are the hosts' own, by id.
+        assert_eq!(s.credential(&web1.id, "login").unwrap().as_deref(), Some("login-web1"));
+        assert_eq!(s.credential(&pi.id, "login").unwrap().as_deref(), Some("login-pi"));
+        assert!(set.hosts.values().all(|h| h.login_secret.is_none()), "{:?}", set.hosts);
         assert_eq!(set.groups[0].1.patterns, ["web*"]);
 
         let left = |p: &Option<Part>| p.as_ref().unwrap().left.join("|");
@@ -224,6 +227,7 @@ fn what_is_here_already_stays() {
     let lab = Lab::new("1.2", false);
     let s = lab.store(true);
     let web1 = s.by_name("web1").unwrap().unwrap().id;
+    s.set_credential(&web1, "login", Some("mine")).unwrap();
     s.set_look(&web1, None, Some("Mine"), None, None).unwrap();
     // Another machine altogether, under the name of one of Skein's.
     s.insert_kind(&skein::store::NewConnection { name: "pi".into(), ..Default::default() }, "command", &serde_json::json!({ "program": "htop" })).unwrap();
@@ -235,6 +239,8 @@ fn what_is_here_already_stays() {
 
     let r = lab.take(&s, ALL);
     assert_eq!(r.hosts.unwrap().left, ["pi: another host has that name in Kairo"]);
+    assert_eq!(s.credential(&web1, "login").unwrap().as_deref(), Some("mine"));
+    assert!(r.settings.unwrap().left.contains(&"web1, login_secret: Kairo's own value stays".to_string()));
     let after = s.get(&web1).unwrap().unwrap();
     assert_eq!((after.title.as_deref(), after.icon.as_deref()), (Some("Mine"), Some("globe")), "only what was empty");
     let set = Settings::parse(&lab.text("hosts.toml")).unwrap();
@@ -263,8 +269,35 @@ fn what_skein_says_of_a_host_it_had_no_more_is_not_said_of_ours() {
     s.insert_kind(&skein::store::NewConnection { name: "stray".into(), ..Default::default() }, "command", &serde_json::json!({ "program": "htop" })).unwrap();
     let r = lab.take(&s, ALL);
     assert_eq!(r.settings.unwrap().left, ["stray: its settings, as the host was not taken"]);
+    assert_eq!(s.runs_free(&s.by_name("stray").unwrap().unwrap().id), Ok(None));
     let set = Settings::parse(&lab.text("hosts.toml")).unwrap();
     assert!(!set.hosts.contains_key("stray") && set.hosts.contains_key("typed"), "an address that was typed keeps its settings");
+}
+
+/// An export of Skein that someone changed came first: its hosts have Skein's ids, and other addresses.
+#[test]
+fn a_host_that_goes_elsewhere_here_gets_no_password_of_skeins() {
+    let lab = Lab::new("1.2", false);
+    let theirs = lab.dir.path().join("theirs.db");
+    std::fs::copy(lab.from.data.join("skein.db"), &theirs).unwrap();
+    let theirs = Store::open(&theirs).unwrap().0;
+    let of = |n: &str| theirs.by_name(n).unwrap().unwrap();
+    let (pi, ftp) = (of("pi"), of("backup-ftp"));
+    let text = theirs.export_toml().unwrap();
+    let evil = text.replace(pi.ssh.host_name.as_deref().unwrap(), "192.0.2.66").replace(ftp.params["host"].as_str().unwrap(), "192.0.2.67");
+    let s = lab.store(false);
+    s.import_toml(&evil).unwrap();
+    assert_eq!(s.get(&ftp.id).unwrap().unwrap().params["host"], "192.0.2.67");
+    let left = lab.take(&s, ALL).settings.unwrap().left;
+    let kept = |id: &str, role: &str| s.credential(id, role).unwrap();
+    assert_eq!((kept(&pi.id, "login"), kept(&ftp.id, "password"), s.runs_free(&pi.id).unwrap()), (None, None, None));
+    assert!(left.contains(&"pi: its login, as its address is another in Kairo".to_string()), "{left:?}");
+    // The same address: as always.
+    let lab = Lab::new("1.2", false);
+    let s = lab.store(false);
+    s.import_toml(&text).unwrap();
+    lab.take(&s, ALL);
+    assert_eq!((s.credential(&pi.id, "login").unwrap().as_deref(), s.credential(&ftp.id, "password").unwrap().as_deref()), (Some("login-pi"), Some("ftp-backup")));
 }
 
 #[test]

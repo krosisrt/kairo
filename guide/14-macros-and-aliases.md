@@ -2,7 +2,7 @@
 title: "Macros, aliases and secrets"
 description: "Keep the commands you often type, record them, send passwords from the keychain, and act on output"
 order: 14
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: macros.overview -->
@@ -162,7 +162,10 @@ The first time a macro sends a secret in a terminal tab, Kairo asks whether to s
 secret.
 
 Kairo does not show the value again. **Stored** lists the names, each with a **Delete**. The passwords and passphrases that Kairo remembers
-for your hosts are in that list too.
+for your hosts are in that list too. Beside each name is what uses it: hosts, folders, macros and aliases. Two texts there are about a file:
+
+- **Uses not known: hosts.toml cannot be read:** the file has a mistake in it. Correct it before you delete a secret.
+- **Used by aliases.toml:** that file has a mistake in it, and the name of the secret is in its text.
 
 > [!WARNING]
 > Let the macro wait for the password question before it sends a secret. If a program shows what is typed, the secret is on the screen and

@@ -7,12 +7,16 @@ use crate::hosts::Hosts;
 use serde::Deserialize;
 use skein::store::folders;
 use skein::store::{ImportReport, LinkState, NewConnection, Owner, Recent, SshFields, StoreInfo};
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 /// Export files are small; a larger one is not Skein's.
 const MAX_IMPORT_BYTES: u64 = 4 * 1024 * 1024;
 
 pub(crate) fn changed(app: &AppHandle) {
+    // A new host or a new name: what the file says under it was another's.
+    if let Err(e) = app.state::<Hosts>().settle() {
+        eprintln!("skein: {e}");
+    }
     crate::hosts::refresh_routes(app);
     let _ = app.emit("hosts-changed", ());
 }
@@ -29,17 +33,11 @@ fn check_free(hosts: &Hosts, name: &str, except_id: Option<&str>) -> Result<(), 
     Ok(())
 }
 
-/// Before a host is renamed: with a hosts.toml that cannot be read, what was said of it alone would stay
-/// under the old name, for the next host called that.
-fn can_follow(hosts: &Hosts) -> Result<(), String> {
-    hosts.settings().map(drop)
-}
-
-/// hosts.toml and tunnels.toml follow a renamed host (decision 4). `known`: the new name was a host's
-/// already, the same one.
-fn rename_settings(hosts: &Hosts, old: &str, new: &str, known: bool) -> Result<(), String> {
+/// hosts.toml and tunnels.toml follow a renamed host (decision 4). Before the rename, `Hosts::settle`: with a
+/// hosts.toml that does not read, nothing could follow.
+fn rename_settings(hosts: &Hosts, old: &str, new: &str) -> Result<(), String> {
     if let Some(p) = &hosts.settings_path {
-        skein::settings::rename_host(p, old, new, known)?;
+        skein::settings::rename_host(p, old, new)?;
         if let Some(dir) = p.parent() {
             skein::tunnels::rename_host(&dir.join("tunnels.toml"), old, new)?;
         }
@@ -130,7 +128,7 @@ pub fn conn_update(hosts: State<'_, Hosts>, app: AppHandle, edit: Edit) -> Resul
         }
         if let Some(name) = edit.name.as_deref().map(str::trim).filter(|n| *n != c.name) {
             check_free(&hosts, name, Some(&c.id))?;
-            can_follow(&hosts)?;
+            hosts.settle()?;
         }
     }
     // A field left out stays; an empty one is cleared.
@@ -158,7 +156,7 @@ pub fn conn_update(hosts: State<'_, Hosts>, app: AppHandle, edit: Edit) -> Resul
         place(&hosts, &c.id, &c.name, folder.as_deref())?;
     }
     if let Some(new) = renamed {
-        rename_settings(&hosts, &c.name, &new, false)?;
+        rename_settings(&hosts, &c.name, &new)?;
     }
     changed(&app);
     Ok(())
@@ -286,15 +284,7 @@ pub fn conn_delete(hosts: State<'_, Hosts>, app: AppHandle, id: String) -> Resul
     if c.owner != Owner::Skein && c.state != LinkState::Missing {
         return Err(format!("{} has a block in the ssh config: remove it there", c.name));
     }
-    let password = hosts.read_store(|s| s.credential(&id, "password"));
-    delete(&hosts, &id)?;
-    // A database's password was kept for this host alone (SKEIN-68): it goes too.
-    if let Some(name) = password.filter(|_| c.kind == "postgres") {
-        use skein::secrets::{Keychain, Store as _};
-        if let Err(e) = Keychain.delete(&name) {
-            eprintln!("skein: {}'s password is still in the keychain ({name}): {e}", c.name);
-        }
-    }
+    delete(&app, &hosts, &id)?;
     changed(&app);
     Ok(())
 }
@@ -313,12 +303,12 @@ pub fn conn_resolve(hosts: State<'_, Hosts>, app: AppHandle, id: String, action:
     let block = || config.hosts.iter().find(|h| h.alias == c.name).ok_or_else(|| format!("{} is not in the ssh config any more", c.name));
     match action.as_str() {
         "keep" => hosts.with_store(|s| s.set_link(&id, Owner::Skein, LinkState::InStep, None, None))?,
-        "remove" => delete(&hosts, &id)?,
+        "remove" => delete(&app, &hosts, &id)?,
         "same" => {
             let other = other.ok_or("which host is it now?")?;
-            can_follow(&hosts)?;
+            hosts.settle()?;
             let (old, new) = hosts.with_store(|s| s.merge_rename(&id, &other))?;
-            rename_settings(&hosts, &old, &new, true)?;
+            rename_settings(&hosts, &old, &new)?;
         }
         "useFile" => {
             let h = block()?;
@@ -338,12 +328,12 @@ pub fn conn_resolve(hosts: State<'_, Hosts>, app: AppHandle, id: String, action:
         "rename" => {
             let name = name.as_deref().map(str::trim).ok_or("the new name?")?;
             check_free(&hosts, name, Some(&id))?;
-            can_follow(&hosts)?;
+            hosts.settle()?;
             hosts.with_store(|s| {
                 s.rename(&id, name)?;
                 s.set_state(&id, LinkState::InStep)
             })?;
-            rename_settings(&hosts, &c.name, name, false)?;
+            rename_settings(&hosts, &c.name, name)?;
         }
         other => return Err(format!("unknown choice {other:?}")),
     }
@@ -397,14 +387,33 @@ pub async fn store_export(window: WebviewWindow, hosts: State<'_, Hosts>) -> Res
     Ok(true)
 }
 
-/// A host goes from the store. What was said of it alone goes first: a host that is still there is only
-/// asked again.
-pub(crate) fn delete(hosts: &Hosts, id: &str) -> Result<(), String> {
-    // Not `read_store`: a store that does not answer is not a host without settings.
-    if let (Some(path), Some(c)) = (&hosts.settings_path, hosts.with_store(|s| s.get(id))?) {
-        skein::settings::forget_host(path, &c.name)?;
+/// A host goes from the store, with what is kept by its id, and its passwords from the keychain.
+pub(crate) fn delete(app: &AppHandle, hosts: &Hosts, id: &str) -> Result<(), String> {
+    // Not `read_store`: a store that does not answer is not a host without passwords.
+    let (c, kept) = hosts.with_store(|s| Ok((s.get(id)?.ok_or("that host is gone")?, s.secrets_of(id)?)))?;
+    hosts.with_store(|s| s.delete(id))?;
+    if !kept.is_empty() {
+        forget_secrets(app, &c.name, kept);
     }
-    hosts.with_store(|s| s.delete(id))
+    Ok(())
+}
+
+/// Deletes a removed host's passwords, but for those something else uses. Beside the window: a locked keychain
+/// waits for the user. What had to stay is said.
+fn forget_secrets(app: &AppHandle, host: &str, kept: Vec<String>) {
+    use skein::secrets::Keychain;
+    let (app, host) = (app.clone(), host.to_string());
+    std::thread::spawn(move || {
+        // A name may be noted with nothing stored under it.
+        let stored = Keychain.names();
+        let there = |n: &String| stored.as_ref().map_or(true, |s| s.contains(n));
+        let left = skein::uses::forget(&Keychain, kept.into_iter().filter(there), || app.state::<Hosts>().secrets_used());
+        // Without a keychain nothing was kept there.
+        if !left.is_empty() && Keychain.available().is_ok() {
+            let text = format!("{host} is removed, but this stays in the keychain:\n\n{}\n\nYou can delete it in Settings › Secrets.", left.join("\n"));
+            crate::prompts::tell(&app, "A password was not deleted", &text);
+        }
+    });
 }
 
 /// Merges an export the user picks (by id).
@@ -419,9 +428,9 @@ pub async fn store_import(window: WebviewWindow, hosts: State<'_, Hosts>, app: A
         return Err("that is not an export of Kairo or Skein".into());
     }
     let text = std::fs::read_to_string(&path).map_err(|_| "that file is not text".to_string())?;
-    can_follow(&hosts)?;
+    hosts.settle()?;
     let report = hosts.with_store(|s| s.import_toml(&text))?;
-    let followed = hosts.settings_path.as_ref().map_or(Ok(()), |p| skein::settings::follow_import(p, &report.follow));
+    let followed = hosts.settings_path.as_ref().map_or(Ok(()), |p| skein::settings::follow_import(p, &report.renamed));
     hosts.sync_store();
     changed(&app);
     followed.map_err(|e| format!("The hosts are imported, but their settings in hosts.toml could not follow: {e}"))?;

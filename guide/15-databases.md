@@ -2,7 +2,7 @@
 title: "Databases"
 description: "Look into SQLite files and PostgreSQL servers, see how tables point to each other, run and save queries, change data safely"
 order: 15
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: databases.overview -->

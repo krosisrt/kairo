@@ -8,7 +8,7 @@ use crate::prompts::{Prompts, Words};
 use serde::{Deserialize, Serialize};
 use skein::askpass::Kind;
 use skein::ftp::{Ftp, FtpConnectError, FtpParams, Tls};
-use skein::secrets::{Keychain, Store as _};
+use skein::secrets::{self, Keychain, Store as _};
 use skein::sftp::{self, Entry, Exists, Failure, Remote};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -251,6 +251,18 @@ pub(crate) async fn ask(app: &AppHandle, window: &str, words: Words, kind: Kind,
     tauri::async_runtime::spawn_blocking(move || crate::prompts::ask(&app, &window, words, kind, remember)).await.ok().flatten()
 }
 
+/// Keeps what was typed for an FTP host, unless it was removed or sent elsewhere while it was asked.
+fn keep_password(hosts: &Hosts, host: &str, id: &str, p: &FtpParams, pw: &str) -> Result<(), String> {
+    let _naming = secrets::naming();
+    hosts.still_has(id, p)?;
+    // The one it has, or one that no other host's password is under (a renamed host keeps its own).
+    let (others, had) = hosts.with_store(|s| Ok((s.secrets()?, s.credential(id, "password")?)))?;
+    let taken = |n: &str| others.iter().any(|(h, kept)| h != host && kept == n);
+    let name = had.filter(|n| !taken(n)).unwrap_or_else(|| skein::askpass::free_name(&format!("ftp-{}", skein::logging::safe_name(host)), taken));
+    Keychain.set(&name, pw)?;
+    hosts.with_store(|s| s.set_credential(id, "password", Some(&name)))
+}
+
 /// Logs in to an FTP host (SKEIN-41): the password from the keychain when one is kept, else
 /// asked (Remember in keychain); a certificate Skein may not accept is shown with its fingerprint
 /// and trusted only when the user says so (pinned for a saved host, for this session for a typed
@@ -281,15 +293,8 @@ async fn connect_ftp(app: &AppHandle, window: &str, host: &str, p: &FtpParams, i
         match Ftp::connect(p, &pw, pin.as_deref()).await {
             Ok(f) => {
                 if let (Some((pw, true)), Some(i)) = (&password, id) {
-                    // The one it has, or one that no other host's password is under (a renamed host keeps its own).
-                    let others = hosts.with_store(|s| s.credentials("password")).unwrap_or_default();
-                    let taken = |n: &str| others.iter().any(|(h, kept)| h != host && kept == n);
-                    let name = cred("password").filter(|n| !taken(n)).unwrap_or_else(|| skein::askpass::free_name(&format!("ftp-{}", skein::logging::safe_name(host)), taken));
-                    match Keychain.set(&name, pw) {
-                        Ok(()) => {
-                            let _ = hosts.with_store(|s| s.set_credential(i, "password", Some(&name)));
-                        }
-                        Err(e) => eprintln!("skein: could not keep {host}'s password in the keychain: {e}"),
+                    if let Err(e) = keep_password(&hosts, host, i, p, pw) {
+                        crate::prompts::tell(app, "The password is not kept", &format!("What you typed for {host} is for this connection only: {e}"));
                     }
                 }
                 return Ok(f);

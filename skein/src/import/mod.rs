@@ -13,9 +13,10 @@ mod files;
 mod tables;
 
 use crate::store::{self, Store as Hosts};
+pub use crate::uses::Secret;
 use crate::{macros, queries, rules, secrets, settings, tunnels};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -60,13 +61,6 @@ pub struct Found {
     pub secrets: Vec<Secret>,
     /// Files that do not read.
     pub problems: Vec<String>,
-}
-
-/// The name of a keychain entry something of Skein's uses, and what.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Secret {
-    pub name: String,
-    pub uses: Vec<String>,
 }
 
 /// What the user ticked. Hosts come with their folders, settings and pins, macros with the aliases.
@@ -160,12 +154,13 @@ pub fn take(from: &Source, to: &Target, hosts: &Hosts, what: Take) -> Result<Rep
     let mut out = Report::default();
     // Names that are another host's here: nothing filed under them may land on it.
     let mut others = HashSet::new();
+    let mut elsewhere = HashSet::new();
     if what.hosts || what.tunnels {
         let copy = Copied::of(from, &to.data)?;
         if let Some(theirs) = &copy.hosts {
             if what.hosts {
                 let taken = hosts.take_from(theirs)?;
-                others = taken.left;
+                (others, elsewhere) = (taken.left, taken.elsewhere);
                 // What Skein still says of a host it had no more is not said of ours of that name.
                 let had: HashSet<String> = theirs.list()?.into_iter().map(|c| c.name).collect();
                 others.extend(hosts.list()?.into_iter().map(|c| c.name).filter(|n| !had.contains(n)));
@@ -182,7 +177,14 @@ pub fn take(from: &Source, to: &Target, hosts: &Hosts, what: Take) -> Result<Rep
         }
     }
     if what.hosts {
-        out.settings = Some(whole("hosts.toml", tables::settings(&from.settings(), &to.data.join("hosts.toml"), &others)));
+        out.settings = Some(whole("hosts.toml", tables::read(&from.settings()).and_then(|t| settings::Settings::parse(&t)).and_then(|theirs| {
+            // A host's login and "run without asking" go to its id, the rest to the file.
+            let mut left = Vec::new();
+            let own = hosts.take_own(&theirs, &others, &elsewhere, &mut left)?;
+            let mut part = tables::settings(&from.settings(), &to.data.join("hosts.toml"), &others, &own)?;
+            part.left.extend(left);
+            Ok(part)
+        })));
     }
     if what.macros {
         let mine = macros::Store::new(to.data.clone());
@@ -243,48 +245,8 @@ pub fn take_secret(read: impl Fn(&str) -> Result<Option<String>, String>, to: &d
 
 /// The keychain names Skein's hosts, macros, aliases and settings use. The keychain is not asked.
 fn secret_names(from: &Source, hosts: Option<&Hosts>) -> Result<Vec<Secret>, String> {
-    let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut add = |name: &str, used: String| {
-        if macros::is_secret_name(name) {
-            let uses = all.entry(name.to_string()).or_default();
-            if !uses.contains(&used) {
-                uses.push(used);
-            }
-        }
-    };
-    for (host, name) in hosts.map(|h| h.credentials("password")).transpose()?.unwrap_or_default() {
-        add(&name, host);
-    }
-    let s = settings::Settings::load(&from.settings()).unwrap_or_default();
-    let layers = std::iter::once(("every host".to_string(), &s.defaults))
-        .chain(s.groups.iter().map(|(n, g)| (format!("group {n}"), &g.layer)))
-        .chain(s.hosts.iter().map(|(n, l)| (n.clone(), l)));
-    for (who, layer) in layers {
-        if let Some(name) = &layer.login_secret {
-            add(name, who.clone());
-        }
-        for name in layer.startup.iter().flatten().flat_map(|t| named_in(t)) {
-            add(name, who.clone());
-        }
-    }
-    let macros = from.macros();
-    for f in macros.files() {
-        let text = macros.folder().text(&f.file).unwrap_or_default();
-        for name in named_in(&text) {
-            add(name, format!("macro {}", f.item.as_ref().map_or(f.file.as_str(), |m| m.name.as_str())));
-        }
-    }
-    for a in macros.load().aliases {
-        for name in named_in(&a.expansion) {
-            add(name, format!("alias {}", a.name));
-        }
-    }
-    Ok(all.into_iter().map(|(name, uses)| Secret { name, uses }).collect())
-}
-
-/// Each `{{secret:name}}` in a text.
-fn named_in(text: &str) -> impl Iterator<Item = &str> {
-    text.split("{{secret:").skip(1).filter_map(|t| t.split_once("}}").map(|(name, _)| name))
+    let kept = hosts.map(|h| h.credentials("password")).transpose()?.unwrap_or_default();
+    Ok(crate::uses::secrets(kept, &settings::Settings::load(&from.settings()).unwrap_or_default(), Some(&from.macros())))
 }
 
 /// A kind that could not be taken at all is one line in the report, and the others go on.
@@ -342,11 +304,6 @@ impl Copied {
 mod tests {
     use super::*;
     use crate::secrets::{MemoryStore, Store as _};
-
-    #[test]
-    fn names_in_a_text() {
-        assert_eq!(named_in("a {{secret:x}} {{ask:B}} {{secret:y.z}}\n{{secret:open").collect::<Vec<_>>(), ["x", "y.z"]);
-    }
 
     #[test]
     fn a_password_is_taken_once_and_never_replaces_one() {

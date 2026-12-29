@@ -2,7 +2,7 @@
 title: "Remote files"
 description: "Browse the files of a host, upload and download them, and connect to FTP servers"
 order: 12
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: remote-files.overview -->
@@ -145,7 +145,8 @@ Files tab, because it has no terminal. It is kept in Kairo and never written to 
 > With **FTP, unencrypted**, your password and your files can be read by anyone on the network between you and the server.
 
 - **Password:** you are asked when it connects. For a host in the list you can keep it in the keychain. **Settings** › **Secrets** lists it
-  as `ftp-` with the name of the host, and with a number after it if the password of another host has that name.
+  as `ftp-` with the name of the host, and with a number after it if the password of another host has that name. If you remove the host or
+  change its address while the question is open, the password is not kept, and a message says so.
 - **Certificate:** when your system does not trust the one of the server, Kairo shows its fingerprint and asks. For a host in the list it
   remembers your answer.
 - **Passive mode** is on, which most servers need. Turn it off only if the server asks for it.

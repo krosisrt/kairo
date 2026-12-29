@@ -2,7 +2,7 @@
 title: "Getting started"
 description: "Install Kairo, add a folder, find something, open a terminal"
 order: 2
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: start.overview -->

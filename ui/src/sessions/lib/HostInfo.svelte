@@ -99,8 +99,9 @@
     if (move) void invoke('ssh_plan_drop', { id: move.id }).catch(() => {});
     move = null;
   }
+  const PASSWORDS_GO = 'A password kept for it is deleted from the keychain, unless something else uses it.';
   async function removeOwn() {
-    if (!(await confirmAction(`Remove ${host.alias}?`, 'It is removed from Kairo; its history stays. Nothing in ~/.ssh/config changes.', 'Remove'))) return;
+    if (!(await confirmAction(`Remove ${host.alias}?`, `It is removed from Kairo; its history stays. ${PASSWORDS_GO} Nothing in ~/.ssh/config changes.`, 'Remove'))) return;
     try {
       await invoke('conn_delete', { id: host.id });
       onclose();
@@ -306,7 +307,7 @@
     <p class="tk-info-msg">{stateText(host)} <button class="link" onclick={() => onreview?.()}>Review…</button></p>
   {/if}
   {#if move}
-    <p class="tk-info-msg">{move.label}: Kairo will write exactly this, back the file up and check it with <code>ssh -G</code>.</p>
+    <p class="tk-info-msg">{move.label}: Kairo will write exactly this, back the file up and check it with <code>ssh -G</code>.{#if move.label === 'Remove'}{' ' + PASSWORDS_GO}{/if}</p>
     <pre class="move-diff">{#each move.diff.split('\n') as l, i (i)}<span class:add={l.startsWith('+')} class:del={l.startsWith('-') && !l.startsWith('---')}>{l}
 </span>{/each}</pre>
     <div class="moves">

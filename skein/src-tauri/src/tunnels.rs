@@ -283,7 +283,7 @@ fn to(hosts: &Hosts, host: &str) -> crate::prompts::To {
 /// The askpass environment for the host's login (DESIGN §8): its keychain secret if it has one,
 /// else Skein's dialog. Without the askpass socket, only a login that asks nothing works.
 pub(crate) fn login_env(app: &AppHandle, hosts: &Hosts, host: &str, window: &str) -> Vec<(String, String)> {
-    app.state::<Prompts>().env_for(host, to(hosts, host), secret_of(hosts, host), window).unwrap_or_else(|e| {
+    app.state::<Prompts>().env_for(hosts, host, to(hosts, host), secret_of(hosts, host), window).unwrap_or_else(|e| {
         eprintln!("skein: tunnel login for {host} without Kairo's dialog: {e}");
         Vec::new()
     })
@@ -293,7 +293,7 @@ pub(crate) fn login_env(app: &AppHandle, hosts: &Hosts, host: &str, window: &str
 /// has one; else ssh asks nothing at all (agent and keys only).
 fn quiet_env(app: &AppHandle, hosts: &Hosts, host: &str) -> (Vec<(String, String)>, Login) {
     let prompts = app.state::<Prompts>();
-    match secret_of(hosts, host).map(|s| prompts.env_for(host, to(hosts, host), Some(s), "")) {
+    match secret_of(hosts, host).map(|s| prompts.env_for(hosts, host, to(hosts, host), Some(s), "")) {
         Some(Ok(env)) => {
             prompts.quiet(&env);
             (env, Login::StoredOnly)

@@ -44,8 +44,9 @@ pub struct Hosts {
 
 /// `<config dir>/skein/skein.db`, made the first time with hosts.toml and tunnels.toml copied
 /// aside first (docs/connections/PLAN.md, "First start").
-fn open_store(settings_path: Option<&std::path::Path>) -> (Option<Mutex<ConnStore>>, Option<String>) {
-    let Some(dir) = settings_path.and_then(|p| p.parent()) else { return (None, Some("no config folder for skein.db".into())) };
+/// The last value: whether it was made now.
+fn open_store(settings_path: Option<&std::path::Path>) -> (Option<Mutex<ConnStore>>, Option<String>, bool) {
+    let Some(dir) = settings_path.and_then(|p| p.parent()) else { return (None, Some("no config folder for skein.db".into()), false) };
     let path = dir.join(store::FILE);
     if !path.exists() {
         for f in store::first_start_backup(dir) {
@@ -53,10 +54,10 @@ fn open_store(settings_path: Option<&std::path::Path>) -> (Option<Mutex<ConnStor
         }
     }
     match ConnStore::open(&path) {
-        Ok((s, _)) => (Some(Mutex::new(s)), None),
+        Ok((s, created)) => (Some(Mutex::new(s)), None, created),
         Err(e) => {
             eprintln!("skein: {e}");
-            (None, Some(e))
+            (None, Some(e), false)
         }
     }
 }
@@ -72,7 +73,7 @@ impl Hosts {
         let paths = sshconfig::default_paths();
         let config = paths.as_ref().map(|(dir, cfg)| sshconfig::load(cfg, dir)).unwrap_or_default();
         let settings_path = settings::default_path();
-        let (store, store_error) = open_store(settings_path.as_deref());
+        let (store, store_error, created) = open_store(settings_path.as_deref());
         let hosts = Self {
             paths,
             config: Mutex::new(config),
@@ -87,19 +88,89 @@ impl Hosts {
             store,
             store_error,
         };
-        hosts.sync_store();
+        hosts.sync(created);
         hosts
     }
 
     /// The config into the store (`skein::store::sync`), then today's backup of the store.
     pub fn sync_store(&self) {
+        self.sync(false);
+    }
+
+    /// `first`: the store was made now, so its hosts are those the settings are about.
+    fn sync(&self, first: bool) {
         let (Some(store), Some((dir, _))) = (&self.store, &self.paths) else { return };
         let config = self.config.lock().unwrap().clone();
         let store = store.lock().unwrap();
         if let Err(e) = store_sync::sync(&store, &config, &dir.join(config_write::SKEIN_FILE)) {
             eprintln!("skein: the sync with the ssh config: {e}");
         }
+        if first {
+            if let Err(e) = store.none_is_new() {
+                eprintln!("skein: {e}");
+            }
+        }
         self.backup_today(&store);
+        drop(store);
+        if let Err(e) = self.settle() {
+            eprintln!("skein: the hosts' logins stay in hosts.toml for now: {e}");
+        }
+    }
+
+    /// What hosts.toml says of one host alone goes to its id (`skein::store::own`). Before anything of that
+    /// is changed here, or a host gets another name: the file's lines must not come back over it.
+    pub fn settle(&self) -> Result<(), String> {
+        match (&self.store, &self.settings_path, self.backups_dir()) {
+            (Some(s), Some(path), Some(backups)) => s.lock().unwrap().settle(path, &backups),
+            _ => self.settings().map(drop),
+        }
+    }
+
+    /// The store's host of that name; a store that does not answer is not a name without a host.
+    pub fn host_of(&self, name: &str) -> Result<Option<Connection>, String> {
+        match &self.store {
+            Some(_) => self.with_store(|s| s.by_name(name)),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether text may run on a host without the question. `id`: the host's, from when its tab was opened; none
+    /// for a name that was no host's then, and counts only while it is none.
+    pub fn trusts(&self, name: &str, id: Option<&str>) -> bool {
+        // A hosts.toml that does not read may say no: every host asks.
+        let Ok(settings) = self.settings() else { return false };
+        match id {
+            Some(id) => self.read_store(|s| s.runs_free(id)) == Some(true),
+            None => matches!(self.host_of(name), Ok(None)) && settings.runs_without_asking(name),
+        }
+    }
+
+    /// Sets one of [`settings::ITS_OWN`] for a host by its id; without one, for the name.
+    pub fn set_own(&self, id: Option<&str>, name: &str, key: &str, value: Option<&serde_json::Value>) -> Result<(), String> {
+        let Some(id) = id else {
+            return settings::set_host_value(self.settings_path.as_ref().ok_or("no config folder")?, name, key, value);
+        };
+        self.settle()?;
+        self.with_store(|s| s.set_own(id, key, value))
+    }
+
+    /// Whether the host still has these fields, of a kind with its own: a password typed for them is not for others.
+    pub fn still_has<P: serde::de::DeserializeOwned + PartialEq>(&self, id: &str, fields: &P) -> Result<(), String> {
+        let c = self.with_store(|s| s.get(id))?.ok_or("the host was removed meanwhile")?;
+        match serde_json::from_value::<P>(c.params) {
+            Ok(now) if now == *fields => Ok(()),
+            _ => Err("its address or login was changed meanwhile".into()),
+        }
+    }
+
+    /// What uses each password in the keychain.
+    pub fn secrets_used(&self) -> Result<Vec<skein::uses::Secret>, String> {
+        let settings = self.settings()?;
+        let kept = match &self.store {
+            Some(_) => self.with_store(|s| s.secrets())?,
+            None => Vec::new(),
+        };
+        Ok(skein::uses::secrets(kept, &settings, self.macro_store.as_ref()))
     }
 
     fn backup_today(&self, store: &ConnStore) {
@@ -208,11 +279,16 @@ impl Hosts {
         self.split_macros();
     }
 
+    /// hosts.toml, with what the store keeps by a host's id as the hosts' own.
     pub fn settings(&self) -> Result<Settings, String> {
-        match &self.settings_path {
-            Some(p) => Settings::load(p),
-            None => Ok(Settings::default()),
+        let mut s = match &self.settings_path {
+            Some(p) => Settings::load(p)?,
+            None => Settings::default(),
+        };
+        if let Some(store) = &self.store {
+            store.lock().unwrap().tell(&mut s);
         }
+        Ok(s)
     }
 
     pub fn rules(&self) -> Rules {
@@ -645,7 +721,12 @@ pub fn host_setting_set(
     value: Option<serde_json::Value>,
 ) -> Result<(), String> {
     let path = state.settings_path.as_ref().ok_or("no config folder")?;
-    settings::set_host_value(path, &alias, &key, value.as_ref())?;
+    if settings::ITS_OWN.contains(&key.as_str()) {
+        let id = state.host_of(&alias)?.map(|c| c.id);
+        state.set_own(id.as_deref(), &alias, &key, value.as_ref())?;
+    } else {
+        settings::set_host_value(path, &alias, &key, value.as_ref())?;
+    }
     let _ = app.emit("hosts-changed", ());
     Ok(())
 }

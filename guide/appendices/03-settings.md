@@ -2,7 +2,7 @@
 title: "Settings"
 description: "Every setting of every page: what it does, and what it is before you change it"
 order: 103
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: reference.settings -->
@@ -136,7 +136,7 @@ Every key of Kairo, and what the mouse does with a key held. The usual ones are 
 | **Downloads go to** | Where files from a host are saved | Your downloads folder |
 | **Offer to set up shells that do not report their folder** | Lets Kairo offer to add a few lines to the shell's settings on a host | Off |
 | **Store**, **Backups** | Kairo's own list of hosts. A copy is made each day that it changes, and the last 7 are kept | |
-| **Move to another computer** | **Export…** and **Import…** for all hosts and their folders in the list, without passwords. The rest: [19-when-something-is-wrong.md](../19-when-something-is-wrong.md#help.move) | |
+| **Move to another computer** | **Export…** and **Import…** for all hosts and their folders in the list, without passwords. [What an import changes](../11-ssh-hosts.md#hosts.edit). The rest: [19-when-something-is-wrong.md](../19-when-something-is-wrong.md#help.move) | |
 | **Import from Skein** | Shown if Skein was used: [18-coming-from-skein.md](../18-coming-from-skein.md#skein.import) | |
 
 ---
@@ -171,9 +171,9 @@ These are for all terminals. One host can have its own values for the sessions, 
 ## Library, Secrets and About
 
 - **Library** has your macros, saved queries and aliases: [14-macros-and-aliases.md](../14-macros-and-aliases.md#macros.overview).
-- **Secrets** has a **Name** and a **Value**, the buttons **Store**, **Is it stored?** and **Delete**, and the names of what is stored. The
-  value goes to the keychain of your system only. On Linux this needs a [Secret Service](../01-concepts.md#concepts.data). How to use them:
-  [14-macros-and-aliases.md](../14-macros-and-aliases.md#macros.secrets).
+- **Secrets** has a **Name** and a **Value**, the buttons **Store**, **Is it stored?** and **Delete**, and the names of what is stored, each
+  with what uses it. The value goes to the keychain of your system only. On Linux this needs a
+  [Secret Service](../01-concepts.md#concepts.data). How to use them: [14-macros-and-aliases.md](../14-macros-and-aliases.md#macros.secrets).
 - **About** has the version, **Kairo Guide**, **What’s New** and a link to the keys.
 
 ---

@@ -240,7 +240,7 @@ pub async fn ssh_apply(hosts: State<'_, Hosts>, plans: State<'_, Plans>, app: Ap
                 crate::connections::like(&hosts, &from, &alias)?;
             }
         }
-        After::Delete { id } => crate::connections::delete(&hosts, &id)?,
+        After::Delete { id } => crate::connections::delete(&app, &hosts, &id)?,
         _ => {}
     }
     crate::hosts::refresh_routes(&app);

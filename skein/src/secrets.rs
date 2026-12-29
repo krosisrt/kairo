@@ -14,6 +14,13 @@ pub trait Store: Send + Sync {
     fn delete(&self, name: &str) -> Result<(), String>;
 }
 
+/// Held from the choice of a name until the store says whose it is, and while one that nothing uses is deleted:
+/// so that what is deleted for one host is not what was just kept for another. Never with the store's lock held.
+pub fn naming() -> std::sync::MutexGuard<'static, ()> {
+    static NAMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    NAMING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The name that only tries whether the keychain answers.
 const PROBE: &str = "skein-probe";
 

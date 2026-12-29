@@ -24,6 +24,7 @@ pub mod sshconfig;
 pub mod store;
 pub mod tls;
 pub mod tunnels;
+pub mod uses;
 
 /// The crate version, shown in the window and written into each log header (§10).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

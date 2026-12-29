@@ -160,8 +160,9 @@ pub struct Sessions {
     debug: Mutex<HashMap<u32, DebugFile>>,
     /// Each ssh session's row in the store's history (SKEIN-40), closed with it.
     history: Mutex<HashMap<u32, i64>>,
-    /// The host each ssh session was opened on: who types into it from outside is asked by it (control.rs).
-    targets: Mutex<HashMap<u32, String>>,
+    /// The host each ssh session was opened on, and its id then (none: an address that was typed): who types
+    /// into it from outside is asked by it (control.rs).
+    targets: Mutex<HashMap<u32, (String, Option<String>)>>,
     /// None when no data folder could be found: sessions then run unlogged and say so.
     pub log_cfg: Option<LogConfig>,
 }
@@ -188,8 +189,8 @@ impl Sessions {
         self.map.lock().unwrap().get(&id).cloned().ok_or_else(|| format!("no session {id}"))
     }
 
-    /// An open session's window, and its host (none: a shell of this computer).
-    pub fn place(&self, id: u32) -> Option<(String, Option<String>)> {
+    /// An open session's window, and its host with its id (none: a shell of this computer).
+    pub fn place(&self, id: u32) -> Option<(String, Option<(String, Option<String>)>)> {
         let window = self.sinks.lock().unwrap().get(&id)?.lock().unwrap().window.clone();
         Some((window, self.targets.lock().unwrap().get(&id).cloned()))
     }
@@ -351,6 +352,10 @@ fn open(
     let mut askpass_env = Vec::new();
     let mut debug_level = 0u8;
     let mut route: Vec<String> = Vec::new();
+    let host_id = match &request {
+        OpenRequest::Ssh { target, .. } => hosts.connection(target).map(|c| c.id),
+        OpenRequest::Local { .. } => None,
+    };
     let (mut spec, host, title, user_host) = match &request {
         // A local shell profile or a command (SKEIN-46): as its fields say, logged under its name.
         OpenRequest::Local { profile: Some(name), .. } if !name.is_empty() => {
@@ -411,7 +416,7 @@ fn open(
             let secret = value("login_secret").filter(|s| !s.is_empty());
             if secret.is_some() || value("prompts").as_deref() == Some("dialog") {
                 // Without the socket the prompts stay in the terminal, as plain ssh.
-                match prompts.env_for(&t.host, crate::prompts::To { target: target.clone(), options: options.clone() }, secret, window.label()) {
+                match prompts.env_for(hosts, &t.host, crate::prompts::To { target: target.clone(), options: options.clone() }, secret, window.label()) {
                     Ok(env) => {
                         state.askpass_env.lock().unwrap().insert(id, env.clone());
                         askpass_env = env;
@@ -499,7 +504,7 @@ fn open(
         state.history.lock().unwrap().insert(id, row);
     }
     if let OpenRequest::Ssh { target, .. } = &request {
-        state.targets.lock().unwrap().insert(id, target.clone());
+        state.targets.lock().unwrap().insert(id, (target.clone(), host_id));
     }
     state.map.lock().unwrap().insert(id, Arc::new(session));
     state.sinks.lock().unwrap().insert(id, sink);

@@ -2,7 +2,7 @@
 title: "The window"
 description: "The title bar, the sidebar, tabs, panes, and several windows"
 order: 3
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: window.overview -->
@@ -50,7 +50,7 @@ Small labels appear beside the buttons, only while there is a reason. Click one 
 | **tunnels 1/2** | Not every tunnel is up: one failed or is connecting again |
 | **1 missing** | An indexed folder, or a file you follow, is gone |
 | **2 logs updated** | Logs that you follow have new lines |
-| **Update 1.12.0** | A new version of Kairo |
+| **Update 1.13.0** | A new version of Kairo |
 | **3 unsaved** | Files with changes that are not saved |
 
 In a narrow window they get shorter, and then become one label with a number.

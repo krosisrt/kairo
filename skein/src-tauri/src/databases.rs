@@ -367,7 +367,15 @@ pub async fn db_open(window: WebviewWindow, app: AppHandle, host: Option<String>
             let (password, pin) = (stored_password(&app, &id).await, credential(&app, &id, "cert_pin"));
             let asker = Asker { app: &app, window: window.label(), title: &host, saved: true };
             let (db, link, given) = open_as(asker, &p, password, pin).await?;
-            let note = keep(&app, &id, given).await.err();
+            // Another server's by now: what was given is not for it.
+            let same = match &p {
+                Params::Postgres(p) if given.password.is_some() || given.pin.is_some() => app.state::<Hosts>().still_has(&id, p),
+                _ => Ok(()),
+            };
+            let note = match same {
+                Ok(()) => keep(&app, &id, given).await.err(),
+                Err(e) => Some(format!("the password is not kept: {e}")),
+            };
             // For Quick connect's recents, as any host opened.
             let _ = app.state::<Hosts>().record_open(&host);
             (Whose::Host(id), p.history(), db, link, note)

@@ -2,7 +2,7 @@
 title: "SSH hosts"
 description: "The host list and your ssh config, passwords, jump hosts, tunnels, and finding out why a connection fails"
 order: 11
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: hosts.overview -->
@@ -93,14 +93,20 @@ Right-click the host and choose **Edit…**. For a host that Kairo keeps, **Deta
 config, Kairo has to be allowed to write. You see each change to that file before it is made.
 
 **If you change the name,** what you set for the host goes along: also a password that Kairo keeps, and that text from other programs may
-run there without a question.
+run there without a question. Both also stay when you change the address with **Edit…**: the new address is then sent the kept password.
 
-**If you remove a host,** those two do not count any more. A new host with the same name asks for its password, and asks before it runs text.
-The colours and other settings of the old one stay, and the new one has them. A kept password stays in the keychain until you
-[delete it](11-ssh-hosts.md#hosts.passwords). Only that of a PostgreSQL host is deleted with it.
+**If you remove a host,** its password and the passphrase of its key are deleted from the keychain too, unless something else uses them:
+another host, a folder, a macro or an alias. To be sure that they are gone, look at the list in **Settings** › **Secrets**. A new host with
+the same name asks for its password, and asks before it runs text. The colours and other settings of the old one stay, and the new one has
+them.
 
-These settings are in the file `hosts.toml`. If Kairo cannot read it, for example after a change by hand, it does not rename, remove or
-import hosts, and the message says what is wrong. Correct the file first.
+**If you import hosts** with **Import…** in **Settings** › **Connections**, a host that you have already is updated from the file. When the
+file sends it to another address, Kairo asks for its password again, and asks before it runs text there. For a new host in the file, see
+[One password for a folder](11-ssh-hosts.md#hosts.passwords.folder).
+
+Colours and other settings of a host are in the file `hosts.toml`. If Kairo cannot read it, for example after a change by hand, it does not
+rename or import hosts, and the message says what is wrong. Until you correct the file, ssh hosts ask for their passwords, and Kairo asks
+before it runs text on any host. You can remove a host, but its password then stays in the keychain, and a message says so.
 
 <!-- topic: hosts.ssh-config.write -->
 ### Let Kairo write to it
@@ -141,14 +147,44 @@ the dialog, turn on **Remember in the keychain**. On Linux this needs a [Secret 
 A password you keep:
 
 - is stored in the keychain of your system, never in a file
-- answers only the host it was kept for
+- answers only the host it was kept for. Only one that you set [for a folder](11-ssh-hosts.md#hosts.passwords.folder) is for several
 - is sent once for each connection. If the host refuses it, the dialog asks you.
 
 To forget one, open **Settings** › **Secrets** and click **Delete** beside its name. The password of `web1` is called `login-web1`, and
 the passphrase of its key `key-web1`. A host that gets another name keeps its password under the old one. If you then make a new `web1`,
-its password is called `login-web1-2`.
+its password is called `login-web1-2`. The list says what uses each.
+
+A host can change while its question is open, for example because you remove it or give it another address in another window. Then Kairo
+sends it no kept password, and does not keep the one you type. The dialog may have no **Remember in the keychain**, or a message says why
+the password is not kept.
+
+If you write `login_secret` or `run_without_asking` for a host into `hosts.toml` yourself, Kairo moves the line into its host list and
+takes it out of the file. This needs the host to be in the list already: what the file says under the name of a host that you add later
+is not used.
 
 The question whether you trust the key of a new host is always yours to answer.
+
+<!-- topic: hosts.passwords.folder -->
+### One password for a folder
+
+The ssh hosts of a folder can share one password. Store it in **Settings** › **Secrets**, for example as `prod-login`. Then write this into
+`hosts.toml`, with the name of the folder:
+
+```toml
+[group."Production"]
+login_secret = "prod-login"
+```
+
+Every ssh host in the folder that has no password of its own then uses this one. Under `[defaults]`, the line is for every ssh host. Kairo
+leaves these lines in the file. If a host refuses the password and you keep another one in the dialog, that one takes its place for the
+whole folder.
+
+> [!WARNING]
+> This is also true for a host that comes into the folder later: one that you add or move there, and a new one from **Import…** if the file
+> puts it in that folder. Its server is sent the password of the folder when you connect and accept its key. Look at the address of such a
+> host before you connect.
+
+A host that **Import…** sent to another address does not use it: Kairo asks for its password until you keep one for it.
 
 ---
 

@@ -35,6 +35,18 @@ struct Pending {
     reply: Sender<Response>,
     /// The window is running it (`control_take`): it is not called off any more.
     taken: bool,
+    /// Where a text is to run; none for a shell of this computer.
+    on: Option<On>,
+}
+
+/// A host a text is to run on, as it was when that was asked: by the time of the answer its name may be another's.
+#[derive(Clone)]
+struct On {
+    name: String,
+    /// None: a name that is no host of the store.
+    id: Option<String>,
+    /// A tab will be opened by the name.
+    new: bool,
 }
 
 #[derive(Default)]
@@ -95,7 +107,7 @@ fn handle_request(app: &AppHandle, req: Request, caller: &Caller) -> Response {
             let (mut heard, mut silent) = (false, None);
             for window in crate::windows::all(app) {
                 let label = window.label().to_string();
-                let resp = ask_window(app, &label, LIST_TIMEOUT, &|| caller.gone(), |id| app.emit_to(label.as_str(), "control-list", ListEvent { id }));
+                let resp = ask_window(app, &label, LIST_TIMEOUT, &|| caller.gone(), None, |id| app.emit_to(label.as_str(), "control-list", ListEvent { id }));
                 // One that is still loading, or closed meanwhile, is left out: the others' tabs are true.
                 if resp.code != control::OK {
                     silent = Some(resp);
@@ -151,8 +163,12 @@ fn run(app: &AppHandle, from: From, run: Run, gone: &dyn Fn() -> bool) -> Respon
     let Run { tab, host, cwd, enter, text } = run;
     let note = matches!(from, From::Note(_));
     let is_new = tab == "new";
-    let (window, host) = if is_new {
-        (if let From::Note(w) = from { w.to_string() } else { front(app) }, host)
+    let (window, on) = if is_new {
+        let on = match host.map(|h| Ok::<_, String>((hosts.host_of(&h)?.map(|c| c.id), h))).transpose() {
+            Ok(on) => on.map(|(id, h)| (h, id)),
+            Err(e) => return Response::err(control::FAILED, e),
+        };
+        (if let From::Note(w) = from { w.to_string() } else { front(app) }, on)
     } else {
         // An open tab: its own window has it, and its host decides.
         match tab.parse().ok().and_then(|id| app.state::<Sessions>().place(id)) {
@@ -160,9 +176,14 @@ fn run(app: &AppHandle, from: From, run: Run, gone: &dyn Fn() -> bool) -> Respon
             None => return Response::err(control::UNKNOWN, format!("no open tab {tab}")),
         }
     };
-    let trusted = |alias: &str| hosts.settings().is_ok_and(|s| s.runs_without_asking(alias));
-    let ask = asks(is_new, host.as_deref(), &trusted);
-    ask_window(app, &window, RUN_TIMEOUT, gone, |id| app.emit_to(window.as_str(), "control-run", RunEvent { id, tab, host, cwd, enter, text, ask, note }))
+    let on = on.map(|(name, id)| {
+        // As it is called now: a tab keeps the name it was opened by.
+        let now = id.as_deref().and_then(|i| hosts.read_store(|s| s.get(i))).map(|c| c.name);
+        On { name: now.unwrap_or(name), id, new: is_new }
+    });
+    let ask = asks(is_new, on.as_ref(), &|on| hosts.trusts(&on.name, on.id.as_deref()));
+    let host = on.as_ref().map(|o| o.name.clone());
+    ask_window(app, &window, RUN_TIMEOUT, gone, on, |id| app.emit_to(window.as_str(), "control-run", RunEvent { id, tab, host, cwd, enter, text, ask, note }))
 }
 
 /// What a note's Run asks for: a new tab ("new"), on a host or here, or an open session by its id.
@@ -180,7 +201,7 @@ pub fn run_note(app: &AppHandle, window: &str, tab: String, host: Option<String>
 
 /// Whether the sheet comes first: always, except for a new local tab and for a host the user
 /// trusts (`run_without_asking` in its own settings). An open local tab always asks.
-fn asks(is_new: bool, host: Option<&str>, trusted: &dyn Fn(&str) -> bool) -> bool {
+fn asks<H: ?Sized>(is_new: bool, host: Option<&H>, trusted: &dyn Fn(&H) -> bool) -> bool {
     match host {
         None => !is_new,
         Some(h) => !trusted(h),
@@ -219,11 +240,11 @@ fn check_run(run: &Run, known: &dyn Fn(&str) -> bool) -> Result<(), Response> {
 /// Sends an event with a fresh id to the window and waits for its `control_reply`. When the time is
 /// up or the caller is gone, the window is told (`control-gone`), so its question does not stay: a
 /// yes to it later would run a text whose caller was told that it failed.
-fn ask_window(app: &AppHandle, window: &str, timeout: Duration, gone: &dyn Fn() -> bool, emit: impl FnOnce(u64) -> tauri::Result<()>) -> Response {
+fn ask_window(app: &AppHandle, window: &str, timeout: Duration, gone: &dyn Fn() -> bool, on: Option<On>, emit: impl FnOnce(u64) -> tauri::Result<()>) -> Response {
     let state = app.state::<Control>();
     let id = state.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
-    state.pending.lock().unwrap().insert(id, Pending { reply: tx, taken: false });
+    state.pending.lock().unwrap().insert(id, Pending { reply: tx, taken: false, on });
     if let Err(e) = emit(id) {
         state.pending.lock().unwrap().remove(&id);
         return Response::err(control::FAILED, format!("Kairo's window could not be asked: {e}"));
@@ -268,10 +289,27 @@ fn take(pending: &mut HashMap<u64, Pending>, id: u64) -> bool {
     pending.get_mut(&id).map(|p| p.taken = true).is_some()
 }
 
-/// Asked by the window just before a text goes in.
+/// Asked by the window just before a text goes in: false when it was called off, an error when it may not run
+/// any more. `trust`: the user said not to ask again for its host.
 #[tauri::command]
-pub fn control_take(state: State<'_, Control>, id: u64) -> bool {
-    take(&mut state.pending.lock().unwrap(), id)
+pub fn control_take(state: State<'_, Control>, hosts: State<'_, Hosts>, app: AppHandle, id: u64, trust: Option<bool>) -> Result<bool, String> {
+    let on = state.pending.lock().unwrap().get(&id).and_then(|p| p.on.clone());
+    if let Some(on) = on.as_ref().filter(|o| o.new) {
+        if hosts.host_of(&on.name)?.map(|c| c.id) != on.id {
+            return Err(format!("{} is another host now", on.name));
+        }
+    }
+    if !take(&mut state.pending.lock().unwrap(), id) {
+        return Ok(false);
+    }
+    if let Some(on) = on.filter(|_| trust == Some(true)) {
+        // Asked again the next time, then.
+        if let Err(e) = hosts.set_own(on.id.as_deref(), &on.name, "run_without_asking", Some(&true.into())) {
+            eprintln!("skein: run_without_asking for {}: {e}", on.name);
+        }
+        let _ = app.emit("hosts-changed", ());
+    }
+    Ok(true)
 }
 
 /// The window's answer to a `control-list` or `control-run`.
@@ -307,7 +345,7 @@ mod tests {
         let pending = Mutex::new(HashMap::new());
         let ask = |id: u64| {
             let (reply, rx) = mpsc::channel();
-            pending.lock().unwrap().insert(id, Pending { reply, taken: false });
+            pending.lock().unwrap().insert(id, Pending { reply, taken: false, on: None });
             rx
         };
         let off = |id: u64| call_off(&mut pending.lock().unwrap(), id);

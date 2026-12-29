@@ -130,7 +130,7 @@
                 <button class="tk-btn" disabled={busy || !hosts.writes} title={hosts.writes ? 'Write its block into ~/.ssh/config.d/skein.conf' : offTitle}
                   onclick={() => planWrite(item, 'ssh_plan_write')}>Restore in ~/.ssh/config…</button
                 >
-                <button class="tk-btn" disabled={busy} onclick={() => act(item, 'remove')} title="Remove it from Kairo (its history stays)">Remove</button>
+                <button class="tk-btn" disabled={busy} onclick={() => act(item, 'remove')} title="Remove it from Kairo, and its password from the keychain unless something else uses it (its history stays)">Remove</button>
               </div>
             {:else if item.kind === 'edited'}
               <p class="what">

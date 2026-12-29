@@ -15,6 +15,8 @@ pub struct TakenHosts {
     pub part: Part,
     /// The names left out: what else is filed under them (settings, tunnels) is another host's here.
     pub left: HashSet<String>,
+    /// Kairo's own hosts that have another address here than in Skein: Skein's passwords are not for them.
+    pub elsewhere: HashSet<String>,
 }
 
 impl Store {
@@ -78,6 +80,11 @@ impl Store {
                     c.id.clone()
                 }
             };
+            // A block of the ssh config is the same for both; what Skein has of it may be old.
+            let elsewhere = here.as_ref().is_some_and(|h| h.owner == Owner::Skein && (h.kind != c.kind || if crate::connect::own_params(&c.kind) { h.params != c.params } else { h.ssh.normalized() != c.ssh.normalized() }));
+            if elsewhere {
+                out.elsewhere.insert(c.name.clone());
+            }
             let first = tx.execute("INSERT OR IGNORE INTO from_skein (id) VALUES (?1)", [&c.id]).map_err(err)? == 1;
             if let Some(h) = here.filter(|_| first) {
                 tx.execute(
@@ -91,7 +98,7 @@ impl Store {
                     tx.execute("INSERT INTO moved (connection_id, folder) VALUES (?1, ?2)", params![id, folder]).map_err(err)?;
                 }
             }
-            if first {
+            if first && !elsewhere {
                 for role in ["password", "cert_pin"] {
                     if let Some(v) = other.credential(&c.id, role)? {
                         tx.execute("INSERT OR IGNORE INTO credential (connection_id, role, keychain_name) VALUES (?1, ?2, ?3)", params![id, role, v]).map_err(err)?;
@@ -114,6 +121,7 @@ impl Store {
                 params![c.id, c.name, c.kind, folder, c.title, c.icon, c.icon_color, c.text_color, c.notes, c.open_as, fields, c.created_at, c.updated_at],
             )
             .map_err(err)?;
+        self.takes_name(&c.name)?;
         if c.kind == "ssh" {
             self.db
                 .execute(

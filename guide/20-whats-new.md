@@ -2,11 +2,49 @@
 title: "What’s new"
 description: "What changed in each version of Kairo"
 order: 20
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: whats-new.latest -->
 # What’s new
+
+---
+
+<!-- topic: whats-new.1-13-0 -->
+## 1.13.0
+
+### A password belongs to its host
+
+- **The password Kairo keeps for a host, and the permission to run text there without a question,** now belong to the host itself and not to
+  its name. You can rename a host, also while it asks for its password, and make a new one with the old name: nothing gets mixed up.
+- **If you remove a host,** its password is deleted from the keychain too, unless something else uses it. Before, only that of a PostgreSQL
+  host was.
+- **Import…** that sends a host to another address makes Kairo ask for its password again, also if its folder has one, and ask before it
+  runs text there.
+- **The import from Skein** gives a host no password from Skein if it has another address in Kairo.
+- **If a host is removed or gets another address while Kairo asks for its password,** the password is not kept, and a message says why.
+- **Settings** › **Secrets** says what uses each password.
+
+### If you removed a host before
+
+Its password may still be in the keychain. Look in **Settings** › **Secrets** for names such as `login-web1` or `ftp-web1`, with the name of
+a host that you no longer have, and click **Delete** beside them. A new host with the old name does not get such a password, also if you
+leave it there.
+
+### Works differently
+
+- **`hosts.toml`:** Kairo moves `login_secret` and `run_without_asking` of each host out of this file, and first copies the file to
+  `backups/hosts.toml.before-ids`. You are not asked for any password again. A line that you write by hand for a host in the list still
+  works, and is moved too. [11-ssh-hosts.md](11-ssh-hosts.md#hosts.passwords) says more.
+- **If Kairo cannot read `hosts.toml`,** you can remove a host all the same. Its password then stays in the keychain, and a message says so.
+- **If you go back to an older version,** it asks for the passwords of your hosts again, and asks before it runs text there.
+
+### Fixed
+
+- After you renamed a host, `kairo run` could type into its open terminal without a question, if a new host with the old name allowed that.
+  The question now belongs to the host of the terminal.
+- While ssh waited, for example for the password of a jump host, a host could be removed and another one made with its name. The password
+  of the new one could then go to the old server. Now Kairo asks.
 
 ---
 

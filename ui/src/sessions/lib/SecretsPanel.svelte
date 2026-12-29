@@ -14,8 +14,8 @@
   let message = $state('');
   let error = $state('');
 
-  /** What is stored: the names only. */
-  let stored = $state<string[]>([]);
+  /** What is stored: the names only, each with what uses it (null: not known, hosts.toml does not read). */
+  let stored = $state<{ name: string; uses: string[] | null }[]>([]);
 
   const validName = $derived(/^[A-Za-z0-9._@-]{1,128}$/.test(name));
 
@@ -31,7 +31,7 @@
 
   async function list() {
     try {
-      stored = await invoke<string[]>('secrets_names');
+      stored = await invoke<typeof stored>('secrets_names');
     } catch (e) {
       error = `The names can't be listed: ${e}`;
     }
@@ -91,8 +91,12 @@
     {#if stored.length}
       <h3 class="tk-settings-h">Stored</h3>
       <ul class="stored">
-        {#each stored as s (s)}
-          <li><code>{s}</code> <button type="button" aria-label="Delete {s}" onclick={() => remove(s)}>Delete</button></li>
+        {#each stored as s (s.name)}
+          <li>
+            <code>{s.name}</code>
+            <span class="uses">{!s.uses ? 'Uses not known: hosts.toml cannot be read' : s.uses.length ? `Used by ${s.uses.join(', ')}` : 'Not used'}</span>
+            <button type="button" aria-label="Delete {s.name}" onclick={() => remove(s.name)}>Delete</button>
+          </li>
         {/each}
       </ul>
     {/if}
@@ -101,8 +105,9 @@
   <h3 class="tk-settings-h">Where secrets are used</h3>
   <ul class="hint">
     <li>
-      <b>Login:</b> a host with <code>login_secret = "name"</code> in <code>hosts.toml</code> gets its password or key passphrase
-      prompt answered from the keychain, once per connection. Host-key questions always ask you.
+      <b>Login:</b> <code>login_secret = "name"</code> in <code>hosts.toml</code> has a password or key passphrase prompt answered
+      from the keychain, once per connection. For a folder or for every host it stays in the file, and answers for each host there
+      that has none of its own. For one host, Kairo moves it into the host list. Host-key questions always ask you.
     </li>
     <li>
       <b>Prompts in a dialog:</b> <code>prompts = "dialog"</code> shows ssh's prompts in Kairo's dialog, with “Remember in the
@@ -174,6 +179,12 @@
     justify-content: space-between;
     gap: 8px;
     padding: 3px 0;
+  }
+  .stored .uses {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-tertiary);
   }
   .hint {
     font-size: 12px;

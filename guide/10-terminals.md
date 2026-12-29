@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Open a terminal, copy, paste and search in it, type in several at once, and set its colours"
 order: 10
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.13.0 b0e3096e
 ---
 
 <!-- topic: terminals.overview -->

@@ -139,7 +139,7 @@
       <SettingRow label="Backups" hint="A copy each day the store changes; the last 7 are kept. {store.backupsDir}">
         <span class="value">{store.backups.length ? `${store.backups.length}, the last ${store.backups[0].replace(/^skein-|\.db$/g, '')}` : 'none yet'}</span>
       </SettingRow>
-      <SettingRow label="Move to another computer" hint="Every host and folder as one TOML file (no history, no secrets). Import merges by id: a host already there is updated.">
+      <SettingRow label="Move to another computer" hint="Every host and folder as one TOML file (no history, no secrets). Import merges by id: a host already there is updated, and asks for its password again if its address changes.">
         <button class="tk-btn" onclick={exportAll}>Export…</button>
         <button class="tk-btn" onclick={importFile}>Import…</button>
       </SettingRow>

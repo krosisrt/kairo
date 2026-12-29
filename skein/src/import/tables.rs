@@ -3,11 +3,11 @@
 use super::Part;
 use crate::rules;
 use crate::settings::{self, top_table, write_private, Settings};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table};
 
-fn read(path: &Path) -> Result<String, String> {
+pub(super) fn read(path: &Path) -> Result<String, String> {
     match std::fs::read_to_string(path) {
         Ok(t) => Ok(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -64,8 +64,9 @@ fn fill(mine: &mut Item, theirs: &Item, at: &str, left: &mut Vec<String>) -> boo
 }
 
 /// `[defaults]`, `[group.*]`, `[host.*]`, and of `[app]` the pinned hosts and the download folder.
-/// One counts as one, whatever it holds. `others`: names that are another host's here.
-pub fn settings(from: &Path, to: &Path, others: &HashSet<String>) -> Result<Part, String> {
+/// One counts as one, whatever it holds. `others`: names that are another host's here; `own`: the hosts here,
+/// whose login and "run without asking" are not for the file, and whether something of that was added.
+pub fn settings(from: &Path, to: &Path, others: &HashSet<String>, own: &HashMap<String, bool>) -> Result<Part, String> {
     let theirs_text = read(from)?;
     let theirs = Settings::parse(&theirs_text)?;
     let source = parse(&theirs_text)?;
@@ -102,6 +103,17 @@ pub fn settings(from: &Path, to: &Path, others: &HashSet<String>) -> Result<Part
                 out.left.push(format!("{name}: its settings, as the host was not taken"));
                 continue;
             }
+            let mut item = item.clone();
+            let own = own.get(name).filter(|_| kind == "host");
+            if let (Some(_), Some(t)) = (own, item.as_table_like_mut()) {
+                for k in settings::ITS_OWN {
+                    t.remove(k);
+                }
+                if t.is_empty() {
+                    count(&mut out, own == Some(&true));
+                    continue;
+                }
+            }
             let here = doc.entry(kind).or_insert_with(|| {
                 let mut t = Table::new();
                 t.set_implicit(true);
@@ -111,13 +123,13 @@ pub fn settings(from: &Path, to: &Path, others: &HashSet<String>) -> Result<Part
             // A group's name is the same in any case, and twice it would apply twice.
             let key = here.iter().map(|(k, _)| k.to_string()).find(|k| k == name || (kind == "group" && k.eq_ignore_ascii_case(name)));
             let added = match key.as_deref().and_then(|k| here.get_mut(k)) {
-                Some(mine) => fill(mine, item, &format!("{called}{name}"), &mut out.left),
+                Some(mine) => fill(mine, &item, &format!("{called}{name}"), &mut out.left),
                 None => {
                     here.insert(name, unplaced(item.clone()));
                     true
                 }
             };
-            count(&mut out, added);
+            count(&mut out, added || own == Some(&true));
         }
     }
 
@@ -177,7 +189,7 @@ mod tests {
         if !mine.is_empty() {
             std::fs::write(&to, mine).unwrap();
         }
-        let part = settings(&from, &to, &others.iter().map(|s| s.to_string()).collect()).unwrap();
+        let part = settings(&from, &to, &others.iter().map(|s| s.to_string()).collect(), &HashMap::new()).unwrap();
         assert_eq!(std::fs::read_to_string(&from).unwrap(), theirs);
         (std::fs::read_to_string(&to).unwrap_or_default(), part)
     }
@@ -220,7 +232,7 @@ mod tests {
         let (from, to) = (dir.path().join("from.toml"), dir.path().join("hosts.toml"));
         std::fs::write(&from, THEIRS).unwrap();
         std::fs::write(&to, "[host.\n").unwrap();
-        assert!(settings(&from, &to, &HashSet::new()).unwrap_err().contains("Kairo's own"));
+        assert!(settings(&from, &to, &HashSet::new(), &HashMap::new()).unwrap_err().contains("Kairo's own"));
         assert_eq!(std::fs::read_to_string(&to).unwrap(), "[host.\n");
     }
 }
