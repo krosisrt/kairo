@@ -10,6 +10,29 @@ reviewed: 1.14.0 0fb6224f
 
 ---
 
+<!-- topic: whats-new.1-14-5 -->
+## 1.14.5
+
+### Kairo uses less memory
+
+- **A closed terminal gives its memory back.** It used to stay until you quit Kairo, so a window in which you opened and closed many
+  terminals grew all day.
+- **On the Mac, a terminal that you do not look at** takes less after half a minute. When you go back to it, it is as you left it.
+- **Typing in a file of several MB** takes less memory, on the Mac much less, and writes less to the disk.
+- **Diagrams give their memory back** five minutes after the last one was drawn. The next one takes a moment longer.
+- **On Linux,** the memory used to open a large file is given back.
+
+### Works differently
+
+- **In a file over 1 MB, the copy of what you type** is made every ten seconds, not every second. Kairo still makes it at once when you go to
+  another window. [19-when-something-is-wrong.md](19-when-something-is-wrong.md#help.crash) says more.
+
+### Fixed
+
+- **On Linux, diagrams are drawn again** after one that took more than a minute. Before, you had to start Kairo again.
+
+---
+
 <!-- topic: whats-new.1-14-0 -->
 ## 1.14.0
 

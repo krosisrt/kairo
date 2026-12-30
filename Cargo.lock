@@ -3713,7 +3713,7 @@ dependencies = [
 
 [[package]]
 name = "oculus-gui"
-version = "1.14.0"
+version = "1.14.5"
 dependencies = [
  "anyhow",
  "fontdb",
@@ -3743,6 +3743,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "ttf-parser",
+ "webkit2gtk",
  "window-vibrancy",
 ]
 

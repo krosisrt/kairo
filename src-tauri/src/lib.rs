@@ -70,6 +70,9 @@ pub fn run() {
     }
     oculus::database_file::set_guard(skein_gui_lib::databases::while_free);
 
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    disk::return_large_buffers();
+
     let db_path = config::db_path().expect("Failed to resolve DB path");
     let conn = db::open(&db_path).expect("Failed to open database");
     let app_cfg = AppConfig::load_or_default();

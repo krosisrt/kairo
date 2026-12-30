@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // A fake disk behind the IPC wrappers. mtime bumps on every write.
 const disk = new Map<string, { text: string; mtime: number; truncated?: boolean; readOnly?: boolean }>();
@@ -38,6 +38,80 @@ beforeEach(() => {
   disk.set('/r/a.md', { text: 'alpha', mtime: 1 });
   disk.set('/r/dir/b.md', { text: 'beta', mtime: 1 });
   vi.mocked(tauri.readFileContent).mockClear();
+});
+
+describe('typing in a large text (OCU-137)', () => {
+  const large = 'x'.repeat(1_000_001);
+  const typing = async (store: InstanceType<typeof DocumentStore>, path = '/r/large.txt') => {
+    disk.set(path, { text: large, mtime: 1 });
+    const d = await loaded(store, path);
+    let reads = 0;
+    const letter = (text: string) => store.typed(path, () => { reads++; return text; }, text.length);
+    return { d, path, letter, reads: () => reads };
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it('is unsaved from the first letter, and read again only at a pause', async () => {
+    const store = new DocumentStore();
+    const t = await typing(store);
+    vi.useFakeTimers();
+    t.letter(`${large}a`);
+    expect(store.isDirty(t.path)).toBe(true);
+    expect(t.reads()).toBe(1);
+    for (let i = 0; i < 20; i++) { t.letter(`${large}a${i}`); vi.advanceTimersByTime(100); }
+    expect(t.reads()).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(t.reads()).toBe(2);
+    expect(t.d.text.endsWith('a19')).toBe(true);
+  });
+
+  it('typing on without a pause hands it over every five seconds', async () => {
+    const store = new DocumentStore();
+    const t = await typing(store);
+    vi.useFakeTimers();
+    for (let i = 0; i < 120; i++) { t.letter(`${large}${i}`); vi.advanceTimersByTime(100); }
+    expect(t.reads()).toBe(3);
+  });
+
+  it('a save has the last letter, and one typed during it stays unsaved', async () => {
+    const store = new DocumentStore();
+    const t = await typing(store);
+    t.letter(`${large}a`);
+    t.letter(`${large}ab`);
+    const saving = store.save(t.path);
+    t.letter(`${large}abc`);
+    expect(await saving).toEqual({ ok: true });
+    expect(disk.get(t.path)!.text.endsWith('ab')).toBe(true);
+    expect(store.isDirty(t.path)).toBe(true);
+    await store.save(t.path);
+    expect(disk.get(t.path)!.text.endsWith('abc')).toBe(true);
+    expect(store.isDirty(t.path)).toBe(false);
+  });
+
+  it('each document gets its own text, and what is thrown away does not come back', async () => {
+    const store = new DocumentStore();
+    const one = await typing(store, '/r/one.txt');
+    const two = await typing(store, '/r/two.txt');
+    one.letter(`${large}1`); one.letter(`${large}one`);
+    two.letter(`${large}2`); two.letter(`${large}two`);
+    store.revert('/r/two.txt');
+    store.settleTyped();
+    expect(one.d.text.endsWith('one')).toBe(true);
+    expect(two.d.text).toBe(large);
+    // Changed from elsewhere after the typing: that is the newer one.
+    one.letter(`${large}more`);
+    store.setText('/r/one.txt', 'replaced');
+    store.settleTyped();
+    expect(one.d.text).toBe('replaced');
+  });
+
+  it('a small text is read at each letter, as before', async () => {
+    const store = new DocumentStore();
+    const d = await loaded(store, '/r/a.md');
+    store.typed('/r/a.md', () => 'alphab', 6);
+    store.typed('/r/a.md', () => 'alphabe', 7);
+    expect(d.text).toBe('alphabe');
+  });
 });
 
 describe('DocumentStore', () => {

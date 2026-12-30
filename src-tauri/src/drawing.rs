@@ -28,6 +28,17 @@ const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; 
 const LOAD_LIMIT: Duration = Duration::from_secs(30);
 const DRAW_LIMIT: Duration = Duration::from_secs(60);
 
+/// How long after its last diagram the window stays: with an engine loaded it takes 40 to 140 MB (OCU-86). The
+/// next diagram opens it again.
+fn idle_limit() -> Duration {
+    // The check in the real app does not wait for minutes (ci/app/memory.mjs).
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("KAIRO_DRAWING_IDLE_MS").ok().and_then(|v| v.parse().ok()) {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(5 * 60)
+}
+
 type Answer = Result<String, String>;
 
 #[derive(Default)]
@@ -37,6 +48,8 @@ pub struct Drawing {
     /// What the window owes an answer to: its number, and who waits. Number 0 is "loaded".
     waiting: Mutex<Option<(u32, oneshot::Sender<Answer>)>>,
     last: std::sync::atomic::AtomicU32,
+    /// The window is there without its page (Linux, `put_away`).
+    empty: std::sync::atomic::AtomicBool,
 }
 
 impl Drawing {
@@ -91,10 +104,11 @@ pub async fn draw_diagram(job: Job, app: AppHandle, state: State<'_, Drawing>) -
     let id = state.last.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1).max(1);
     let answer = state.expect(id);
     window.eval(call(id, &job)?).map_err(|e| e.to_string())?;
+    close_when_idle(&app, id);
     match tokio::time::timeout(DRAW_LIMIT, answer).await {
         Ok(Ok(answer)) => answer,
         _ => {
-            close(&app).await;
+            put_away(&app).await;
             Err(format!("The diagram was not drawn within {} seconds, so its drawing was stopped.", DRAW_LIMIT.as_secs()))
         }
     }
@@ -109,7 +123,12 @@ pub fn drawing_done(id: u32, ok: bool, value: String, state: State<'_, Drawing>)
 /// The window, made with the first diagram: most sessions never draw one.
 async fn window(app: &AppHandle, state: &Drawing) -> Result<WebviewWindow, String> {
     if let Some(w) = app.get_webview_window(LABEL) {
-        return Ok(w);
+        if !state.empty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return Ok(w);
+        }
+        let loaded = state.expect(0);
+        w.reload().map_err(|e| e.to_string())?;
+        return when_loaded(app, w, loaded).await;
     }
     let loaded = state.expect(0);
     let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.trim_start_matches('/').into()))
@@ -127,17 +146,36 @@ async fn window(app: &AppHandle, state: &Drawing) -> Result<WebviewWindow, Strin
     let window = builder.build().map_err(|e| format!("The drawing window could not be opened: {e}"))?;
     // The last document window may have closed meanwhile: this one alone must not keep Kairo running.
     close_if_alone(app, None);
+    when_loaded(app, window, loaded).await
+}
+
+async fn when_loaded(app: &AppHandle, window: WebviewWindow, loaded: oneshot::Receiver<Answer>) -> Result<WebviewWindow, String> {
     match tokio::time::timeout(LOAD_LIMIT, loaded).await {
         Ok(Ok(_)) => Ok(window),
         _ => {
-            close(app).await;
+            put_away(app).await;
             Err("The drawing window did not load.".into())
         }
     }
 }
 
-/// Close the window, and wait until its label is free again.
-async fn close(app: &AppHandle) {
+/// Put the window away `idle_limit` from now, unless another diagram than `id` was asked for by then.
+fn close_when_idle(app: &AppHandle, id: u32) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(idle_limit()).await;
+        let state = app.state::<Drawing>();
+        // Held meanwhile: a diagram asked for just now waits, and gets a new page.
+        let _turn = state.turn.lock().await;
+        if state.last.load(std::sync::atomic::Ordering::Relaxed) == id {
+            put_away(&app).await;
+        }
+    });
+}
+
+/// Give back what the page takes, also when it is stuck. Closes the window, and waits until its label is free again.
+#[cfg(not(target_os = "linux"))]
+async fn put_away(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.destroy();
     }
@@ -146,6 +184,17 @@ async fn close(app: &AppHandle) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The same on Linux, where the window stays, without its page's process: a window opened again would not get its page
+/// (Tauri serves the app's pages once per storage folder), and each new storage leaves a network process behind.
+#[cfg(target_os = "linux")]
+async fn put_away(app: &AppHandle) {
+    use webkit2gtk::WebViewExt;
+    if let Some(w) = app.get_webview_window(LABEL) {
+        app.state::<Drawing>().empty.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = w.with_webview(|page| page.inner().terminate_web_process());
     }
 }
 

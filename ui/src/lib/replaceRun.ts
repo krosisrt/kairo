@@ -21,6 +21,7 @@ export interface AppliedReplace {
 
 /** The window's open, editable documents, as their text is now. */
 export function openBuffers(): { path: string; text: string }[] {
+  documents.settleTyped();
   return Object.values(documents.docs)
     .filter((d) => d.status === 'ready' && !d.readOnly)
     .map((d) => ({ path: d.path, text: d.text }));
@@ -44,6 +45,7 @@ export function applyEdits(edits: LineEdit[]): Promise<AppliedReplace> {
 async function applyWith(sentBuffers: { path: string; text: string }[], run: () => Promise<ReplaceResult>): Promise<AppliedReplace> {
   const sent = new Map(sentBuffers.map((b) => [b.path, b.text]));
   const result = await run();
+  documents.settleTyped();
   const buffers: AppliedReplace['buffers'] = [];
   for (const f of result.files) {
     if (f.outcome !== 'buffer' || f.text === null) continue;
@@ -62,6 +64,7 @@ async function applyWith(sentBuffers: { path: string; text: string }[], run: () 
 export async function undoReplace(a: Pick<AppliedReplace, 'journal' | 'buffers'>): Promise<{ restored: number; skipped: number }> {
   let restored = 0;
   let skipped = 0;
+  documents.settleTyped();
   if (a.journal) {
     const r = await replaceUndo(a.journal);
     restored += r.restored;

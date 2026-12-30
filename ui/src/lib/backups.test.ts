@@ -77,6 +77,30 @@ describe('the keeper', () => {
     expect(vi.mocked(tauri.backupWrite).mock.calls[0][0]).toMatchObject({ text: 'hel' });
   });
 
+  it('sends a large text every ten seconds, not every second, and its last letters too (OCU-137)', async () => {
+    const k = new BackupKeeper(1000);
+    const large = 'x'.repeat(1_000_001);
+    for (let i = 0; i < 25; i++) {
+      k.note([rec('/large', large + i), rec('/small', `s${i}`)]);
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    const sent = (p: string) => vi.mocked(tauri.backupWrite).mock.calls.filter(([b]) => b.path === p);
+    expect(sent('/small').length).toBeGreaterThan(20);
+    expect(sent('/large').length).toBe(3);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent('/large').at(-1)![0].text.endsWith('24')).toBe(true);
+    // Leaving the window does not wait.
+    k.note([rec('/large', `${large}now`)]);
+    await k.flush();
+    expect(sent('/large').at(-1)![0].text.endsWith('now')).toBe(true);
+    // Saved: its backup goes at once, not with the next large round.
+    k.note([rec('/large', `${large}more`)]);
+    await vi.advanceTimersByTimeAsync(1000);
+    k.note([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(tauri.backupDrop).toHaveBeenCalledWith('/large');
+  });
+
   it('does not write an unchanged text again, and drops what it wrote once it is saved', async () => {
     const k = new BackupKeeper(10);
     k.note([rec('/a', 'x')]);

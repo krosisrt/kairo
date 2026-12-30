@@ -59,6 +59,7 @@ If the file was deleted, the bar says that this window has the only copy. **Save
 ## Kairo closed before I saved
 
 Your text comes back when you open Kairo again. While you type, Kairo keeps a copy of it, about once a second.
+In a file over 1 MB the copy is made about every ten seconds, so the last seconds of your typing may be missing there: 15 at most, as a rule.
 
 The bar says **Unsaved edits came back after Kairo closed without saving them**. Look at the text, then choose:
 

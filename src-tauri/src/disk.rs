@@ -9,6 +9,15 @@ use std::time::Duration;
 /// How long Kairo waits, when it ends, for writes that are still going on.
 const LAST_WRITES: Duration = Duration::from_secs(20);
 
+/// Give a large buffer back to the system when it is freed. glibc raises this limit to the size of what was freed last,
+/// up to 32 MB, and keeps what is under it: each thread that read a large file kept as much (OCU-87). A limit set by
+/// hand stays. Called once, at the start.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn return_large_buffers() {
+    // SAFETY: takes two numbers and changes a setting of the allocator, under its own lock.
+    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 1024 * 1024) };
+}
+
 /// Read something from disk, on a thread where waiting is allowed.
 pub async fn read<T, E>(f: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, E>
 where
@@ -84,6 +93,21 @@ pub fn finish() {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn a_large_buffer_goes_back_to_the_system_each_time() {
+        return_large_buffers();
+        // SAFETY: only reads the allocator's own counts.
+        let mapped = || unsafe { libc::mallinfo2() }.hblkhd;
+        // Freeing the first one raises glibc's own limit: the second would come out of what it keeps.
+        for _ in 0..2 {
+            let before = mapped();
+            let buf = std::hint::black_box(vec![1u8; 24 << 20]);
+            assert!(mapped() >= before + (20 << 20), "{} then {}", before, mapped());
+            drop(buf);
+        }
+    }
 
     fn lane() -> &'static Lane {
         Box::leak(Box::new(Lane::new()))

@@ -138,6 +138,7 @@ async function settle(dirty: string[], answer: QuitAnswer, autoSave: boolean): P
  * with unsaved edits. Resolves false if the close should not go ahead.
  */
 export async function confirmDiscard(paths: Iterable<string>, { autoSave = false }: CloseOptions = {}): Promise<boolean> {
+  documents.settleTyped();
   const dirty = [...new Set(paths)].filter((p) => documents.isDirty(p));
   const answer = mustAsk(dirty, autoSave) ? await askSave(dirty.map(baseName)) : 'save';
   return !!answer && settle(dirty, answer, autoSave);

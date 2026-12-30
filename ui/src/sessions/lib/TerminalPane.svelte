@@ -21,6 +21,9 @@
   import { SerializeAddon } from '@xterm/addon-serialize';
   import { Unicode11Addon } from '@xterm/addon-unicode11';
   import { WebglAddon } from '@xterm/addon-webgl';
+  import { collectSoon } from '$lib/collect';
+  import { endTerminal } from './endTerminal';
+  import { graphicsOf, sleepAfter } from './sleep';
   import { autoReconnect, endMessage, endState, failureHint, reconnectDelay, RECONNECT_MAX, type Exit } from './exit';
   import { appTakes, label as keyLabel, withKey } from '$lib/shortcuts';
   import type { Platform } from './platform';
@@ -421,7 +424,10 @@
     cancelReconnect();
     // A session handed over to another window lives on there.
     if (tab.sessionId !== null && !tab.handedOff && !handedOffSessions.has(tab.sessionId)) void invoke('session_close', { id: tab.sessionId });
-    term?.dispose();
+    const release = graphicsOf(host);
+    if (term) endTerminal(term);
+    release();
+    collectSoon();
   });
 
   // Becoming the visible tab: fit to the space and take the keyboard. Only then: a size that changes
@@ -462,9 +468,35 @@
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
       term.loadAddon(webgl);
+      drawing = webgl;
     } catch (err) {
       console.warn('WebGL renderer unavailable, using the DOM renderer:', err);
     }
+  }
+  let drawing: WebglAddon | undefined;
+
+  /** Hidden for a while (sleep.ts): out of the window, where xterm draws nothing, and without its graphics memory. */
+  let asleep = $state(false);
+  $effect(() => {
+    if (shown) return untrack(wake);
+    let timer = setTimeout(() => {
+      asleep = true;
+      // Once xterm has seen that it is out of the window: before, it would draw all of it in the other way first.
+      timer = setTimeout(() => {
+        const release = graphicsOf(host);
+        drawing?.dispose();
+        drawing = undefined;
+        release();
+        collectSoon();
+      }, 500);
+    }, sleepAfter());
+    return () => clearTimeout(timer);
+  });
+  function wake() {
+    if (!asleep) return;
+    asleep = false;
+    if (!drawing) loadWebgl();
+    queueMicrotask(refit); // the window may have another size by now
   }
 
   /** A size change during a layout move (the host list sliding): measured once it is over. */
@@ -477,7 +509,8 @@
   });
 
   function refit() {
-    if (!term || host.clientWidth === 0 || host.clientHeight === 0) return;
+    // Asleep: without WebGL a character measures a little differently, and the shell would be told another size.
+    if (!term || asleep || host.clientWidth === 0 || host.clientHeight === 0) return;
     if (layoutMotion.moving > 0) {
       refitPending = true;
       return;
@@ -1367,6 +1400,7 @@
   data-front={active || null}
   data-keeps-help={(fullScreen && tab.state === 'running') || null}
   class:shown
+  class:asleep={asleep && !shown}
   class:focused={framed && active}
   class:framed
   style:background={paneBg || null}
@@ -1483,6 +1517,9 @@
        (set inline on a debug tab, the head only when folded). */
     --debug-height: clamp(120px, 38%, 360px);
     --debug-h: 0px;
+  }
+  .pane.asleep {
+    transform: translateX(-200vw);
   }
   .pane.shown {
     visibility: visible;

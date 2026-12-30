@@ -7,6 +7,7 @@
  * loaded once and kept while any tab shows it — or while it has unsaved edits;
  * tabs, panes and previews only point at it by path.
  */
+import { collectSoon } from './collect';
 import { isWorkbook } from './preview';
 import { openWorkbook, readFileContent, saveFile, saveFileAs, fileMtimes, followRead, isSaveConflict, errorMessage, type FollowRead, type SheetInfo } from './tauri';
 
@@ -57,6 +58,12 @@ export const FOLLOW_GONE_MISSES = 3;
 /** A followed document longer than this (characters) keeps only its last `FOLLOW_KEEP`. */
 export const FOLLOW_MAX_CHARS = 16 * 1024 * 1024;
 export const FOLLOW_KEEP_CHARS = 8 * 1024 * 1024;
+
+/** Typing in a text longer than this hands it over at a pause of `TYPED_PAUSE_MS`, and every `TYPED_MOST_MS` while it
+ *  goes on; not at each letter, which copied all of it each time (8 MB: 600 MB more for the page; OCU-137). */
+export const TYPED_LARGE = 1_000_000;
+export const TYPED_PAUSE_MS = 1000;
+export const TYPED_MOST_MS = 5000;
 
 const utf8Length = (s: string): number => new TextEncoder().encode(s).length;
 const countLines = (s: string): number => {
@@ -142,6 +149,10 @@ export class DocumentStore {
   /** The load in flight for a path, so a restore can wait for it (see `restoreUnsaved`). */
   private loads = new Map<string, Promise<void>>();
   private checking = false;
+  /** Typed and not yet in `text`, per path: how to read it (see `typed`). */
+  private late = new Map<string, () => string>();
+  private pause: ReturnType<typeof setTimeout> | undefined;
+  private most: ReturnType<typeof setTimeout> | undefined;
   /** Reloads of an Excel file that failed in a row (see `read`). */
   private misses = new Map<string, number>();
 
@@ -196,6 +207,7 @@ export class DocumentStore {
       const d = this.docs[path];
       if (!d) return; // closed while loading
       this.misses.delete(path);
+      this.late.delete(path);
       d.sheets = book?.sheets ?? null;
       d.diskText = f.text;
       d.text = f.text;
@@ -292,7 +304,37 @@ export class DocumentStore {
 
   setText(path: string, text: string): void {
     const d = this.docs[path];
+    this.late.delete(path);
     if (d && d.status === 'ready' && !d.readOnly) d.text = text;
+  }
+
+  /**
+   * Typed in an editor: `read` gives the whole text as it is after this letter. A large one is read later, so `text`
+   * runs behind while someone types; `isDirty` does not, as the first change of a saved text is taken at once.
+   * Whoever needs the text now calls `settleTyped` first: the store itself does, and App before any key or press that is
+   * not typing.
+   */
+  typed(path: string, read: () => string, length: number): void {
+    const d = this.docs[path];
+    if (length <= TYPED_LARGE || !d || d.text === d.diskText) {
+      this.setText(path, read());
+      return;
+    }
+    this.late.set(path, read);
+    clearTimeout(this.pause);
+    this.pause = setTimeout(() => {
+      this.settleTyped();
+      collectSoon(); // the copies before it
+    }, TYPED_PAUSE_MS);
+    this.most ??= setTimeout(() => this.settleTyped(), TYPED_MOST_MS);
+  }
+
+  /** What was typed is in `text` now. */
+  settleTyped(): void {
+    clearTimeout(this.pause);
+    clearTimeout(this.most);
+    this.most = undefined;
+    for (const [path, read] of [...this.late]) this.setText(path, read());
   }
 
   /**
@@ -304,9 +346,11 @@ export class DocumentStore {
    * would see the first's write as a change on disk: a false conflict.
    */
   async save(path: string, opts: { force?: boolean } = {}): Promise<SaveOutcome> {
+    this.settleTyped();
     const inflight = this.saving.get(path);
     if (inflight) {
       await inflight;
+      this.settleTyped();
       if (!this.isDirty(path)) return { ok: true };
     }
     const run = this.write(path, opts);
@@ -327,6 +371,7 @@ export class DocumentStore {
     const text = d.text;
     try {
       const saved = await saveFile(path, text, force ? null : d.mtime);
+      this.settleTyped(); // typed meanwhile: it must not look saved
       const cur = this.docs[path];
       if (cur) {
         cur.diskText = text;
@@ -349,6 +394,7 @@ export class DocumentStore {
    * what is on disk. Returns the new path, or null if cancelled.
    */
   async saveAs(path: string): Promise<string | null> {
+    this.settleTyped();
     const d = this.docs[path];
     if (!d || d.status !== 'ready') return null;
     const text = d.text;
@@ -388,6 +434,7 @@ export class DocumentStore {
    *   save creates again.
    */
   async restoreUnsaved(path: string, text: string, baseMtime: number | null): Promise<void> {
+    this.settleTyped();
     if (isUntitled(path)) return;
     const inflight = this.loads.get(path);
     if (inflight) await inflight;
@@ -574,6 +621,7 @@ export class DocumentStore {
   revert(path: string): void {
     const d = this.docs[path];
     if (!d) return;
+    this.late.delete(path);
     d.text = d.diskText;
     d.restored = false;
   }
@@ -611,6 +659,7 @@ export class DocumentStore {
 
   /** Follow a rename on disk (a folder rename moves everything under it). */
   rename(oldPath: string, newPath: string): void {
+    this.settleTyped();
     const prefix = oldPath + '/';
     for (const p of Object.keys(this.docs)) {
       let to: string | null = null;

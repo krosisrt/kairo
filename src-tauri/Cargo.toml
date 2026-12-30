@@ -1,6 +1,6 @@
 [package]
 name = "oculus-gui"
-version = "1.14.0"
+version = "1.14.5"
 edition = "2021"
 rust-version = "1.94"
 description = "Kairo — fast local file search"
@@ -66,6 +66,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # running app instead of starting another one. macOS does this itself.
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri-plugin-single-instance = "2"
+# To end the drawing window's page (drawing.rs). The version and feature Tauri itself uses.
+webkit2gtk = { version = "3", features = ["v2_40"] }
 
 [dev-dependencies]
 tempfile = "3"

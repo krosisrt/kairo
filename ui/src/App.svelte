@@ -1375,6 +1375,7 @@
 
   /** A Go / Edit / Tools menu item (`menu-go`), or the same from the field's command list. */
   function runMenuAction(action: string) {
+    documents.settleTyped();
     if (action === 'back') codeNav.goBack();
     else if (action === 'forward') codeNav.goForward();
     else if (action === 'symbolsInWorkspace') omnibox.open('#');
@@ -1557,8 +1558,19 @@
     window.addEventListener('focus', checkDisk);
     keep(() => window.removeEventListener('focus', checkDisk));
     // Leaving the window: keep the unsaved edits now, not up to a second later.
-    const leaveWindow = () => { void backups.flush(); leave(layout.selectedPath); };
+    const leaveWindow = () => {
+      documents.settleTyped();
+      backups.note(wantedBackups(documents.docs, documents.untitled));
+      void backups.flush();
+      leave(layout.selectedPath);
+    };
     window.addEventListener('blur', leaveWindow);
+    // Anything but typing may need the text as it is now (documents.typed).
+    const settle = (e: Event) => {
+      if (!(e instanceof KeyboardEvent) || e.metaKey || e.ctrlKey || e.altKey || /^(F\d|Esc)/.test(e.key)) documents.settleTyped();
+    };
+    for (const what of ['keydown', 'pointerdown', 'contextmenu']) window.addEventListener(what, settle, true);
+    keep(() => { for (const what of ['keydown', 'pointerdown', 'contextmenu']) window.removeEventListener(what, settle, true); });
     keep(() => window.removeEventListener('blur', leaveWindow));
     const diskPoll = window.setInterval(() => {
       if (document.visibilityState === 'visible') checkDisk();

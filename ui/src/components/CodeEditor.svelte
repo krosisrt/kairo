@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { EditorState as State, StateEffect as Effect } from '@codemirror/state';
+  import type { EditorState as State, StateEffect as Effect, Text as DocText } from '@codemirror/state';
 
   /**
    * Each tab's editor state — undo history, selection, scroll — kept while the
@@ -86,7 +86,10 @@
     wrap: boolean;
     syntaxHighlight: boolean;
     deco: DecoConfig;
-    onChange: (text: string) => void;
+    /** Typed here: `read` gives the whole text after this change, now or later; `length` is about how long it is. */
+    onChange: (read: () => string, length: number) => void;
+    /** What was typed has to be handed over now: another tab comes, or the keyboard goes elsewhere. */
+    onLeave?: () => void;
     onBlur?: () => void;
     /** Find hits changed: how many, which lines (0-based) have one, the current one's line. */
     onHits?: (h: { count: number; lines: number[]; currentLine: number }) => void;
@@ -120,7 +123,7 @@
 
   let {
     tabId, text, readOnly, language, fileName, fontSize, rowHeight, tabSize, wrap, syntaxHighlight,
-    deco, onChange, onBlur, onHits, scrollEl = $bindable(), codeLinks = false, onDefinition, onContextMenu,
+    deco, onChange, onLeave, onBlur, onHits, scrollEl = $bindable(), codeLinks = false, onDefinition, onContextMenu,
     onCursorLine, codeFolding = true, onTraceLink, folds, onFolds, onInspectClick, hints = null, invisibles = null,
     lineBase = 0,
   }: Props = $props();
@@ -161,6 +164,8 @@
   let loaded: { language: string | null; ext: Extension | null } = { language: null, ext: null };
   /** The text this editor last sent out or took in: its document, with the file's own line endings. */
   let lastText = '';
+  /** The editor's text that `lastText` was read from: another one, and something was typed since. */
+  let lastDoc: DocText | null = null;
   /** The line ending of the file shown, for the text sent out (the document has only `\n`). */
   let lineEnd: '\r\n' | '\n' = '\n';
   /** The tab whose state the view holds. */
@@ -403,8 +408,13 @@
         ...slots(),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) {
-            lastText = u.state.doc.sliceString(0, u.state.doc.length, lineEnd);
-            onChange(lastText);
+            // CodeMirror's texts never change: read later, it is still this one.
+            const doc = u.state.doc, end = lineEnd;
+            onChange(() => {
+              const now = doc.sliceString(0, doc.length, end);
+              if (view?.state.doc === doc) { lastText = now; lastDoc = doc; }
+              return now;
+            }, doc.length);
           }
           if (u.selectionSet || u.docChanged) reportCursor(u.state);
           if (!wordMatchOn && u.transactions.some((tr) => tr.isUserEvent('select') || tr.isUserEvent('input'))) {
@@ -424,7 +434,7 @@
           }
         }),
         EditorView.domEventHandlers({
-          blur: () => { onBlur?.(); },
+          blur: () => { onLeave?.(); onBlur?.(); },
           mousedown: (e, v) => {
             // ⌃-click opens the menu (contextmenu, below). Not a click as well: CodeMirror would
             // start a mouse selection, and its mouse-up, arriving before the menu shows, collapses
@@ -481,6 +491,8 @@
   /** Show `id`'s document: its saved state when the text still matches, else a fresh one. */
   function showTab(id: string | null, doc: string): void {
     if (!view) return;
+    onLeave?.();
+    doc = text; // the same document in another tab: what was just handed over
     if (shownTab) saved.set(shownTab, { state: view.state, scroll: view.scrollSnapshot() });
     const keep = id ? saved.get(id) : undefined;
     if (keep && keep.state.doc.toString() === asShown(doc)) {
@@ -499,6 +511,7 @@
     lastFolds = foldLines(view.state).join(',');
     shownTab = id;
     lastText = doc;
+    lastDoc = view.state.doc;
     lineEnd = lineEndOf(doc);
     reportHits(view.state);
     lastCursorLine = -1;
@@ -508,11 +521,13 @@
   /** Apply text changed elsewhere as the smallest edit, so cursors elsewhere stay put. */
   function takeExternal(next: string): void {
     if (!view) return;
+    if (view.state.doc !== lastDoc) lastText = view.state.doc.sliceString(0, view.state.doc.length, lineEnd);
     const changes = editBetween(lastText, next, view.state.doc.length);
     // Only added to (a followed log): its line endings are known.
     if (!lastText || !next.startsWith(lastText)) lineEnd = lineEndOf(next);
     lastText = next;
     view.dispatch({ changes, annotations: [external.of(true), Transaction.addToHistory.of(false)] });
+    lastDoc = view.state.doc;
   }
 
   onMount(() => {
@@ -522,10 +537,12 @@
     pendingFolds = folds ?? null;
     shownTab = tabId;
     lastText = text;
+    lastDoc = view.state.doc;
     lineEnd = lineEndOf(text);
     scrollEl = view.scrollDOM;
     reportHits(view.state);
     return () => {
+      onLeave?.();
       if (view && shownTab) saved.set(shownTab, { state: view.state, scroll: view.scrollSnapshot() });
       view?.destroy();
       view = null;

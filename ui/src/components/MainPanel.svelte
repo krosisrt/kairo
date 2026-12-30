@@ -2662,7 +2662,8 @@ ${body}
             syntaxHighlight={settings.syntaxHighlight}
             codeFolding={settings.codeFolding}
             deco={cmDeco}
-            onChange={setEditContent}
+            onChange={(read, length) => { if (shownPath) documents.typed(shownPath, read, length); }}
+            onLeave={() => documents.settleTyped()}
             onBlur={autoSave}
             onHits={(h) => (cmHits = h)}
             codeLinks={isCode}
