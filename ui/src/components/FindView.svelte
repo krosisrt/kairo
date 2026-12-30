@@ -19,6 +19,7 @@
   import { findView, hitKey, isFixed } from '$lib/findView.svelte';
   import { searchState } from '$lib/searchState.svelte';
   import { buildMatcher, parseTerms } from '$lib/searchQuery';
+  import { splitLabels } from '$lib/labels';
   import { parseTemplate, matchAt, replacementFor } from '$lib/replaceTemplate';
   import { dialog } from '$lib/dialog.svelte';
   import type { CompareSource } from '$lib/compare';
@@ -199,8 +200,10 @@
   // ── Replace ────────────────────────────────────────────────────────────────
   const previewing = $derived(findView.showReplace);
   const tpl = $derived(parseTemplate(findView.replacement, searchState.options.regex));
+  /** The query without the labels it asks for. */
+  const findText = $derived(splitLabels(findView.query, searchState.options.regex).text);
   const previewRe = $derived.by(() => {
-    const m = buildMatcher(findView.query, searchState.options);
+    const m = buildMatcher(findText, searchState.options);
     return m.isRegex ? (m.regexes[0] ?? null) : null;
   });
 
@@ -249,9 +252,9 @@
       }
       // Several words are several searches: without a word here, “old name” → “new”
       // turns every “old” and every “name” into “new”.
-      const words = searchState.options.regex ? 1 : parseTerms(findView.query).length;
+      const words = searchState.options.regex ? 1 : parseTerms(findText).length;
       if (words > 1) {
-        lines.unshift(`Each of the ${words} words is replaced by itself, wherever it stands. To replace them only where they stand together, put quotes around them: "${findView.query.trim().replaceAll('"', '')}"`);
+        lines.unshift(`Each of the ${words} words is replaced by itself, wherever it stands. To replace them only where they stand together, put quotes around them: "${findText.trim().replaceAll('"', '')}"`);
       }
       const go = await dialog.choose(
         `Replace ${count(plan.replaced, 'match', 'matches')} in ${count(changedFiles(plan), 'file', 'files')}?`,

@@ -2,7 +2,7 @@
 title: "The kairo command"
 description: "Every subcommand, option and exit code of the command line"
 order: 106
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: reference.command-line -->
@@ -63,7 +63,7 @@ Prints one line of JSON. Here it is with line breaks:
 
 ```json
 {
-  "version": "1.13.0",
+  "version": "1.14.0",
   "api": 1,
   "hosts": [
     { "alias": "web1", "group": "Production", "label": "web1", "id": "…", "kind": "ssh" }
@@ -125,8 +125,8 @@ away. The question also goes when you stop `kairo run`. It does not wait for the
 code.
 
 In a new terminal, Kairo waits for the prompt before it types. If no prompt comes, a program fills the terminal, or a login question is
-open, nothing is typed and the exit code is 1. The same happens if the name after `--host` belongs to another host by the time you answer: the
-message is then `web1 is another host now`.
+open, nothing is typed and the exit code is 1. The same happens if the host after `--host` was removed or renamed by the time you answer: the
+message is then `web1 is not the same host any more`.
 
 ---
 

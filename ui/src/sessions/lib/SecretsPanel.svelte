@@ -94,7 +94,7 @@
         {#each stored as s (s.name)}
           <li>
             <code>{s.name}</code>
-            <span class="uses">{!s.uses ? 'Uses not known: hosts.toml cannot be read' : s.uses.length ? `Used by ${s.uses.join(', ')}` : 'Not used'}</span>
+            <span class="uses">{!s.uses ? 'Uses not known: hosts.toml cannot be read' : s.uses.length ? `Used by ${s.uses.join(', ')}` : s.name.startsWith('key-') ? 'No host uses it; it may be for an address you typed' : 'Not used'}</span>
             <button type="button" aria-label="Delete {s.name}" onclick={() => remove(s.name)}>Delete</button>
           </li>
         {/each}

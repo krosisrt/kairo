@@ -65,6 +65,7 @@
   import UpdateDialog from './components/UpdateDialog.svelte';
   import { forgetEditorStates } from './components/CodeEditor.svelte';
   import { forgetDiagramChoices } from '$lib/diagramTheme.svelte';
+  import { forgetTabWidths } from '$lib/tabWidth.svelte';
   import { layout } from '$lib/layout.svelte';
   import { renamePins } from '$lib/pins';
   import { backups, wantedBackups } from '$lib/backups.svelte';
@@ -80,10 +81,14 @@
   import { isWorkbook } from '$lib/preview';
   import { dialog } from '$lib/dialog.svelte';
   import { updates } from '$lib/updates.svelte';
-  import { answerQuit, closeTab, closeTabs, closePathGuarded, confirmClose, saveDocument, unsavedNames } from '$lib/docActions';
+  import { answerQuit, closeTab, closeTabs, closePathGuarded, confirmClose, saveDocument, saveOnLeave, saveOnTimer, unsavedNames } from '$lib/docActions';
   import { statusChips, statusMenu, type StatusState } from '$lib/statusChips';
   import { showContextMenu } from '$lib/contextMenu';
   import { configureTabMenu } from '$lib/tabMenu';
+  import { configureNewMenu } from '$lib/newMenu';
+  import { docName } from '$lib/docName';
+  import { labels } from '$lib/labels.svelte';
+  import { filesWith, labelNamed, labelTerm, labelTyped, splitLabels } from '$lib/labels';
   import { renameTarget } from '$lib/renameTarget';
   import { fileKinds } from '$lib/fileKind.svelte';
   import { searchState } from '$lib/searchState.svelte';
@@ -110,7 +115,7 @@
   import { applyTheme } from '$lib/theme';
   import { customSchemes, loadCustomSchemes } from '$lib/customSchemes.svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
-  import { Settings, PanelLeft, GitCompare, Logs, FilePen, TriangleAlert, CircleArrowDown, Unplug, Bell, ArrowLeftRight, CircleQuestionMark } from '$lib/icons';
+  import { Settings, PanelLeft, GitCompare, Logs, FilePen, TriangleAlert, CircleArrowDown, Unplug, Bell, ArrowLeftRight, CircleQuestionMark, Tag } from '$lib/icons';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
@@ -145,35 +150,6 @@
   // A tab moved here from another window.
   if (windowInit.open?.kind === 'file') layout.openFile(windowInit.open.path, windowInit.open.mode);
   else if (windowInit.open) sessionTabs.receive(windowInit.open.session, windowInit.open.live);
-
-  // Resolve a name-template string to an actual filename.
-  // Granular tokens: {YYYY} {MM} {DD} {HH} {mm} {ss} {ms}
-  // Shorthand tokens: {ts} = ms epoch, {date} = YYYY-MM-DD, {time} = HHmmss
-  function resolveNameTemplate(tpl: string): string {
-    const now  = new Date();
-    const YYYY = String(now.getFullYear());
-    const MM   = String(now.getMonth() + 1).padStart(2, '0');
-    const DD   = String(now.getDate()).padStart(2, '0');
-    const HH   = String(now.getHours()).padStart(2, '0');
-    const mm   = String(now.getMinutes()).padStart(2, '0');
-    const ss   = String(now.getSeconds()).padStart(2, '0');
-    const ms   = String(now.getMilliseconds()).padStart(3, '0').padEnd(6, '0');
-    let name = (tpl || 'note_{YYYY}{MM}{DD}')
-      // granular
-      .replace(/\{YYYY\}/g, YYYY)
-      .replace(/\{MM\}/g,   MM)
-      .replace(/\{DD\}/g,   DD)
-      .replace(/\{HH\}/g,   HH)
-      .replace(/\{mm\}/g,   mm)
-      .replace(/\{ss\}/g,   ss)
-      .replace(/\{ms\}/g,   ms)
-      // shorthand (kept for back-compat)
-      .replace(/\{ts\}/g,   now.getTime().toString())
-      .replace(/\{date\}/g, `${YYYY}-${MM}-${DD}`)
-      .replace(/\{time\}/g, `${HH}${mm}${ss}`);
-    if (!name.includes('.')) name += '.txt';
-    return name;
-  }
 
   /**
    * Title-bar mousedown: drag the window, but treat a double-click as "zoom to
@@ -267,6 +243,28 @@
     untrack(() => backups.note(wanted));
   });
 
+  // Another tab or pane in front: the document before it is left, though the editor may keep the
+  // keyboard (a click on a tab does not take it). Edits a backup brought back wait for an answer.
+  let inFront: string | null = null;
+  function leave(path: string | null) {
+    if (path && appSettings.autoSaveOnBlur && !documents.isRestored(path)) void saveOnLeave(path);
+  }
+  $effect(() => {
+    const now = layout.selectedPath;
+    untrack(() => {
+      const left = inFront;
+      inFront = now;
+      if (left !== now) leave(left);
+    });
+  });
+
+  const autoSaveMinutes = $derived(appSettings.autoSaveMinutes);
+  $effect(() => {
+    if (!autoSaveMinutes) return;
+    const timer = setInterval(() => void saveOnTimer(), autoSaveMinutes * 60_000);
+    return () => clearInterval(timer);
+  });
+
   // Each restored document says so itself, in a notice above its text (MainPanel), until it is
   // saved, reverted or closed: the footer was too easy to miss (OCU-34).
   async function restoreBackups() {
@@ -304,6 +302,7 @@
       documents.retain(new Set([...open, ...tested]));
       forgetEditorStates(tabIds);
       forgetDiagramChoices(tabIds);
+      forgetTabWidths(tabIds);
     });
   });
 
@@ -479,6 +478,7 @@
     if (line) revealLine.request(path, line);
   }
 
+  $effect(() => { labels.show = appSettings.labelColour; });
   configureTabMenu({
     roots: () => folders.map((f) => f.path),
     revealInSidebar,
@@ -487,6 +487,8 @@
     autoSave: () => appSettings.autoSaveOnBlur,
     report: (message) => { statusText = message; },
   });
+
+  configureNewMenu(runCommand);
 
   // Kinds for the pinned tabs' icons, from the same list as the sidebar.
   $effect(() => fileKinds.update(allFiles));
@@ -801,7 +803,10 @@
   // Debounced search — effect with timer + async cancellation
   // ---------------------------------------------------------------------------
   $effect(() => {
-    const q = contentQuery.trim();
+    // The search takes the labels out of it itself; without a word beside them it lists their files.
+    const q = contentQuery.trim() || (askedLabels.length && !nameQuery.trim()) ? rawQuery : '';
+    // A label given or taken while its files are listed.
+    void askedFiles;
 
     if (!q) {
       results = [];
@@ -856,15 +861,37 @@
   /** The query under which the user last moved the selection (else it follows the default). */
   let movedFor: string | null = null;
 
-  const parsed = $derived(parseQuery(query, literal));
+  /** The query without its prefix, and without the labels it asks for (`label:runbook`), which narrow the search. */
+  const typed = $derived(parseQuery(query, literal));
+  const split = $derived(typed.mode === 'search' ? splitLabels(typed.text, searchState.options.regex) : { names: [], text: typed.text });
+  const parsed = $derived({ mode: typed.mode, text: split.text });
+  /** The labels asked for; one still being typed only counts once it names a label, or can't become one. */
+  const askedLabels = $derived.by(() => {
+    const part = split.names.length ? labelTyped(typed.text)?.part.trim().toLowerCase() : undefined;
+    const begun = !!part && !labelNamed(labels.list, part) && labels.list.some((l) => l.name.toLowerCase().includes(part));
+    return begun ? split.names.slice(0, -1) : split.names;
+  });
+  /** What the search is given: it takes the labels out itself (src/search.rs). */
+  const rawQuery = $derived([...askedLabels.map(labelTerm), split.text].join(' ').trim());
+  /** The files with those labels; null when none is asked for. One there is not: no file. */
+  const askedFiles = $derived.by(() => {
+    if (!askedLabels.length) return null;
+    const ids = askedLabels.map((n) => labelNamed(labels.list, n)?.id ?? -1);
+    return filesWith(labels.files, ids);
+  });
   const namesOnly = $derived(searchState.namesOnly);
+  /** The sidebar shows a search of names. A label alone lists files, whichever way is on. */
+  const byName = $derived(namesOnly && !(askedLabels.length && !parsed.text.trim()));
   /** What the content search, and the highlighting in documents, look for. */
   const contentQuery = $derived(parsed.mode === 'search' && !namesOnly ? parsed.text : '');
   /** What the names-only search looks for. */
   const nameQuery = $derived(parsed.mode === 'search' && namesOnly ? parsed.text : '');
   /** The sidebar's search, of either kind. */
-  const sidebarQuery = $derived(contentQuery || nameQuery);
-  const allPaths = $derived(allFiles.map((f) => f.path));
+  const textQuery = $derived(contentQuery || nameQuery);
+  const sidebarQuery = $derived(askedLabels.length ? rawQuery : textQuery);
+  const indexedPaths = $derived(allFiles.map((f) => f.path));
+  /** What names are looked for in. */
+  const allPaths = $derived(askedFiles ? indexedPaths.filter((p) => askedFiles.has(p)) : indexedPaths);
 
   $effect(() => { if (!query) literal = false; });
 
@@ -873,7 +900,7 @@
   );
   /** What the sidebar lists: the content search's results, or the names-only matches. */
   const shownResults = $derived<SearchResult[]>(
-    namesOnly
+    byName
       ? nameSearch.matches.map((m) => ({ path: m.path, snippet: '', score: m.score, source: 'Path' as const, line: null, highlights: [] }))
       : results,
   );
@@ -889,11 +916,11 @@
   /** Files whose own name matches a content search: pinned above its results. */
   const named = $derived(contentQuery.trim() ? namedFiles(contentQuery, allPaths, searchState.options) : []);
   /** The folders of the tree, and those whose name matches the search. */
-  const allFolders = $derived(folderPaths(allPaths, folders.map((f) => f.path)));
+  const allFolders = $derived(folderPaths(indexedPaths, folders.map((f) => f.path)));
   const namedFolders = $derived(
-    sidebarQuery.trim() ? rankFolders(sidebarQuery, allFolders, searchState.options, relativePath, 50) : [],
+    textQuery.trim() && !askedFiles ? rankFolders(textQuery, allFolders, searchState.options, relativePath, 50) : [],
   );
-  const sidebarNameMarker = $derived(sidebarQuery.trim() ? makeNameMarker(sidebarQuery, searchState.options, namesOnly) : null);
+  const sidebarNameMarker = $derived(textQuery.trim() ? makeNameMarker(textQuery, searchState.options, namesOnly) : null);
   /** Files the content search found by their text (not only by path). */
   const contentFiles = $derived(new Set(results.filter((r) => r.source !== 'Path').map((r) => r.path)).size);
 
@@ -1064,8 +1091,23 @@
     const ed = codeNav.active;
     const out: OmniItem[] = [];
     if (mode === 'search') {
+      // A label being typed: those that fit. Chosen, it is written out and the search goes on.
+      const at = searchState.options.regex ? null : labelTyped(typed.text);
+      if (at) {
+        const part = at.part.trim().toLowerCase();
+        for (const l of labels.list) {
+          if (!l.name.toLowerCase().includes(part) || (part && l.name.toLowerCase() === part)) continue;
+          const n = labels.counts.get(l.id) ?? 0;
+          const i = l.name.toLowerCase().indexOf(part);
+          out.push({
+            key: `help:label:${l.id}`, section: 'Labels', label: l.name, marks: part ? [[i, i + part.length]] : undefined, icon: Tag, color: l.colour,
+            detail: n === 1 ? '1 file' : `${n.toLocaleString()} files`, run: () => { query = `${typed.text.slice(0, at.at)}${labelTerm(l.name)} `; },
+          });
+        }
+      }
+      if (askedLabels.length && !t) return out;
       if (!t) {
-        if (namesOnly) return [];
+        if (namesOnly || at) return out;
         // The open documents, and what each prefix does.
         const open = [...new Set(layout.fileTabs.map((tab) => tab.path))].slice(0, 6);
         for (const path of open) out.push(fileItem(path, 'Open'));
@@ -1076,6 +1118,7 @@
         for (const h of PREFIX_HELP) {
           out.push({ key: `help:${h.prefix}`, section: 'Type first', label: `${h.prefix}  ${h.label}`, detail: keyLabel(h.id), run: () => { query = h.prefix; } });
         }
+        if (labels.list.length) out.push({ key: 'help:label:', section: 'Type first', label: 'label:  files with a label', run: () => { query = 'label:'; } });
         return out;
       }
       const exact = exactNameMatches(t, allPaths);
@@ -1168,6 +1211,8 @@
   const defaultSelected = $derived.by(() => {
     if (parsed.mode === 'search') {
       const t = parsed.text.trim();
+      // A label begun: ⏎ takes the first that fits.
+      if (omniItems[0]?.key.startsWith('help:label:') && labelTyped(typed.text)?.part) return 0;
       if (!t) return -1;
       if (namesOnly) return omniItems.length ? 0 : -1;
       const exact = exactNameMatches(t, allPaths);
@@ -1381,7 +1426,7 @@
       sayNewDoc('Set a default path in Settings → General → New document.');
       return;
     }
-    const name     = resolveNameTemplate(appSettings.newDocNameTemplate);
+    const name     = docName(appSettings.newDocNameTemplate);
     const dot = name.lastIndexOf('.');
     const [stem, ending] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
     let fullPath = '';
@@ -1394,6 +1439,8 @@
       }
       await reload();
       openFile(fullPath);
+      // The cursor is in it once it has loaded: what is typed next is the document's.
+      revealLine.request(fullPath, 1, 0);
     } catch (e) {
       sayNewDoc(`Error creating file: ${e}`);
     }
@@ -1510,9 +1557,9 @@
     window.addEventListener('focus', checkDisk);
     keep(() => window.removeEventListener('focus', checkDisk));
     // Leaving the window: keep the unsaved edits now, not up to a second later.
-    const flushBackups = () => void backups.flush();
-    window.addEventListener('blur', flushBackups);
-    keep(() => window.removeEventListener('blur', flushBackups));
+    const leaveWindow = () => { void backups.flush(); leave(layout.selectedPath); };
+    window.addEventListener('blur', leaveWindow);
+    keep(() => window.removeEventListener('blur', leaveWindow));
     const diskPoll = window.setInterval(() => {
       if (document.visibilityState === 'visible') checkDisk();
     }, 3000);
@@ -1575,6 +1622,7 @@
         }
       }));
       keep(await onMenuNewDocument(() => { void handleNewDoc(); }));
+      keep(await labels.follow());
       keep(await followKeys());
       keep(await onMenuGo(runCommand));
       keep(await onOpenGuide(openGuide));
@@ -1754,7 +1802,7 @@
         shortcut={keyLabel('searchField')}
         toggles
         names
-        onShiftEnter={() => { if (parsed.mode === 'search' && !namesOnly) sendQueryToFind(parsed.text); }}
+        onShiftEnter={() => { if (parsed.mode === 'search' && !namesOnly) sendQueryToFind(typed.text); }}
         onKey={onFieldKey}
         onFocusChange={(f) => { fieldFocused = f; omniOpen = f; }}
       />
@@ -1829,9 +1877,9 @@
       overlay={narrow}
       reveal={revealRequest}
       dropLabel={sidebarDropLabel}
-      searchTruncated={namesOnly ? false : searchTruncated}
-      searchUnread={namesOnly ? 0 : searchUnread}
-      searchError={namesOnly ? nameSearch.error : searchError}
+      searchTruncated={byName ? false : searchTruncated}
+      searchUnread={byName ? 0 : searchUnread}
+      searchError={byName ? nameSearch.error : searchError}
       {named}
       {namedFolders}
       onShowFolder={(p) => { omniOpen = false; blurField(); revealInSidebar(p, true); }}
@@ -1842,7 +1890,7 @@
       pinned={appSettings.pinnedPaths}
       onPins={setPins}
       nameMarker={sidebarNameMarker}
-      {namesOnly}
+      namesOnly={byName}
       onSelect={openFromSidebar}
       onRemoveFolder={handleRemoveFolder}
       onCtxRename={handleCtxRename}

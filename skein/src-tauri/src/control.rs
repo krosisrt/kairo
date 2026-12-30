@@ -296,7 +296,7 @@ pub fn control_take(state: State<'_, Control>, hosts: State<'_, Hosts>, app: App
     let on = state.pending.lock().unwrap().get(&id).and_then(|p| p.on.clone());
     if let Some(on) = on.as_ref().filter(|o| o.new) {
         if hosts.host_of(&on.name)?.map(|c| c.id) != on.id {
-            return Err(format!("{} is another host now", on.name));
+            return Err(format!("{} is not the same host any more", on.name));
         }
     }
     if !take(&mut state.pending.lock().unwrap(), id) {
@@ -305,7 +305,7 @@ pub fn control_take(state: State<'_, Control>, hosts: State<'_, Hosts>, app: App
     if let Some(on) = on.filter(|_| trust == Some(true)) {
         // Asked again the next time, then.
         if let Err(e) = hosts.set_own(on.id.as_deref(), &on.name, "run_without_asking", Some(&true.into())) {
-            eprintln!("skein: run_without_asking for {}: {e}", on.name);
+            crate::prompts::tell(&app, "Kairo will ask again", &format!("“Don't ask again” is not kept for {}: {e}", on.name));
         }
         let _ = app.emit("hosts-changed", ());
     }

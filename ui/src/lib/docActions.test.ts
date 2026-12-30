@@ -21,7 +21,7 @@ const tauri = await import('./tauri');
 const { documents } = await import('./documents.svelte');
 const { dialog } = await import('./dialog.svelte');
 const { layout } = await import('./layout.svelte');
-const { answerQuit, closeTab, closeTabs, confirmClose, confirmDiscard, moveTabToNewWindow, copyTabToNewWindow, dropTabOutsideWindow } = await import('./docActions');
+const { answerQuit, closeTab, closeTabs, confirmClose, confirmDiscard, moveTabToNewWindow, copyTabToNewWindow, dropTabOutsideWindow, saveOnLeave, saveOnTimer } = await import('./docActions');
 
 let n = 0;
 /** A fresh file and a layout of two panes: [source, preview] and [source]. */
@@ -50,6 +50,63 @@ async function answer(value: string) {
 
 beforeEach(() => {
   while (dialog.current) dialog.dismiss();
+});
+
+describe('auto-save when a document is left', () => {
+  it('saves it', async () => {
+    const { path } = await setup();
+    await saveOnLeave(path);
+    expect(disk.get(path)!.text).toBe('edited');
+    expect(documents.isDirty(path)).toBe(false);
+  });
+
+  it('asks once about a file changed on disk, however often it is left', async () => {
+    const { path } = await setup();
+    vi.mocked(tauri.saveFile).mockRejectedValueOnce({ kind: 'conflict' });
+    const both = [saveOnLeave(path), saveOnLeave(path)];
+    await answer('cancel');
+    await Promise.all(both);
+    expect(dialog.current).toBeNull();
+    expect(documents.isDirty(path)).toBe(true);
+    documents.revert(path);
+  });
+});
+
+describe('auto-save every so many minutes', () => {
+  it('saves what has edits', async () => {
+    const { path } = await setup();
+    await saveOnTimer();
+    expect(disk.get(path)!.text).toBe('edited');
+    expect(documents.isDirty(path)).toBe(false);
+  });
+
+  it('leaves a file changed on disk alone, known or not, and asks nothing', async () => {
+    const { path } = await setup();
+    disk.set(path, { text: 'elsewhere', mtime: 9 });
+    vi.mocked(tauri.saveFile).mockRejectedValueOnce({ kind: 'conflict' });
+    await saveOnTimer();
+    expect(disk.get(path)!.text).toBe('elsewhere');
+    documents.docs[path].disk = 'changed';
+    await saveOnTimer();
+    documents.docs[path].disk = 'deleted';
+    await saveOnTimer();
+    expect(disk.get(path)!.text).toBe('elsewhere');
+    expect(documents.isDirty(path)).toBe(true);
+    expect(dialog.current).toBeNull();
+    documents.revert(path);
+  });
+
+  it('leaves a document without a name, and edits brought back after a crash', async () => {
+    const { path } = await setup();
+    documents.docs[path].restored = true;
+    const untitled = documents.createUntitled('Untitled', 'text', { note: 'n', dir: null });
+    await saveOnTimer();
+    expect(disk.get(path)!.text).toBe('original');
+    expect(documents.isDirty(untitled)).toBe(true);
+    expect(dialog.current).toBeNull();
+    documents.revert(path);
+    documents.revert(untitled);
+  });
 });
 
 describe('closing tabs with unsaved edits', () => {

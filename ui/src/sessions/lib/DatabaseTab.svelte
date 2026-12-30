@@ -19,7 +19,7 @@
   import type { DiagramLooks } from '$lib/diagramLooks';
   import { layout } from '$lib/layout.svelte';
   import { errorMessage } from '$lib/tauri';
-  import { asDbError, changedText, errorText, leftOut, LIMIT, lostText, oneLine, rowsText, took, waitingText, type About, type Checked, type DbError, type Rows, type Written } from './databases';
+  import { asDbError, changedText, dropText, errorText, leftOut, LIMIT, lostText, oneLine, rowsText, took, waitingText, type About, type Checked, type DbError, type Rows, type Written } from './databases';
   import { confirmAction } from './dialog';
   import { hosts, type PgParams, type SqliteParams } from './hosts.svelte';
   import BarButton from './BarButton.svelte';
@@ -35,6 +35,7 @@
   import { action, applies, isSaved, useQuery, withWord, type Saved, type Way } from './queries';
   import { queries } from './queries.svelte';
   import RecordRows from './RecordRows.svelte';
+  import { AS_IT_CAME, canShape, listed, MOST_VALUES, toCount, toShape, type Listed, type Shape, type Shaped } from './shape';
   import { attach, gaveText, inOrder, keep, moved, placeText, saidText, type Kept, type Moves, type Outcome } from './results';
   import type { SqlEditor, TextSize } from './sqlEditor';
   import type { Link } from './sqlLink';
@@ -134,11 +135,14 @@
     trouble = note = '';
     // Every connection starts locked.
     unlocked = false;
+    if (pending) amend(pending.id, { rows: null, source: null, did: 'This change was not committed.' });
     pending = null;
     const old = conn;
     conn = null;
+    // What the old one was asked and has not answered ends here: it may never answer.
+    for (const leave of [...asked]) leave({ kind: 'stopped' });
     try {
-      if (old !== null) await invoke('db_close', { id: old });
+      if (old !== null) await invoke('db_close', { id: old, again: true });
       const o = await invoke<{ id: number; about: About; note: string | null }>('db_open', { ...of });
       if (gone) return void invoke('db_close', { id: o.id });
       conn = o.id;
@@ -157,6 +161,32 @@
       trouble = errorText(error);
       phase = 'closed';
     }
+  }
+
+  /** What waits for an answer, to be let go when the tab leaves its connection. */
+  const asked = new Set<(e: DbError) => void>();
+  /** `invoke`, which ends as stopped once the tab has left the connection it asks. */
+  function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    return new Promise<T>((ok, no) => {
+      asked.add(no);
+      void invoke<T>(command, args).then(ok, no).finally(() => asked.delete(no));
+    });
+  }
+
+  /** The icon in the bar and the tab's menu: a new connection, whatever the old one is thought to be. */
+  export async function reconnect() {
+    if (!mayReconnect) return;
+    began = true;
+    const lose = phase === 'open' ? dropText({ saving: settling, waiting: !!pending, writing: !!running?.writes, exporting }) : null;
+    if (lose && !(await confirmAction(`${again} ${host}?`, lose, again))) return;
+    if (gone || !mayReconnect) return;
+    opened = connect();
+    return opened;
+  }
+  const again = $derived(tab.file ? 'Open Again' : 'Reconnect');
+  /** Its entry in the tab's menu. */
+  export function reconnectEntry() {
+    return { label: again, enabled: mayReconnect, action: () => void reconnect() };
   }
 
   /** `unknown`: something was being committed just then. */
@@ -181,7 +211,7 @@
     const id = conn;
     if (id === null) throw { kind: 'other', message: 'there is no connection' } satisfies DbError;
     try {
-      return await invoke<T>(command, { id, ...args });
+      return await call<T>(command, { id, ...args });
     } catch (e) {
       const error = asDbError(e);
       if (error.kind === 'ended' && conn === id) lost(error.message);
@@ -262,6 +292,7 @@
   // One row read as a record, beside the rows (OCU-105).
   const RECORD = 'skein.sqlRecord';
   let recordShown = $state(stored(RECORD) === 'on');
+  let tableHasRows = $state(false);
   function toggleRecord() {
     recordShown = !recordShown;
     store(RECORD, recordShown ? 'on' : 'off');
@@ -382,12 +413,16 @@
     kept = kept.filter((k) => k.id !== id);
     if (looked === id) looked = (all[n + 1] ?? all[n - 1])?.id ?? null;
   }
+  /** Not while it connects, nor while an export's file is being chosen. */
+  const mayReconnect = $derived(phase !== 'opening' && !(exporting && !running));
   /** The connection is taken: nothing else can be asked of it. */
   const busy = $derived(!!running || paging || !!pending || exporting);
   /** A quick statement does not flash its clock. */
   const slow = $derived(!!running && now - running.since >= 300);
   /** The result's place says that a query runs, unless another result is looked at. */
   const waits = $derived(slow && !!running && 'at' in running && !aside);
+  /** There is a row to show: the button does nothing otherwise. */
+  const canRecord = $derived(mode === 'query' ? !waits && !!outcome?.rows?.rows.length : mode === 'rows' && tableHasRows);
   const runningFor = $derived(running ? took(Math.max(1, Math.floor((now - running.since) / 1000)) * 1000).replace('.0', '') : '');
 
   $effect(() => {
@@ -433,10 +468,10 @@
     ready = mistake = null;
     written = '';
     editor.mark(null);
-    let again = false;
+    let outside = false;
     try {
       const args = { sql: b.sql, typed: what.text, values, limit: LIMIT };
-      const w: Written = writes ? await invoke<Written>('db_write', { id, change: { ...args, outside: how === 'outside' } }) : { rows: await invoke<Rows>('db_read', { id, ...args }), changed: null, waitsMs: null };
+      const w: Written = writes ? await call<Written>('db_write', { id, change: { ...args, outside: how === 'outside' } }) : { rows: await call<Rows>('db_read', { id, ...args }), changed: null, waitsMs: null };
       if (gone) return;
       const mine = give({
         rows: w.rows,
@@ -454,17 +489,68 @@
       // The rows of an earlier statement stay when the connection goes; an error replaces them.
       if (error.kind === 'ended') lost(error.message);
       else if (error.kind === 'unknown') lost(error.message, true);
+      else if (writes && conn !== id) give({ did: 'It is not known whether this change was saved.', unsure: true });
       else {
-        again = how === 'write' && error.kind === 'statement' && error.outside;
+        outside = how === 'write' && error.kind === 'statement' && error.outside;
         const at = placed(error, b, what);
         give({ failure: { error, ms: Date.now() - since, at: at && { from: at.from - what.from, to: at.to - what.from }, direct: how === 'direct' } });
       }
     } finally {
       running = null;
     }
-    if (again && (await confirmAction('Run it outside a transaction?', `“${oneLine(what.text).slice(0, 120)}” cannot run in one, so it has not run. By itself it cannot be rolled back, and stopping it may leave it half done.`, 'Run'))) {
+    if (outside && (await confirmAction('Run it outside a transaction?', `“${oneLine(what.text).slice(0, 120)}” cannot run in one, so it has not run. By itself it cannot be rolled back, and stopping it may leave it half done.`, 'Run'))) {
       if (unlocked && editor.text().slice(what.from, what.to) === what.text) await send(what, 'outside');
     }
+  }
+
+  // ----- A result's rows, sorted and filtered by their columns (OCU-131) -----
+
+  /** The result's own query again, reading only, whatever this tab may do. */
+  async function readAs(k: Kept, shape: Shape, limit: number, over: boolean): Promise<Rows> {
+    const [id, from] = [conn, k.run.source];
+    if (phase !== 'open' || id === null || busy || !from) throw { kind: 'other', message: 'The database is busy.' } satisfies DbError;
+    // With a place its Stop is over the rows, as when the query itself runs.
+    running = { since: Date.now(), stopping: false, ...(over && { at: k.at }) };
+    if (over) aside = false;
+    try {
+      return await call<Rows>('db_read', { id, ...from, typed: '', limit, shape });
+    } catch (e) {
+      const error = asDbError(e);
+      if (error.kind === 'ended') lost(error.message);
+      throw error;
+    } finally {
+      running = null;
+    }
+  }
+  /** A column's values are being counted. */
+  let counting: Promise<unknown> | null = null;
+  async function reshape(k: Kept, shaped: Shaped) {
+    if (counting) {
+      // Chosen without waiting for them.
+      void stop();
+      await counting;
+    }
+    if (phase !== 'open' || busy) return;
+    const from = k.run.source;
+    const put = (next: (x: Kept) => Partial<Kept>) => (kept = kept.map((x) => (x.id === k.id && x.run.source === from ? { ...x, ...next(x) } : x)));
+    try {
+      const rows = await readAs(k, toShape(k.run.rows?.columns ?? [], shaped), LIMIT, true);
+      if (!gone) put((x) => ({ shaped, refused: '', shut: false, run: { ...x.run, rows, readAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) } }));
+    } catch (e) {
+      const error = asDbError(e);
+      if (!gone) put(() => ({ refused: error.kind === 'stopped' || error.kind === 'ended' ? '' : `Not done: ${errorText(error)}` }));
+    }
+  }
+  async function valuesOf(k: Kept, column: number): Promise<Listed> {
+    const count = readAs(k, toCount(k.run.rows?.columns ?? [], k.shaped ?? AS_IT_CAME, column), MOST_VALUES, false);
+    const over = count.then(
+      () => {},
+      () => {},
+    );
+    counting = over;
+    void over.then(() => counting === over && (counting = null));
+    const r = await count;
+    return listed(r.rows, r.more);
   }
 
   // ----- Changing data (PROPOSAL.md §2) -----
@@ -514,7 +600,7 @@
     settling = true;
     const { changed, id: of } = pending;
     try {
-      await invoke('db_commit', { id });
+      await call('db_commit', { id });
       pending = null;
       amend(of, { did: changed === null ? 'Committed' : `${changedText(changed)}, committed` });
     } catch (e) {
@@ -522,6 +608,7 @@
       if (error.kind === 'ended') lost(error.message);
       else if (error.kind === 'unknown') lost(error.message, true);
       else if (error.kind === 'waits') note = errorText(error);
+      else if (conn !== id) amend(of, { rows: null, source: null, unsure: true, did: 'It is not known whether this change was saved.' });
       else {
         rolledBack('Rolled back');
         amend(of, { did: null, failure: { error, ms: 0, at: null, commit: true } });
@@ -536,7 +623,7 @@
     if (id === null || !pending || settling) return;
     settling = true;
     try {
-      await invoke('db_roll_back', { id });
+      await call('db_roll_back', { id });
       rolledBack(late ? 'Nobody chose Commit in time: the change is rolled back.' : 'The change is rolled back.');
     } catch (e) {
       const error = asDbError(e);
@@ -574,7 +661,7 @@
     const id = conn;
     if (id === null || phase !== 'open' || running || paging || pending || exporting) return;
     const table = mode === 'rows' && object;
-    const what = table ? { table: tableView?.shownRows() } : source && { query: source };
+    const what = table ? { table: tableView?.shownRows() } : source && { query: { ...source, shape: toShape(outcome?.rows?.columns ?? [], shownResult?.shaped ?? AS_IT_CAME) } };
     if (!what) return;
     exporting = true;
     note = written = '';
@@ -585,7 +672,7 @@
       running = { since: running?.since ?? Date.now(), stopping: running?.stopping ?? false, exported: n };
     }, 250);
     try {
-      const done = await invoke<{ rows: number; file: string; elapsedMs: number } | null>('db_export', { id, what, format, name: table ? table.name : (own?.query.name ?? `${about?.database ?? host} result`) });
+      const done = await call<{ rows: number; file: string; elapsedMs: number } | null>('db_export', { id, what, format, name: table ? table.name : (own?.query.name ?? `${about?.database ?? host} result`) });
       if (done) written = `${rowsText(done.rows, false)} written to ${done.file} in ${took(done.elapsedMs)}.`;
     } catch (e) {
       const error = asDbError(e);
@@ -771,7 +858,7 @@
       return checking;
     }
     const mine = (ready = { text, name, state: 'checking' });
-    checking = invoke<Checked>('db_check', { id, sql: b.sql }).then(
+    checking = call<Checked>('db_check', { id, sql: b.sql }).then(
       (answer) => {
         if (gone || ready !== mine) return;
         checked = { sql: b.sql, answer };
@@ -1030,6 +1117,9 @@
   <div class="bar" role="toolbar" aria-label="Query">
     <button class="tk-icon-btn tk-small" class:tk-on={holdsShown} aria-pressed={holdsShown} aria-label="Tables and views" title="Tables and views" onclick={toggleHolds}><Icon name="sidebar" size={12} /></button>
     <span class="name" title={tab.file ?? (about ? `${about.database} on ${host}` : host)}><Icon name="database" size={12} /><span>{about?.database ?? host}</span></span>
+    <button class="tk-icon-btn tk-small" class:cut={phase === 'lost' || (phase === 'closed' && !!trouble)} aria-label={again} aria-busy={phase === 'opening'} disabled={!mayReconnect} title={phase === 'opening' ? `Connecting to ${host}…` : phase === 'lost' ? `${again}: the connection was lost at ${lostAt}` : `${again}: a new connection to ${host}, also when this one does not answer`} onclick={() => void reconnect()}
+      >{#if phase === 'opening'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="reconnect" size={12} />{/if}</button
+    >
     <!-- Always there, so nothing moves: the rows and the structure wait for a table; the relations are a schema's too. -->
     <span class="views" role="group" aria-label="What is shown">
       <!-- Icons, and the name of the one that is shown (OCU-106). -->
@@ -1057,7 +1147,7 @@
       <span class="alarm" role="img" aria-label={about.protection.text} title="{about.protection.text}: {about.protection.detail}"><Icon name="alert" size={12} /></span>
     {/if}
     <span class="tools">
-      <button class="tk-icon-btn tk-small" class:tk-on={recordShown && (mode === 'query' || mode === 'rows')} aria-pressed={recordShown} aria-label="Record" disabled={mode === 'structure' || mode === 'relations'} title="Record: the selected row by itself, a column under the other" onclick={toggleRecord}><Icon name="record" size={12} /></button>
+      <button class="tk-icon-btn tk-small" class:tk-on={recordShown && canRecord} aria-pressed={recordShown && canRecord} aria-label="Record" disabled={!canRecord} title={canRecord ? 'Record: the selected row by itself, a column under the other' : 'Record: there is no row to show'} onclick={toggleRecord}><Icon name="record" size={12} /></button>
       {#if unlocked}
         <button class="tk-icon-btn tk-small writes" aria-label="Lock" disabled={!!running || settling} title="This tab can change data. Click to lock it{pending ? ' and roll back the change that waits' : ''}" onclick={() => void lock()}><Icon name="unlocked" size={12} /></button>
       {:else}
@@ -1084,7 +1174,15 @@
       <span class="tk-banner-text"
         ><b>{tab.file ? `${host} was closed` : `The connection to ${host} was lost`} at {lostAt}</b> ({trouble}).{lostChange ? ` ${lostChange}` : ''}{outcome?.rows ? ' The rows below are from before.' : ''}</span
       >
-      <button class="tk-btn" onclick={open}>{tab.file ? 'Open Again' : 'Reconnect'}</button>
+      <button class="tk-btn" onclick={open}>{again}</button>
+    </div>
+  {/if}
+  <!-- Said in the result's place when nothing else is there. -->
+  {#if phase === 'closed' && trouble && (mode !== 'query' || outcome || mistake || ready)}
+    <div class="tk-banner tk-error" role="alert" transition:heightMotion>
+      <Icon name="unplug" size={13} />
+      <span class="tk-banner-text"><b>{tab.file ? `${host} did not open.` : `Not connected to ${host}.`}</b> {trouble}</span>
+      <button class="tk-btn" onclick={open}>Try Again</button>
     </div>
   {/if}
   {#if pending}
@@ -1143,7 +1241,7 @@
   {#if object}
     {@const off = mode === 'query' || mode === 'relations'}
     <div class="over" class:under={off} inert={off}>
-      <TableView bind:this={tableView} {object} view={tableSide} shown={mode !== 'relations'} {ask} busy={!!running || !!pending || exporting} connected={phase === 'open'} {copy} onwords={(w) => (tableWords = w)} onreading={(r) => (paging = r)} record={recordShown && mode === 'rows'} onrecord={toggleRecord} onfollow={followKey} dialect={about?.dialect ?? null} />
+      <TableView bind:this={tableView} {object} view={tableSide} shown={mode !== 'relations'} {ask} busy={!!running || !!pending || exporting} connected={phase === 'open'} {copy} onwords={(w) => (tableWords = w)} onreading={(r) => (paging = r)} bind:hasRows={tableHasRows} record={recordShown && mode === 'rows'} onrecord={toggleRecord} onfollow={followKey} dialect={about?.dialect ?? null} />
     </div>
   {/if}
   {#if related}
@@ -1219,8 +1317,8 @@
               <button class="tk-icon-btn tk-small" aria-label="Dismiss" onclick={() => (kept = kept.map((x) => (x.id === k.id ? { ...x, shut: true } : x)))}><Icon name="close" size={12} /></button>
             </div>
           {/if}
-          <RecordRows columns={rows?.columns ?? []} rows={rows?.rows ?? []} record={recordShown && on} oncopy={copy} onclose={toggleRecord} />
-          {#if !rows.rows.length}<p class="none">No rows.</p>{/if}
+          <RecordRows columns={rows?.columns ?? []} rows={rows?.rows ?? []} record={recordShown && on} oncopy={copy} onclose={toggleRecord} shaped={k.shaped} trouble={k.refused} dialect={about?.dialect ?? null} values={(c) => valuesOf(k, c)} quick={!rows.more && rows.elapsedMs < 1000} onstop={() => void stop()} onshape={k.run.source && canShape(k.run.source.sql, about?.dialect ?? null) ? (next) => void reshape(k, next) : undefined} />
+          {#if !rows.rows.length}<p class="none">{k.shaped?.filters.length ? 'No row passes the filter.' : 'No rows.'}</p>{/if}
         </div>
       {/if}
     {/each}
@@ -1423,6 +1521,11 @@
   .writes,
   .writes:hover:not(:disabled) {
     color: var(--group-staging);
+  }
+  .cut,
+  .cut:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+    color: var(--danger);
   }
   /* Narrower: the tab has the name. */
   @container (max-width: 520px) {

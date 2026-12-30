@@ -18,6 +18,7 @@ use crate::prompts::{Prompts, Words};
 use serde::{Deserialize, Serialize};
 use skein::askpass::Kind;
 use skein::db::browse::{Ask, Keys, Names, Objects, Page, Relations, Schema, Structure};
+use skein::db::shape::Shape;
 use skein::db::postgres::{PgParams, Postgres, Route, Tls};
 use skein::db::sqlite::{Sqlite, SqliteParams};
 pub use skein::db::held::{keep_own, while_free};
@@ -147,6 +148,19 @@ impl Databases {
         if !gone.is_empty() {
             // Ending an ssh connection waits for ssh.
             tauri::async_runtime::spawn_blocking(move || drop(gone));
+        }
+    }
+
+    /// The next connection makes an ssh connection of its own instead of taking the one `gone` came
+    /// through: the user leaves a connection that does not answer, and ssh may be what is dead.
+    fn leave_link(&self, gone: &Arc<Link>) {
+        for slot in self.links.lock().unwrap().values() {
+            // Taken: a new one is being made just then.
+            if let Ok(mut held) = slot.try_lock() {
+                if held.upgrade().is_some_and(|l| Arc::ptr_eq(&l, gone)) {
+                    *held = Weak::new();
+                }
+            }
         }
     }
 
@@ -367,6 +381,7 @@ pub async fn db_open(window: WebviewWindow, app: AppHandle, host: Option<String>
             let (password, pin) = (stored_password(&app, &id).await, credential(&app, &id, "cert_pin"));
             let asker = Asker { app: &app, window: window.label(), title: &host, saved: true };
             let (db, link, given) = open_as(asker, &p, password, pin).await?;
+            let what = if given.password.is_some() { "password" } else { "certificate" };
             // Another server's by now: what was given is not for it.
             let same = match &p {
                 Params::Postgres(p) if given.password.is_some() || given.pin.is_some() => app.state::<Hosts>().still_has(&id, p),
@@ -374,7 +389,7 @@ pub async fn db_open(window: WebviewWindow, app: AppHandle, host: Option<String>
             };
             let note = match same {
                 Ok(()) => keep(&app, &id, given).await.err(),
-                Err(e) => Some(format!("the password is not kept: {e}")),
+                Err(e) => Some(format!("the {what} is not kept: {e}")),
             };
             // For Quick connect's recents, as any host opened.
             let _ = app.state::<Hosts>().record_open(&host);
@@ -430,9 +445,16 @@ pub async fn db_check(state: State<'_, Databases>, id: u64, sql: String) -> Resu
 /// `{{ask:Label}}` in the values' places; the history keeps that one, and never the values.
 ///
 /// Every direct run of a saved query comes here (PROPOSAL.md §10), whatever the tab may do.
+///
+/// `shape`: a result's own query again, sorted or filtered by its columns. The history does not note it: the user
+/// wrote no statement.
 #[tauri::command]
-pub async fn db_read(app: AppHandle, state: State<'_, Databases>, id: u64, sql: String, typed: String, values: Vec<Option<String>>, limit: usize) -> Result<Rows, DbError> {
+pub async fn db_read(app: AppHandle, state: State<'_, Databases>, id: u64, sql: String, typed: String, values: Vec<Option<String>>, limit: usize, shape: Option<Shape>) -> Result<Rows, DbError> {
     let o = state.get(id)?;
+    if let Some(shape) = shape {
+        let limit = limit.clamp(1, MAX_ROWS);
+        return o.db.read(&o.db.shaped(&sql, &shape, limit)?, &values, limit).await;
+    }
     let started = Instant::now();
     let out = o.db.read(&sql, &values, limit.clamp(1, MAX_ROWS)).await;
     match &out {
@@ -649,13 +671,26 @@ pub fn db_ended(state: State<'_, Databases>, id: u64) -> Option<String> {
     }
 }
 
-/// The tab closed, or is about to connect again. A statement still running is stopped.
+/// The tab closed, or is about to connect again (`again`). A statement still running is stopped.
+/// Connecting again does not wait for that: a server that is gone does not answer.
 #[tauri::command]
-pub async fn db_close(state: State<'_, Databases>, id: u64) -> Result<(), String> {
+pub async fn db_close(state: State<'_, Databases>, id: u64, again: Option<bool>) -> Result<(), String> {
     let gone = state.open.lock().unwrap().remove(&id);
-    if let Some(o) = gone {
+    let Some(o) = gone else { return Ok(()) };
+    let again = again == Some(true);
+    if let (true, Some(l)) = (again, &o.link) {
+        if o.db.ended().is_none() {
+            state.leave_link(l);
+        }
+    }
+    let end = async move {
         let _ = o.db.stop().await;
         let _ = blocking(move || drop(o)).await;
+    };
+    if again {
+        tauri::async_runtime::spawn(end);
+    } else {
+        end.await;
     }
     Ok(())
 }

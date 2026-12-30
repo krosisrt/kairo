@@ -113,6 +113,14 @@ export function lostText(what: { unlocked: boolean; waiting: boolean; writing: b
   return what.unlocked ? 'No change was waiting to be committed.' : null;
 }
 
+/** What Reconnect gives up on a connection that is still there; null: nothing, so nothing is asked. */
+export function dropText(what: { saving: boolean; waiting: boolean; writing: boolean; exporting: boolean }): string | null {
+  if (what.saving) return 'A change is being saved: it may be done or not.';
+  if (what.waiting) return 'The change that waits for Commit is rolled back.';
+  if (what.writing) return 'A statement that may change data is running: it is stopped, and may be done or not.';
+  return what.exporting ? 'The export is stopped.' : null;
+}
+
 /** What was left out of a result, or null. */
 export function leftOut(r: Rows): string | null {
   const out: string[] = [];

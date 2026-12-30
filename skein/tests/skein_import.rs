@@ -288,7 +288,10 @@ fn a_host_that_goes_elsewhere_here_gets_no_password_of_skeins() {
     let s = lab.store(false);
     s.import_toml(&evil).unwrap();
     assert_eq!(s.get(&ftp.id).unwrap().unwrap().params["host"], "192.0.2.67");
-    let left = lab.take(&s, ALL).settings.unwrap().left;
+    let taken = lab.take(&s, ALL);
+    let hosts = taken.hosts.unwrap().left;
+    assert!(hosts.contains(&format!("{}: its password, as its address is another in Kairo", ftp.name)), "{hosts:?}");
+    let left = taken.settings.unwrap().left;
     let kept = |id: &str, role: &str| s.credential(id, role).unwrap();
     assert_eq!((kept(&pi.id, "login"), kept(&ftp.id, "password"), s.runs_free(&pi.id).unwrap()), (None, None, None));
     assert!(left.contains(&"pi: its login, as its address is another in Kairo".to_string()), "{left:?}");

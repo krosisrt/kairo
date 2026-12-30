@@ -4,7 +4,7 @@ import { buildMatcher, DEFAULT_SEARCH_OPTIONS } from '$lib/searchQuery';
 import { csvTable, delimiterOf, readCsv } from './csv';
 import { entryLines, jsonTable } from './json';
 import {
-  cellParts, copyText, duplicateSets, filterRows, filterWords, findCells, fitView, groupTable, isTicked, letters, matchingRows, readView, sortRows,
+  cardParts, cellParts, copyText, duplicateSets, filterRows, filterWords, findCells, fitView, groupTable, isTicked, letters, matchingRows, readView, sortRows,
   spread, toggleValue, totals, valueCounts,
 } from './model';
 
@@ -94,6 +94,36 @@ describe('the table', () => {
     expect(matchingRows(t, all(t), [0, 4], find('atlas again'))).toEqual([0]);
     expect(matchingRows(t, all(t), [0, 4], find('atlas lines'))).toEqual([]);
     expect(cellParts('a <b> a', find('<b>'))).toEqual([{ text: 'a ', hit: false }, { text: '<b>', hit: true }, { text: ' a', hit: false }]);
+  });
+
+  it('colours what a highlight rule matches in a cell, a search hit across it included', () => {
+    const rules = [{ re: /\berror\b/gi, color: '#ff0000' }];
+    expect(cellParts('ERROR: refused', null, rules)).toEqual([{ text: 'ERROR', hit: false, color: '#ff0000' }, { text: ': refused', hit: false }]);
+    expect(cellParts('an ERROR here', find('ror'), rules)).toEqual([
+      { text: 'an ', hit: false }, { text: 'ER', hit: false, color: '#ff0000' }, { text: 'ROR', hit: true, color: '#ff0000' }, { text: ' here', hit: false },
+    ]);
+    expect(cellParts('fine', null, rules)).toEqual([{ text: 'fine', hit: false }]);
+  });
+
+  it('takes a cell of megabytes, coloured at its start', () => {
+    const cell = 'an error and more, '.repeat(100_000);
+    const from = performance.now();
+    const [parts] = cardParts([cell], find('more'), [{ re: /error/g, color: '#ff0000' }]);
+    expect(performance.now() - from).toBeLessThan(2000);
+    expect(parts.map((p) => p.text).join('')).toBe(cell);
+    expect([parts.filter((p) => p.hit).length, parts.filter((p) => p.color).length]).toEqual([100_000, 5263]);
+  });
+
+  it('draws no more than so many colours, whatever is in the file: a few in each cell, and one card has as many as one long cell', () => {
+    const rules = [{ re: /ok/gi, color: '#00ff00' }];
+    const coloured = (parts: { color?: string }[]) => parts.filter((p) => p.color).length;
+    const ok = (n: number) => 'OK '.repeat(n);
+    const cell = cellParts(ok(130), null, rules);
+    expect([coloured(cell), cell.map((p) => p.text).join('')]).toEqual([20, ok(130)]);
+    const card = cardParts([ok(30), undefined, ...Array<string>(80).fill(ok(10_000))], null, rules);
+    expect(coloured(card[0])).toBe(30);
+    expect(card.flat().filter((p) => p.color).length).toBeLessThan(33_400);
+    expect([card.length, card[81]]).toEqual([82, [{ text: ok(10_000), hit: false }]]);
   });
 
   it('counts, spreads and adds up', () => {

@@ -2,7 +2,7 @@
 title: "Getting started"
 description: "Install Kairo, add a folder, find something, open a terminal"
 order: 2
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: start.overview -->
@@ -69,8 +69,9 @@ Drag it onto the window. It opens in a tab, and you can change it. Its folder is
 <!-- topic: start.new-document -->
 ### Write a note
 
-<kbd data-key="newDocument">⌘N</kbd> makes a new document in your first folder and opens it. <kbd data-key="save">⌘S</kbd> saves. To give
-the document another name afterwards, press <kbd data-key="saveAs">⌘⇧S</kbd> for **Save As…**
+<kbd data-key="newDocument">⌘N</kbd> makes a new document in your first folder and opens it, with the cursor in it: just type.
+<kbd data-key="save">⌘S</kbd> saves. To give the document another name afterwards, press <kbd data-key="saveAs">⌘⇧S</kbd> for
+**Save As…**
 
 The file is named after the day, such as `note_20270131.txt`. The next one that day is `note_20270131_2.txt`. You can change this under
 **New document** in **Settings** › **General**:

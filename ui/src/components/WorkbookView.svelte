@@ -11,7 +11,7 @@
   import { errorMessage, readSheet, type SheetInfo } from '$lib/tauri';
 
   type Inner = ComponentProps<typeof TableView>;
-  interface Props extends Pick<Inner, 'matcher' | 'current' | 'onHits' | 'zoom' | 'history' | 'onSaveRows' | 'onFlash' | 'onWheel'> {
+  interface Props extends Pick<Inner, 'matcher' | 'current' | 'onHits' | 'rules' | 'zoom' | 'history' | 'onSaveRows' | 'onFlash' | 'onWheel'> {
     path: string;
     /** Changes when the file was read again. */
     generation: number;

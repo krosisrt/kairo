@@ -2,7 +2,7 @@
 title: "Finding things"
 description: "The search field and its prefixes, Find in many files, and replacing with a way back"
 order: 4
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: search.overview -->
@@ -63,6 +63,22 @@ Begin with one of these signs:
 To search for text that begins with such a sign, choose **Search contents for** at the end of the list.
 
 [02-commands.md](appendices/02-commands.md) lists the commands.
+
+<!-- topic: search.labels -->
+### Search files with a label
+
+Type `label:` and the list shows your [labels](03-the-window.md#window.labels). Go on typing to narrow it, then press <kbd>⏎</kbd> to take
+the first, or choose one.
+
+| You type | You get |
+| --- | --- |
+| `label:runbook` | All files with the label **Runbook**, the newest first |
+| `label:runbook disk full` | Those that have both words |
+| `label:runbook label:urgent` | Those with both labels |
+| `label:"to read"` | A label with a space in its name |
+
+This works in **Find** too, where you also need a word to look for. With **Use regular expression** on, `label:` is text like any other.
+If no label has the name you type, a message says so. To look for the text itself, put quotes around it: `"label:runbook"`.
 
 ---
 
@@ -187,6 +203,7 @@ When **Use regular expression** is on, the new text can hold more than letters:
 | `\#` | A number that counts up from 1 |
 
 **Recipes…**, behind <i data-icon="ellipsis"></i> **More**, keeps a list of such steps under a name and runs them one after the other.
+In a step, `label:` is plain text: it does not narrow the files.
 
 <!-- topic: search.replace.undo -->
 ### Undo a replacement

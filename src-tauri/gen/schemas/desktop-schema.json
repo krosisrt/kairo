@@ -1005,6 +1005,60 @@
           "markdownDescription": "Enables the is_indexed_type command without any pre-configured scope."
         },
         {
+          "description": "Enables the label_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-label-create",
+          "markdownDescription": "Enables the label_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the label_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-label-delete",
+          "markdownDescription": "Enables the label_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the label_file_find command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-label-file-find",
+          "markdownDescription": "Enables the label_file_find command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the label_file_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-label-file-forget",
+          "markdownDescription": "Enables the label_file_forget command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the label_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-label-files",
+          "markdownDescription": "Enables the label_files command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the label_order command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-label-order",
+          "markdownDescription": "Enables the label_order command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the label_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-label-update",
+          "markdownDescription": "Enables the label_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the labels_missing command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-labels-missing",
+          "markdownDescription": "Enables the labels_missing command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the labels_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-labels-state",
+          "markdownDescription": "Enables the labels_state command without any pre-configured scope."
+        },
+        {
           "description": "Enables the list_terminals command without any pre-configured scope.",
           "type": "string",
           "const": "allow-list-terminals",
@@ -2455,6 +2509,60 @@
           "type": "string",
           "const": "deny-is-indexed-type",
           "markdownDescription": "Denies the is_indexed_type command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the label_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-label-create",
+          "markdownDescription": "Denies the label_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the label_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-label-delete",
+          "markdownDescription": "Denies the label_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the label_file_find command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-label-file-find",
+          "markdownDescription": "Denies the label_file_find command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the label_file_forget command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-label-file-forget",
+          "markdownDescription": "Denies the label_file_forget command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the label_files command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-label-files",
+          "markdownDescription": "Denies the label_files command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the label_order command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-label-order",
+          "markdownDescription": "Denies the label_order command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the label_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-label-update",
+          "markdownDescription": "Denies the label_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the labels_missing command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-labels-missing",
+          "markdownDescription": "Denies the labels_missing command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the labels_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-labels-state",
+          "markdownDescription": "Denies the labels_state command without any pre-configured scope."
         },
         {
           "description": "Denies the list_terminals command without any pre-configured scope.",

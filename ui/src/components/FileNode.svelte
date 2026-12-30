@@ -15,6 +15,10 @@
   import { openWithDefaultApp, revealInFinder, type SearchResult } from '$lib/tauri';
   import { REVEAL } from '$lib/shortcuts';
   import type { TreeNode } from '$lib/types';
+  import { labelsEntry } from '$lib/labelMenus';
+  import { labelWords } from '$lib/labels';
+  import { labels } from '$lib/labels.svelte';
+  import LabelDots from './LabelDots.svelte';
 
   interface Props {
     node: TreeNode;
@@ -59,6 +63,8 @@
   const level = $derived(depth - 1);
   const FileIcon  = $derived(kindIcon(node.file?.file_kind));
   const DirIcon   = $derived(expanded ? FolderOpen : Folder);
+  /** The path, and the names of its labels. */
+  const tip = $derived([node.path, labelWords(labels.of(node.path))].filter(Boolean).join('\n'));
   const isEmpty   = $derived(!node.isDir && (node.file?.size ?? 1) === 0);
 
   // ── Context menu (native, like the tabs'); it ends with the sidebar's Expand All / Collapse
@@ -90,6 +96,7 @@
           'separator',
           { label: 'Copy Path', action: () => onCtxCopy(p) },
           'separator',
+          ...labelsEntry(p),
           { label: 'Rename…', action: () => onCtxRename(p, false) },
           { label: 'Duplicate', action: () => onCtxDuplicate(p) },
           'separator',
@@ -159,7 +166,8 @@
     onpointerdown={press}
     onclick={() => onSelect(node.path)}
     oncontextmenu={openCtx}
-    title={node.path}
+    style:background-image={selected ? null : labels.row(node.path)}
+    title={tip}
     role="treeitem"
     aria-selected={selected}
   >
@@ -171,6 +179,7 @@
     {#if node.matches}
       <span class="match-count tk-badge">{node.matches.length}</span>
     {/if}
+    <LabelDots path={node.path} />
   </button>
 {/if}
 

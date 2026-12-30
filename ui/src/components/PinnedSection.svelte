@@ -17,6 +17,10 @@
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
   import { openWithDefaultApp, revealInFinder, type FileEntry } from '$lib/tauri';
   import { REVEAL } from '$lib/shortcuts';
+  import { labelsEntry } from '$lib/labelMenus';
+  import { labelWords } from '$lib/labels';
+  import { labels } from '$lib/labels.svelte';
+  import LabelDots from './LabelDots.svelte';
   import { childrenOf, pinAt, pinKind, sharedNames, unpin } from '$lib/pins';
   import { addFoldPart, closeUnder, foldEntries, foldersUnder, withAll } from '$lib/sidebarFold';
 
@@ -181,6 +185,7 @@
             'separator',
             { label: 'Copy Path', action: () => onCopyPath(path) },
             'separator',
+            ...labelsEntry(path),
             pinItem,
           ];
     void showContextMenu(withAll(entries), { x: e.clientX, y: e.clientY });
@@ -202,7 +207,8 @@
     class:tk-selected={!isDir && path === selectedPath}
     data-pin={depth === 0 ? path : undefined}
     style:--tk-depth={depth}
-    title={missing ? `${path}: no longer there. Unpin it from its menu.` : path}
+    style:background-image={!isDir && path !== selectedPath ? labels.row(path) : null}
+    title={missing ? `${path}: no longer there. Unpin it from its menu.` : [path, labelWords(labels.of(path))].filter(Boolean).join('\n')}
     aria-expanded={isDir ? isOpen : undefined}
     onpointerdown={(e) => press(e, path, depth === 0 ? 'pin' : isDir ? 'folder' : 'file', isDir)}
     onclick={() => { if (missing) return; if (isDir) toggle(path); else onOpen(path); }}
@@ -212,6 +218,7 @@
     <span class="pin-icon {isDir ? 'dir-icon' : kindClass(f?.file_kind)}"><Icon size={13} /></span>
     <span class="pin-name">{name(path)}</span>
     {#if detail}<span class="tk-side-detail">{detail}</span>{/if}
+    {#if !isDir}<LabelDots {path} />{/if}
   </button>
   {#if isOpen}
     {#each childrenOf(path, paths) as entry (entry.path)}

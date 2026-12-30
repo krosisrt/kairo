@@ -227,9 +227,15 @@ fn read_tail(p: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
+/// What follows `# kairo` and `mark` in a line the app wrote into a text log; in one of Skein, or of
+/// Kairo before 1.14.0, `# skein`.
+fn own_line<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
+    ["# kairo", "# skein"].iter().find_map(|name| line.strip_prefix(name)?.strip_prefix(mark))
+}
+
 /// The text log's first line ([`super::header_line`]): when it started, and `user@host`.
 pub fn parse_header(line: &str) -> (Option<DateTime<Utc>>, Option<String>) {
-    if !line.starts_with("# skein ") {
+    if own_line(line, " ").is_none() {
         return (None, None);
     }
     let fields = || line.split(" · ");
@@ -247,8 +253,7 @@ pub fn parse_header(line: &str) -> (Option<DateTime<Utc>>, Option<String>) {
 
 /// The closing line ([`super::SessionLog::finish`]) in the end of a text log: how and when.
 pub fn parse_end(tail: &str) -> Option<(String, DateTime<Utc>)> {
-    let line = tail.lines().rev().find(|l| l.starts_with("# skein: session ended ("))?;
-    let (how, at) = line.strip_prefix("# skein: session ended (")?.rsplit_once(") at ")?;
+    let (how, at) = tail.lines().rev().find_map(|l| own_line(l, ": session ended ("))?.rsplit_once(") at ")?;
     let at = DateTime::parse_from_rfc3339(at.trim()).ok()?.with_timezone(&Utc);
     Some((how.to_string(), at))
 }
@@ -325,6 +330,9 @@ mod tests {
         assert_eq!(uh.as_deref(), Some("root@192.0.2.10"));
         assert_eq!(parse_header("# skein 0.4.8 · host local · started 2026-12-17T18:10:34.354Z · 80x24").1, None);
         assert_eq!(parse_header("hello"), (None, None));
+        assert_eq!(parse_header(&HEAD.replace("# skein", "# kairo")), parse_header(HEAD), "since 1.14.0");
+        assert!(parse_end("# kairo: session ended (exit 0) at 2026-12-17T18:20:01.500Z\n").is_some_and(|(how, _)| how == "exit 0"));
+        assert_eq!(parse_end("# other: session ended (exit 0) at 2026-12-17T18:20:01.500Z\n"), None);
         let tail = "2026-12-17T18:20:00.000Z $ exit\n# skein: session ended (exit 0) at 2026-12-17T18:20:01.500Z\n";
         let (how, at) = parse_end(tail).unwrap();
         assert_eq!((how.as_str(), at.timestamp_millis()), ("exit 0", 1797531601500));

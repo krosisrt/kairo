@@ -2,7 +2,7 @@
 title: "Logs and highlighting"
 description: "Read a log, follow it while it grows, and give colours to what matters"
 order: 6
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: logs.overview -->
@@ -27,6 +27,8 @@ These help you read:
 
 - <i data-icon="text-wrap"></i> **Enable text wrap** folds long lines, so you see all of them. It is off again when the pane shows another
   file.
+- <i data-icon="arrow-right-to-line"></i> **Tab width** sets how wide a tab is in this file, until you close it.
+  **Settings** › **General** has the width for all files, and the widths to choose from.
 - <i data-icon="panel-right"></i> **Show minimap** draws the whole file as a narrow strip beside the text.
 - <kbd data-key="goToLine">⌃G</kbd> goes to a line by its number.
 - **Value hints** put a small label after a number that is hard to read, such as the local time after a Unix time. They are off at first:
@@ -94,7 +96,8 @@ useful to follow two request numbers through one log. The same key on the same w
 another file in it. They are gone when you show something else there, such as a terminal, and they are not saved. They work in the preview
 of a note too, but not in the drawing of a diagram.
 
-If the key does nothing, look at **On-the-fly highlight** in **Settings** › **Highlighting**.
+If the key does nothing, look at **On-the-fly highlight** in **Settings** › **Highlighting**. **Change Key…** beside it leads to its key in
+**Shortcuts**, where you can choose another: useful if another program on your computer has it.
 
 ---
 
@@ -126,6 +129,18 @@ with that extension.
 Where two rules want the same text, a rule for the extension wins over a global one. Between two rules of the same list, the higher one
 wins.
 
+<!-- topic: logs.rules.where -->
+### Where the rules colour
+
+The rules always colour the text of a file. Above the list you choose two more places:
+
+- **Also in tables**, on at first: CSV files, JSON lists and Excel sheets shown as a table. In an Excel sheet a rule looks at what the cell
+  shows, not at its formula.
+- **Also in rendered Markdown**, off at first: the preview of a note. Diagrams and slides are never coloured.
+
+There is a limit, so that a very large file stays quick: the first 20 matches in a cell of a table, the first 100,000 characters of a row
+shown as a card, and about 20,000 matches in a note.
+
 <!-- topic: logs.rules.off -->
 ### Turn a rule off
 
@@ -142,8 +157,7 @@ At the top of the page you can turn these on and off:
 - **Rainbow CSV**: a colour for each column of a CSV file, on at first.
 - **Indent rainbow**: a colour for each step of the indent, off at first.
 
-Rules colour the text you edit. They do not colour the preview of a note, and they do not reach the terminals, which have rules of their
-own: [10-terminals.md](10-terminals.md#terminals.look).
+The rules on this page do not reach the terminals, which have rules of their own: [10-terminals.md](10-terminals.md#terminals.look).
 
 ---
 

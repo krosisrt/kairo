@@ -2,7 +2,7 @@
 title: "SSH hosts"
 description: "The host list and your ssh config, passwords, jump hosts, tunnels, and finding out why a connection fails"
 order: 11
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: hosts.overview -->
@@ -27,7 +27,14 @@ Right-click a host for more:
 - **Edit…** changes the connection: its address, user, port and so on.
 - **Duplicate…** makes a new host from this one: [Add a host](11-ssh-hosts.md#hosts.add).
 - **Details and Settings…** shows what ssh uses for this host, and what you can set for it in Kairo: its colour and icon, the colours of its
-  terminal, whether its sessions are logged.
+  terminal, whether its sessions are logged. **Reset to Default…** there takes back all of this. The connection and the kept password of
+  the host stay.
+
+**The number beside a host** counts its open tabs: green while connected, amber when a connection dropped or failed, without a colour
+when all its sessions have ended.
+
+**Open sessions,** under the pinned hosts, lists what is open in this window: terminals, files of hosts and databases. Click one to go to its
+tab. (A click on a host in the list opens a new one.) The **×** closes it. The section is there only while something is open.
 
 To connect once to a machine that is not in the list, click **+** at the bottom, then **Quick Connect…**, and type `user@host:port`.
 

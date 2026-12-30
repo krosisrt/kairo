@@ -2,7 +2,7 @@
 title: "Make it yours"
 description: "Colours, fonts and themes, your own shortcuts, and the files that Kairo lists"
 order: 17
-reviewed: 1.12.0 9a6983e2
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: settings.overview -->
@@ -26,6 +26,7 @@ longer, such as a macro.
 | **Appearance** | Light or dark, colours, fonts and themes, for the window and your notes |
 | **Shortcuts** | Every key, and [how to change it](17-make-it-yours.md#settings.shortcuts) |
 | **Files** | Your folders, and which files Kairo lists |
+| **Labels** | Names with a colour that you give to files: [03-the-window.md](03-the-window.md#window.labels) |
 | **Highlighting** | Rules that colour text: [06-logs-and-highlighting.md](06-logs-and-highlighting.md#logs.rules) |
 | **Tools** | The tools for text, and where a selection runs: [09-tools.md](09-tools.md#tools.overview) |
 | **Connections** | Your ssh config and Kairo's own hosts: [11-ssh-hosts.md](11-ssh-hosts.md#hosts.ssh-config) |

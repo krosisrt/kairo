@@ -674,13 +674,26 @@ impl Store {
     /// Today's copy in `dir` (`skein-2026-12-15.db`) unless there is one; the last
     /// [`KEEP_BACKUPS`] are kept. Returns the copy made, if any.
     pub fn backup_daily(&self, dir: &Path, today: &str) -> Result<Option<PathBuf>, String> {
-        let file = dir.join(format!("skein-{today}.db"));
+        let file = Self::backup_file(dir, today);
         if file.exists() {
             return Ok(None);
         }
         self.backup_to(&file)?;
         prune_backups(dir, KEEP_BACKUPS);
         Ok(Some(file))
+    }
+
+    /// [`Self::backup_daily`] of the store at `file`, on a connection of its own that only reads: SQLite's copy rests
+    /// between its steps, a quarter of a second for every 400 KB, and whoever holds the store would wait for it.
+    pub fn backup_daily_of(file: &Path, dir: &Path, today: &str) -> Result<Option<PathBuf>, String> {
+        let db = rusqlite::Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
+        db.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
+        Store { db, path: Some(file.to_path_buf()) }.backup_daily(dir, today)
+    }
+
+    /// Today's copy in `dir`, made or not yet.
+    pub fn backup_file(dir: &Path, today: &str) -> PathBuf {
+        dir.join(format!("skein-{today}.db"))
     }
 
     /// A copy of the store at `file`, through SQLite's backup API (safe while it is in use).
@@ -1161,6 +1174,11 @@ mod tests {
             assert!(s.backup_daily(&dir, &format!("2026-12-{d:02}")).unwrap().is_some());
         }
         assert!(s.backup_daily(&dir, "2026-12-09").unwrap().is_none(), "one a day");
+        // As Kairo makes it: by another connection, while this one is in the middle of a change.
+        s.db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let made = Store::backup_daily_of(&tmp.path().join(FILE), &tmp.path().join("other"), "2026-12-09").unwrap().unwrap();
+        s.db.execute_batch("COMMIT").unwrap();
+        assert_eq!(Store::open(&made).unwrap().0.list().unwrap().len(), 1);
         let kept = list_backups(&dir);
         assert_eq!(kept.len(), KEEP_BACKUPS);
         assert!(kept[0].ends_with("skein-2026-12-03.db"));

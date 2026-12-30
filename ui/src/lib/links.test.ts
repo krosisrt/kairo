@@ -29,6 +29,20 @@ describe('links into another file', () => {
     const doc = '---\ntitle: x\n# no: heading\n---\n# A & B\n\n```sh\n# not one\n```\n## `code` and [a link](x.md) ##\n\nUnder\n-----\n\n## _Same_\n## Same\n## some_name\n';
     const line = (id: string) => headingLine(doc, id);
     expect([line('a--b'), line('code-and-a-link'), line('under'), line('same'), line('same-1'), line('some_name')]).toEqual([5, 10, 12, 15, 16, 17]);
+    // A megabyte of what the patterns are slow at, in one line and in the one above a rule.
+    const slow = `# ${'<'.repeat(500_000)}\n${'[['.repeat(250_000)}\n---\n# ${'a '.repeat(250_000)}\n${' '.repeat(500_000)}\n# After\n`;
+    const began = performance.now();
+    expect(headingLine(slow, 'after')).toBe(6);
+    expect(performance.now() - began).toBeLessThan(1000);
     expect([line('not-one'), line('no-heading'), line('x')]).toEqual([0, 0, 0]);
+  });
+
+  it('find it soon among megabytes of headings made to be slow', () => {
+    const many = (one: string) => `${`${one}\n`.repeat(16_000)}# After ##\n`;
+    for (const one of [`# ${' '.repeat(495)}a a`, `# a${' '.repeat(490)}a`, `# ${'<'.repeat(490)}`, `# ${'['.repeat(490)}`, `# ${'_a'.repeat(245)}`]) {
+      const began = performance.now();
+      expect(headingLine(many(one), 'after')).toBe(16_001);
+      expect(performance.now() - began).toBeLessThan(2000);
+    }
   });
 });

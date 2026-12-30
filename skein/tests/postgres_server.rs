@@ -11,6 +11,7 @@ use skein::askpass::{Kind, Request, Server};
 use skein::db::browse::{Ask, Kind as Holds, NameKind, Start};
 use skein::db::postgres::{Encryption, PgParams, Postgres, Route, Tls};
 use skein::db::export::{Format, What};
+use skein::db::shape::{ColumnFilter, Shape, Sort, Values};
 use skein::db::{Database, DbError, Refused, Rows, Way};
 use skein::tunnels::{Login, Master};
 use std::path::{Path, PathBuf};
@@ -243,6 +244,7 @@ async fn browsing(server: &str) {
 
     structure(&c, server).await;
     pages(&c, server).await;
+    shaped(server).await;
     backslashes(server).await;
     completing(c, server).await;
 }
@@ -356,6 +358,66 @@ async fn pages(c: &Postgres, server: &str) {
     assert!(refused(c.page(&bad(r#"nextval('sales."Order Lines_id_seq"') > 0"#), 500).await).writes, "{server}");
     // A key of another shape than the table's.
     assert!(c.page(&Ask { start: Start::After(vec!["1".into()]), ..of("Order Lines") }, 5).await.is_err());
+}
+
+/// OCU-131: every kind of column that can be asked about, sorted and filtered by the server.
+async fn shaped(server: &str) {
+    let c = made(
+        server,
+        "shaped",
+        r#"create type mood as enum ('low', 'high');
+           create table t (id int primary key, word varchar(20), n numeric, at timestamptz, yes boolean, how mood, doc json, many int[]);
+           insert into t values
+             (1, 'Beta', 2, '2026-01-05 10:00+00', true, 'high', '{"a": 1}', '{1,2}'),
+             (2, null, 10, '2026-01-06 00:00+00', false, 'low', null, null),
+             (3, 'C:\it''s', null, null, null, null, '[]', '{}'),
+             (4, 'beta', 2, '2026-01-04 23:59+00', true, 'low', '{"a": 1}', '{1}');"#,
+    )
+    .await;
+    c.read("set timezone = 'UTC'", &[], 1).await.unwrap();
+    let names = ["id", "word", "n", "at", "yes", "how", "doc", "many"].map(String::from).to_vec();
+    let ids = async |sort: Option<(usize, bool)>, filters: Vec<ColumnFilter>| {
+        let shape = Shape { columns: names.clone(), sort: sort.map(|(column, down)| Sort { column, down }), filters, count: None };
+        let (mut start, mut all) = (Start::First, String::new());
+        loop {
+            let ask = Ask { schema: "public".into(), name: "t".into(), start, shape: shape.clone(), ..Ask::default() };
+            let p = c.page(&ask, 3).await.unwrap_or_else(|e| panic!("{server}: {shape:?}: {e}"));
+            all.extend(p.rows.rows.iter().map(|r| r[0].clone().unwrap()));
+            let Some(next) = p.next else { break };
+            start = next;
+        }
+        // The same as a query's rows.
+        let db = Database::Postgres(Box::new(Postgres::connect(&PgParams { database: "shaped".into(), ..params(server, 5432, "postgres", Tls::Prefer) }, Route::Direct, Some("skein-test"), None).await.unwrap()));
+        db.read("set timezone = 'UTC'", &[], 1).await.unwrap();
+        let r = db.read(&db.shaped("select * from t where id <> $1 order by id;".trim_end_matches(';'), &shape, 100).unwrap(), &some(&["99"]), 100).await.unwrap_or_else(|e| panic!("{server}: {shape:?}: {e}"));
+        assert_eq!(r.rows.len(), all.len(), "{server}: {shape:?}");
+        // A column's values as a query's, the most first, and that there are others.
+        let count = Shape { count: Some(1), ..shape };
+        let r = db.read(&db.shaped("select * from t where id <> $1", &count, 1).unwrap(), &some(&["99"]), 1).await.unwrap_or_else(|e| panic!("{server}: {count:?}: {e}"));
+        assert_eq!((r.rows.len() == 1, r.more), (!all.is_empty(), all.len() > 1), "{server}: {count:?}: {r:?}");
+        all
+    };
+    assert_eq!((ids(Some((2, false)), vec![]).await, ids(Some((2, true)), vec![]).await), ("1423".into(), "2143".into()), "{server}");
+    assert_eq!((ids(Some((5, false)), vec![]).await, ids(Some((3, true)), vec![]).await), ("2413".into(), "2143".into()), "{server}: an enum in its own order");
+    let f = |column, kind, from: &str, to: &str| ColumnFilter { column, kind, from: Some(from.into()), to: Some(to.into()), ..Default::default() };
+    assert_eq!(ids(None, vec![f(2, Values::Number, "2", "9.5")]).await, "14", "{server}");
+    assert_eq!(ids(None, vec![f(0, Values::Number, "1.5", "3")]).await, "23", "{server}: between two whole numbers");
+    assert_eq!(ids(None, vec![f(3, Values::Date, "2026-01-05", "2026-01-05")]).await, "1", "{server}: a day to its end");
+    let has = |column, v: &str| ColumnFilter { column, has: Some(v.into()), ..Default::default() };
+    assert_eq!((ids(None, vec![has(1, "BET")]).await, ids(None, vec![has(1, r"\it's")]).await, ids(None, vec![has(6, "\"a\"")]).await), ("14".into(), "3".into(), "14".into()), "{server}");
+    let only = |column, v: &[Option<&str>]| ColumnFilter { column, only: Some(v.iter().map(|v| v.map(String::from)).collect()), ..Default::default() };
+    assert_eq!((ids(None, vec![only(4, &[Some("true")])]).await, ids(None, vec![only(4, &[Some("false"), None])]).await), ("14".into(), "23".into()), "{server}");
+    assert_eq!((ids(None, vec![only(7, &[Some("{1,2}")])]).await, ids(None, vec![only(6, &[Some("[]")]), has(1, "it")]).await), ("1".into(), "3".into()), "{server}");
+    assert_eq!(ids(None, vec![ColumnFilter { column: 1, not: vec![Some("beta".into())], ..Default::default() }]).await, "123", "{server}");
+    // What each column holds, JSON too, which knows no equal.
+    for (count, first, n) in [(1, None, 4), (4, Some("true"), 3), (6, Some("{\"a\": 1}"), 3)] {
+        let ask = Ask { schema: "public".into(), name: "t".into(), shape: Shape { columns: names.clone(), count: Some(count), ..Default::default() }, ..Ask::default() };
+        let r = c.page(&ask, 200).await.unwrap().rows.rows;
+        assert_eq!(r.len(), n, "{server}: {r:?}");
+        if first.is_some() {
+            assert_eq!((r[0][0].as_deref(), r[0][1].as_deref()), (first, Some("2")), "{server}");
+        }
+    }
 }
 
 async fn completing(c: Postgres, server: &str) {
@@ -636,7 +698,7 @@ async fn exporting(server: &str) {
     let to = dir.path().join("out");
     let db = Database::Postgres(Box::new(made(server, "exports", SHOP).await));
     let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let query = |sql: &str, values: &[&str]| What::Query { sql: sql.into(), values: some(values) };
+    let query = |sql: &str, values: &[&str]| What::Query { sql: sql.into(), values: some(values), shape: Default::default() };
     let one = "select $1::int as n, 'a,b' as t, null as x, true as b, '{\"k\": [1]}'::jsonb as j, 'NaN'::float8 as f, 1.10 as n, '' as e";
     assert_eq!(db.export(&query(one, &["7"]), Format::Csv, &to, count.clone()).await, Ok(1));
     assert_eq!(std::fs::read_to_string(&to).unwrap(), "n,t,x,b,j,f,n,e\n7,\"a,b\",,t,\"{\"\"k\"\": [1]}\",NaN,1.10,\"\"\n", "{server}");
@@ -663,7 +725,7 @@ async fn exporting(server: &str) {
     let (db, to2) = (Arc::new(db), to.clone());
     let run = {
         let db = db.clone();
-        tokio::spawn(async move { db.export(&What::Query { sql: "select g, pg_sleep(0.001) from generate_series(1, 1000000) g".into(), values: vec![] }, Format::Csv, &to2, count).await })
+        tokio::spawn(async move { db.export(&What::Query { sql: "select g, pg_sleep(0.001) from generate_series(1, 1000000) g".into(), values: vec![], shape: Default::default() }, Format::Csv, &to2, count).await })
     };
     tokio::time::sleep(Duration::from_millis(700)).await;
     db.stop().await.unwrap();

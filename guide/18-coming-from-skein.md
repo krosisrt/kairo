@@ -2,7 +2,7 @@
 title: "Coming from Skein"
 description: "Bring over your hosts, macros and passwords, and find what has another place or key"
 order: 18
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: skein.overview -->

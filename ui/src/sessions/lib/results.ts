@@ -5,6 +5,7 @@
  * stays under its first words, and finds its query again when that comes back (Undo, a paste).
  */
 import { changedText, oneLine, rowsText, took, type DbError, type Rows } from './databases';
+import type { Shaped } from './shape';
 import type { Span } from './sqlText';
 
 /** Results kept in a tab: the oldest closes for the next one. */
@@ -54,6 +55,9 @@ export interface Kept {
   /** Which run of the tab this was. */
   turn: number;
   run: Outcome;
+  /** Sorted and filtered by its columns; and why another way was refused. Gone when the query runs again. */
+  shaped?: Shaped;
+  refused?: string;
 }
 
 /** An edit, as CodeMirror's ChangeDesc tells it. */

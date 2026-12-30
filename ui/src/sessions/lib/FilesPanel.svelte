@@ -37,8 +37,8 @@
     /** In a pane tab of its own (SKEIN-41: a Files tab): no terminal beside it, so no Follow,
      *  no cd Here, no shell setup; the tab's own × closes it. */
     inTab?: boolean;
-    /** Shown now: a Files tab hidden under another tab of its pane keeps its place, so a drop
-     *  there must not reach it. */
+    /** Shown now: a Files tab hidden under another tab of its pane, or the panel while no pane shows a
+     *  terminal, keeps its place, so a drop there must not reach it, and it logs in nowhere. */
     showing?: boolean;
   } = $props();
 
@@ -217,7 +217,7 @@
   // restored at start all asked for their logins at once).
   $effect(() => {
     const h = host;
-    if (h && h !== untrack(() => shown) && (!inTab || showing)) void openHost(h);
+    if (h && h !== untrack(() => shown) && showing) void openHost(h);
     if (!h) shown = null;
   });
 

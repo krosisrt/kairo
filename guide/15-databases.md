@@ -2,7 +2,7 @@
 title: "Databases"
 description: "Look into SQLite files and PostgreSQL servers, see how tables point to each other, run and save queries, change data safely"
 order: 15
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: databases.overview -->
@@ -52,8 +52,7 @@ host. Under the field you see what Kairo did not use, such as `currentSchema`. I
 > Without an ssh host, **Off** sends your password, your queries and the rows so that anyone on the network can read them. **When offered**
 > does the same if the server has no encryption, and does not check who answers.
 
-With **Required**, if your system does not trust the certificate, Kairo shows its fingerprint and asks you. **Test** tries what you typed,
-and keeps nothing.
+With **Required**, if your system does not trust the certificate, Kairo shows its fingerprint and asks. **Test** only tries what you typed.
 
 ---
 
@@ -76,9 +75,12 @@ To see only some rows, type a condition in the filter, as after `where` in SQL, 
 status = 'waiting' and total > 100
 ```
 
-Rows come in the order of the primary key. **Lowest first** turns the order around. A SQLite table usually comes in the order of its row
-numbers. A PostgreSQL table without a key has no fixed order, so the next page can repeat or miss a row.
-You cannot edit rows in the grid. To change data, write SQL.
+Rows come in the order of the primary key; **Lowest first** turns it around. A PostgreSQL table without a key has no fixed order, so the
+next page can repeat or miss a row. You cannot edit rows in the grid. To change data, write SQL.
+
+**Sort and filter by a column,** in a table or in the result of a `select`: click its name to sort. A second click turns the order around, a
+third one ends it. <i data-icon="funnel"></i> **Filter this column** takes a text, a range or values to tick; then click **Apply**. Each
+time the database runs the query again, reading only, over all its rows, not just those you see.
 
 <!-- topic: databases.record -->
 ### See one row by itself
@@ -93,13 +95,11 @@ table beside an `FK` to see the row it points to. Drag the edge to change the wi
 <!-- topic: databases.relations -->
 ## See how tables point to each other
 
-**Relations** draws the foreign keys of the database: a box for each table, and a line from each foreign key to the column it points
-to.
+**Relations** draws the foreign keys of the database: a box for each table, and a line from each foreign key to its column there.
 
 - **Around** a table shows that table, the tables it points to and those that point to it. Click another table, in the drawing or in the
   list, to see what is around that one.
-- **Schema** shows every table that has a relation. A line above the drawing says how many tables have none. In a large schema you see the
-  60 tables with the most relations.
+- **Schema** shows every table that has a relation, at most the 60 with the most. A line above says how many tables have none.
 - **Keys only** shows the columns of the keys: `PK` is the primary key, `FK` a foreign key. **All columns** shows the others too.
 - A key that points to its own table is a loop at the box, with the names of its columns.
 
@@ -136,8 +136,7 @@ With several queries in the editor, each result has a tab above the rows, named 
 result stays until its query runs again or you close it. A database tab holds 10 results at most, fewer if they are very large. Then the
 oldest closes for the next one, but not the one you are looking at.
 
-- If you edit a query, its result says **older text**.
-- If you delete a query, its result stays under the first words of the query.
+- If you edit a query, its result says **older text**. If you delete one, its result stays under the first words of the query.
 - You see the first 10,000 rows, and 64 MB of text at most. A single value is cut at 256 KB. A line above the rows says so.
 - Select cells with the mouse or the arrow keys, and copy them with <kbd data-key="copy">⌘C</kbd>. They paste into a spreadsheet as columns.
 
@@ -156,8 +155,9 @@ Or save the query: its file has the text as you wrote it, also a secret in it. K
 > Kairo knows a secret by the words beside it, such as `password` or `api_key`, and by its form. It cannot know a short one with nothing
 > beside it.
 
-If the connection is lost, the rows stay on the screen. **Reconnect**, for a SQLite file **Open Again**, connects again. No statement is run
-again by itself. If the connection went while a change was being saved, the change may be done or not: look before you run it again.
+If the connection is lost, the rows stay. <i data-icon="plug-zap"></i> **Reconnect** beside the name, or in the tab's menu, connects again,
+also when a query hangs. For a SQLite file it is **Open Again**. It asks first if a change or an export would be lost. No statement runs
+again by itself. A change that was being saved may be done or not: look before you repeat it.
 
 ---
 
@@ -289,8 +289,8 @@ stays until you click **Clear History…**. A file you opened by itself always h
 
 <i data-icon="download"></i> **Export…** writes the rows to a CSV or JSON file.
 
-- **From a query,** Kairo runs it again, reading only, and writes all its rows, not just the 10,000 you see.
-- **From a table,** it writes all the rows that pass the filter.
+- **From a query,** Kairo runs it again, reading only, and writes all its rows, not just the 10,000 you see, sorted and filtered as shown.
+- **From a table,** it writes all the rows that pass the filters.
 - **From Relations,** it writes [the drawing](15-databases.md#databases.relations).
 
 In CSV, no value is an empty field and an empty text is `""`. With a single column, both are `""`. If you stop the export, no file is

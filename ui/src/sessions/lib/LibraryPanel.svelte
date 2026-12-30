@@ -260,10 +260,12 @@
     {/if}
   </div>
 
-  <p class="foot">
-    {#if database === null}Click runs a macro, types an alias · {altKey}click only puts it at the prompt
-    {:else}Click puts a query in the editor, or runs it where <Icon name="play" size={9} /> stands · read-only{/if}
-  </p>
+  <!-- One row: the whole of it is in its tooltip. -->
+  {#if database === null}
+    <p class="foot" title="A click runs a macro and types an alias. {altKey}click only types it, without Enter.">Click runs it · {altKey}click only types it</p>
+  {:else}
+    <p class="foot" title="A click puts a query in the editor. With the mark of a run it also runs, reading only.">Click puts it in the editor · <Icon name="play" size={9} /> also runs it</p>
+  {/if}
 </aside>
 
 <style>
@@ -493,5 +495,8 @@
     border-top: 1px solid var(--border-divider);
     color: var(--text-tertiary);
     font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

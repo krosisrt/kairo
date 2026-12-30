@@ -32,6 +32,8 @@ export interface SessionsUi {
   connect(alias: string, side: Side | null): void;
   /** Typed text (`user@host:port`, `ftp://…`). */
   connectTarget(text: string, side: Side | null): void;
+  /** The hosts and databases to open, for the + beside the tabs. */
+  openEntries(): Promise<MenuEntry[]>;
   /** Connect with Debug…, for a host. */
   debug(alias: string): void;
   /** What depends on what is open: macros, tunnels, saved queries, for the search field. */

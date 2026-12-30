@@ -11,6 +11,10 @@
   import { showContextMenu } from '$lib/contextMenu';
   import { openWithDefaultApp, recentFiles, revealInFinder, type FileEntry, type RecentFile } from '$lib/tauri';
   import { REVEAL } from '$lib/shortcuts';
+  import { labelsEntry } from '$lib/labelMenus';
+  import { labelWords } from '$lib/labels';
+  import { labels } from '$lib/labels.svelte';
+  import LabelDots from './LabelDots.svelte';
   import { layout } from '$lib/layout.svelte';
   import { canPreviewFile } from '$lib/previewFile';
   import { pinAt, unpin } from '$lib/pins';
@@ -112,6 +116,7 @@
       'separator',
       { label: 'Copy Path', action: () => onCopyPath(path) },
       'separator',
+      ...labelsEntry(path),
       pins.includes(path)
         ? { label: 'Unpin', action: () => onPins(unpin(pins, path)) }
         : { label: 'Pin', action: () => onPins(pinAt(pins, path)) },
@@ -137,7 +142,8 @@
       <button
         class="tk-side-row recent-row"
         class:tk-selected={f.path === selectedPath}
-        title={`${f.path}\nCreated ${new Date(f.created).toLocaleString()}`}
+        style:background-image={f.path === selectedPath ? null : labels.row(f.path)}
+        title={[f.path, `Created ${new Date(f.created).toLocaleString()}`, labelWords(labels.of(f.path))].filter(Boolean).join('\n')}
         onpointerdown={(e) => press(e, f.path)}
         onclick={() => onOpen(f.path)}
         oncontextmenu={(e) => menu(e, f.path)}
@@ -145,6 +151,7 @@
         <span class="recent-icon {kindClass(f.file_kind)}"><Icon size={13} /></span>
         <span class="recent-name">{name(f.path)}</span>
         <span class="tk-side-detail recent-folder">{folderName(f.path)}</span>
+        <LabelDots path={f.path} />
         <span class="tk-side-detail recent-age">{ageOf(f.created, now)}</span>
       </button>
     {/each}
@@ -178,5 +185,5 @@
     white-space: nowrap;
   }
   .recent-folder { flex: 1 1000 0; }
-  .recent-row .recent-age { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .recent-row .recent-age { flex: none; font-variant-numeric: tabular-nums; }
 </style>

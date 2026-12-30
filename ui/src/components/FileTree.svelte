@@ -16,6 +16,9 @@
     resultMap: Map<string, SearchResult[]>;
     /** True whenever a search query is active — independent of how many hits it got. */
     searchActive: boolean;
+    /** What the files are narrowed to (the labels chosen), empty for all: only folders with a file left are
+     *  listed then, and open. They fold as they were when it ends. */
+    narrowed?: string;
     /** Drawn over the folders and scrolled with them: the Recent section. */
     top?: Snippet;
     /** The Pinned section, first of all. It scrolls too, but comes back to the top of the view
@@ -58,6 +61,7 @@
     allFiles,
     resultMap,
     searchActive,
+    narrowed = '',
     top,
     pins,
     selectedPath,
@@ -140,7 +144,7 @@
       }
     }
     for (const r of roots) sortChildren(r);
-    return roots;
+    return narrowed ? roots.filter((r) => r.children.length) : roots;
   }
 
   function sortChildren(node: TreeNode) {
@@ -196,6 +200,21 @@
       // untrack: read current `expanded` without making it a dependency
       expanded = new Set([...untrack(() => expanded), ...newPaths]);
     }
+  });
+
+  // Narrowed to labels: every folder left is open, so that the files are seen at once.
+  let foldedAs: Set<string> | null = null;
+  $effect(() => {
+    const on = narrowed !== '';
+    untrack(() => {
+      if (on) {
+        foldedAs ??= expanded;
+        expanded = new Set([...foldedAs, ...trees.flatMap((r) => dirsOf(r))]);
+      } else if (foldedAs) {
+        expanded = foldedAs;
+        foldedAs = null;
+      }
+    });
   });
 
   // Reveal in Sidebar: open every folder down to the file, then scroll to it.

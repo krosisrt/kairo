@@ -17,7 +17,11 @@
   import { setShortcuts } from '$lib/tauri';
   import { sameKeys, type KeyOwner } from '$sessions/appKeys';
 
-  let { onsaved }: { onsaved: () => void } = $props();
+  let { onsaved, show = null }: {
+    onsaved: () => void;
+    /** The one item to show, asked for from another page. */
+    show?: string | null;
+  } = $props();
 
   const text = editorKeys([...TEXT_KEYS, ...foldingKeymap], OS);
   const byId = new Map(SHORTCUTS.map((s) => [s.id, s]));
@@ -36,7 +40,8 @@
     ['Esc', 'Close find'],
   ];
 
-  let search = $state('');
+  // svelte-ignore state_referenced_locally
+  let search = $state(show ? wordsOf(show) : '');
   /** Waiting for a press: the item, and which of its keys. */
   let recording = $state<{ id: string; field: Field } | null>(null);
   /** What a row says: a refusal, or a question with the map it would save. */

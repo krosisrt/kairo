@@ -13,6 +13,7 @@ mod browse;
 
 use super::export::{Cell, Format, Out, What};
 use super::held::{identity, is_own, Held, Identity};
+use super::shape::Dialect;
 use super::{first_word_flat as first_word, of_transactions, off, place, About, Checked, Column, DbError, Protection, Refused, Rows, Way, Written, MAX_VALUE};
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
@@ -346,7 +347,7 @@ impl Sqlite {
             inner.free()?;
             inner.stopping.store(false, Ordering::SeqCst);
             let (sql, values) = match &what {
-                What::Query { sql, values } => (sql.clone(), values.clone()),
+                What::Query { sql, values, shape } => (shape.around(sql, Dialect::Sqlite, None)?, values.clone()),
                 What::Table(ask) => (browse::all_rows(&c, ask)?, vec![]),
             };
             send_all(&inner, &c, &sql, &values, Out::new(format, &to, count)?).map_err(|e| what.error(e))

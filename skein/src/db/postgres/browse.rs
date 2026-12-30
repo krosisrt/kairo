@@ -7,6 +7,7 @@
 
 use super::{DbError, Postgres};
 use crate::db::browse::{begins, full, in_filter, most_related, page_sql, Ask, Index, KeyLink, Keys, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_OBJECTS};
+use crate::db::shape::Dialect;
 use futures_util::future::{try_join, try_join3};
 use std::collections::HashMap;
 use std::future::Future;
@@ -307,7 +308,7 @@ impl Postgres {
 
     /// The statement for all of a table's rows, filtered and ordered as its pages are.
     pub(super) async fn all_rows(&self, ask: &Ask) -> Result<String, DbError> {
-        Ok(page_sql(ask, "*", &self.key(&ask.schema, &ask.name).await?, None, None))
+        page_sql(ask, Dialect::Postgres, "*", &self.key(&ask.schema, &ask.name).await?, None, None)
     }
 
     /// A page of a table's rows, reading only, as any statement of the tab: Stop stops it.
@@ -320,7 +321,7 @@ impl Postgres {
             Start::After(v) => v.iter().enumerate().map(|(i, v)| (format!("${}", i + 1), Some(v.clone()))).unzip(),
             _ => Default::default(),
         };
-        let sql = page_sql(ask, "*", &key, (!places.is_empty()).then_some(&places[..]), Some(size));
+        let sql = page_sql(ask, Dialect::Postgres, "*", &key, (!places.is_empty()).then_some(&places[..]), Some(size))?;
         let rows = self.read(&sql, &values, size).await.map_err(|e| match e {
             DbError::Statement(mut r) => {
                 r.place = in_filter(&ask.filter, r.place);
@@ -332,7 +333,7 @@ impl Postgres {
         let next = last.map(|last| {
             let values: Option<Vec<String>> = key.iter().map(|k| rows.columns.iter().position(|c| &c.name == k).and_then(|i| last[i].clone())).collect();
             match values {
-                Some(v) if !v.is_empty() => Start::After(v),
+                Some(v) if !v.is_empty() && ask.shape.sort.is_none() => Start::After(v),
                 _ => Start::Skip(rows.rows.len() as u64 + if let Start::Skip(n) = ask.start { n } else { 0 }),
             }
         });

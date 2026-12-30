@@ -1,4 +1,5 @@
 import type { LiveSession, TabSession } from '$sessions/tabInfo';
+import type { FileLabels, LabelsState, Tint } from './labels';
 import type { KeyMap } from './customKeys.svelte';
 import type { SheetData } from './table/sheet';
 import type { IndexUsage, UsageRow } from './indexUsage';
@@ -738,6 +739,23 @@ export const copyFile = (srcPath: string, dstPath: string): Promise<void> =>
 
 export const deleteFsItem = (path: string): Promise<void> =>
   invoke('delete_fs_item', { path });
+
+// ---------------------------------------------------------------------------
+// Labels (lib/labels.svelte.ts holds a window's copy; `labels_changed` tells every window)
+// ---------------------------------------------------------------------------
+
+export const labelsState = (): Promise<LabelsState> => invoke('labels_state');
+/** Returns the new label's id. */
+export const labelCreate = (name: string, colour: string, tint: Tint): Promise<number> => invoke('label_create', { name, colour, tint });
+export const labelUpdate = (id: number, change: { name?: string; colour?: string; tint?: Tint }): Promise<void> => invoke('label_update', { id, ...change });
+export const labelOrder = (ids: number[]): Promise<void> => invoke('label_order', { ids });
+export const labelDelete = (id: number): Promise<void> => invoke('label_delete', { id });
+export const labelFiles = (paths: string[], label: number, on: boolean): Promise<void> => invoke('label_files', { paths, label, on });
+/** The labelled files that are not at their place now. */
+export const labelsMissing = (): Promise<FileLabels[]> => invoke('labels_missing');
+/** Asks where such a file is now; false: nothing was picked. */
+export const labelFileFind = (path: string): Promise<boolean> => invoke('label_file_find', { path });
+export const labelFileForget = (path: string): Promise<void> => invoke('label_file_forget', { path });
 
 export const createNewFile = (path: string): Promise<void> =>
   invoke('create_new_file', { path });

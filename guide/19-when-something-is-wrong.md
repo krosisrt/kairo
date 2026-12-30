@@ -2,7 +2,7 @@
 title: "When something is wrong"
 description: "A file that is not found, a document you cannot change, a host that does not answer, and a copy of your data"
 order: 19
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: help.overview -->
@@ -110,6 +110,7 @@ Most of what Kairo keeps itself is in one folder: `~/Library/Application Support
 a copy, quit Kairo first, then copy the folder. [Where Kairo keeps things](01-concepts.md#concepts.data) says what is in it.
 
 - **`index.db` is often the largest file.** You can leave it out, but the list of your folders is in it: you then add them again.
+- **Your labels are in the copy.** They are in `labels.db`.
 - **Your tabs and the look of your notes are not in the copy:** the theme, the fonts, the highlight rules for files and other choices in
   **Settings**. The look of the terminals is in it. **Export…** in **Settings** › **Appearance** › **Themes** saves a theme.
 - **Passwords are not in the copy.** They are in the keychain.
@@ -131,7 +132,8 @@ This is for two computers with the same system.
 5. Copy your documents too, to the same paths, and `~/.ssh` if you want your ssh config and keys there.
 6. Start Kairo. Import the theme, and type the passwords when you are asked.
 
-If your documents have other paths there, add the folders again. To take only the hosts, use **Move to another computer** in **Settings** ›
+If your documents have other paths there, add the folders again. **Settings** › **Labels** then lists the files whose labels have lost their
+place. To take only the hosts, use **Move to another computer** in **Settings** ›
 **Connections** instead. This also works between a Mac and Linux.
 
 <!-- topic: help.settings-file -->

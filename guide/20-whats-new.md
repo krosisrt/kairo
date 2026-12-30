@@ -2,11 +2,72 @@
 title: "What’s new"
 description: "What changed in each version of Kairo"
 order: 20
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: whats-new.latest -->
 # What’s new
+
+---
+
+<!-- topic: whats-new.1-14-0 -->
+## 1.14.0
+
+### Labels
+
+- **Give your notes and files labels,** each with a name and a colour. Right-click a file or its tab and point at **Labels**. The file gets a
+  dot in the lists, and its tab and page take the label's colour.
+- **Click a label** in **Files** to see only its files, or type `label:` and its name in a search.
+- **Settings** › **Labels** has them all, and lets you choose how much colour you see. The labels are kept by Kairo: your files are not
+  changed. [03-the-window.md](03-the-window.md#window.labels) says more.
+
+### New
+
+- **Your highlight rules colour tables too:** CSV files, JSON lists and Excel sheets. In **Settings** › **Highlighting** you can turn that off,
+  and turn it on for rendered Markdown. [06-logs-and-highlighting.md](06-logs-and-highlighting.md#logs.rules.where) says more.
+- **Open sessions** at the top of the host list shows what is open in this window. Click one to go to its tab.
+- **The number beside a host is green** while it is connected, and amber when a connection dropped.
+- **A + after the last tab** opens a document, a terminal, a host or a database in that pane.
+- **Run In** in the right-click menu of a text has your hosts in their folders, not in one long list. Where two have the same title, the name of
+  the host is beside it.
+- **Tab width** in the toolbar over a document: 2, 4, 6 or 8 spaces for this file. **Settings** › **General** has the list, where you can
+  put other widths.
+- **Auto-save every** 1 to 30 minutes, in **Settings** › **General**. It is off at first, and works with or without **Auto-save on focus loss**.
+- **Cursor shape** and **Blinking cursor** for terminals, in **Settings** › **Terminal** › **Display**: a block, a bar or an underline.
+- **Change Key…** beside **On-the-fly highlight** in **Settings** › **Highlighting** leads to its shortcut, to give it another key.
+- **Reconnect a database** with <i data-icon="plug-zap"></i> **Reconnect** beside its name, or from the tab's menu. It works also
+  when the old connection does not answer any more. [15-databases.md](15-databases.md#databases.kept) says more.
+- **Sort and filter database rows by a column,** in a table and in the result of a query, as in a CSV file. The database does it, so it
+  covers all rows. [15-databases.md](15-databases.md#databases.tables) says more.
+- **Reset to Default…** in a host's or a database's details takes back everything you set for it. Its connection and its password stay.
+- **The month in letters** in the names of new documents: `{MMM}` gives `JAN`, `FEB` or `MAR`. Choose it in **Settings** › **General** ›
+  **Name template**.
+- **Text in dark mode is a softer white** in documents and terminals, the same as in the rest of the window. Other colour schemes stay as
+  they are.
+- **A shell on a host has a server as its icon,** in the tab and in the search at the top. A shell on your own machine keeps the prompt.
+
+### Fixed
+
+- **A new document opened beside one with Windows line endings** could show the other document's text and not take what you typed.
+  The same could happen when you went from such a document to another tab.
+- **A new document has the cursor in it,** so you can start to write at once.
+- **Auto-save on focus loss** also saves when you click another tab. The dot of a file that is not saved used to stay until you closed it.
+- **The panels on the right go with their tabs:** the host's files are hidden while no pane shows a terminal, and the Library while none
+  shows a terminal or a database. They come back as they were.
+- **Windows line endings stay** when you edit a document that has them on every line. One typed letter used to change them all.
+- **Undo still works** in a document after you went to another tab and came back.
+- **Record** over a database is off while there is no row to show, for example after a query that failed.
+- **reset** beside a setting in a host's details is one word again, not a column of letters.
+- **Files with very long lines** open at once and stay quick, also with **Enable text wrap**: JSON written on one line, minified
+  scripts, logs with a line of several MB. Before, the window could stand still for minutes while the highlight rules coloured the whole line.
+- **With many tabs open,** going to the next one takes about half the time.
+- **A tunnel that you stop or delete** while it connects does not go on running.
+- **A secret that you paste** at a hidden question while you record a macro stays out of it, also when a program prints it later.
+- **A macro does not type a secret** when the keychain takes more than 30 seconds to answer. Before, the secret could end up in the shell
+  when the question for it was gone.
+- **If Kairo cannot keep "Don't ask again" for a host,** it says so.
+- **The certificate of an FTP server** is not kept if its host was changed to another address while Kairo asked about it.
+- **Skein's import** says which FTP and database passwords it left out.
 
 ---
 

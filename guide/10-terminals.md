@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Open a terminal, copy, paste and search in it, type in several at once, and set its colours"
 order: 10
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: terminals.overview -->
@@ -180,6 +180,7 @@ alias, are Kairo's.
   dimly.
 - **Palette:** the 16 colours that programs use, and where the other 240 come from.
 - **Display:** on a Mac, how far the desktop shows through. On both systems, how much a terminal fades while another pane has the keyboard.
+  Here you also choose the **Cursor shape**, a block, a bar or an underline, and if it blinks.
 - **Themes:** gives the terminals the colours and the code font of a theme.
 
 **Import…** under **Colours** reads schemes of iTerm2, Windows Terminal, Ghostty and base16.

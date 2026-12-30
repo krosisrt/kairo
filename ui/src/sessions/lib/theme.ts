@@ -42,6 +42,8 @@ export interface TerminalSetting {
   opacity?: number;
   /** How far a split pane without the focus fades, 0 (off) to 0.9 (TK5). */
   dim_inactive?: number;
+  cursor_shape?: string;
+  cursor_blink?: boolean;
   overrides?: Partial<Record<SlotName, Overrides>>;
 }
 
@@ -52,6 +54,24 @@ export const SKEIN_DIM_INACTIVE = 0.3;
 export function dimInactive(value: unknown): number {
   const d = isObject(value) ? Number((value as TerminalSetting).dim_inactive) : NaN;
   return Number.isFinite(d) && d >= 0 && d <= 0.9 ? d : SKEIN_DIM_INACTIVE;
+}
+
+export type CursorShape = 'block' | 'bar' | 'underline';
+export interface TerminalCursor {
+  shape: CursorShape;
+  blink: boolean;
+}
+
+/** The cursor of a `terminal` setting (OCU-134); missing or wrong: a blinking block (the Rust side's default too). */
+export function terminalCursor(value: unknown): TerminalCursor {
+  const t = isObject(value) ? (value as TerminalSetting) : {};
+  const shape = t.cursor_shape === 'bar' || t.cursor_shape === 'underline' ? t.cursor_shape : 'block';
+  return { shape, blink: t.cursor_blink !== false };
+}
+
+/** The keys to write for a cursor: only what is not Kairo's own. */
+export function cursorSetting(c: TerminalCursor): Pick<TerminalSetting, 'cursor_shape' | 'cursor_blink'> {
+  return { ...(c.shape !== 'block' ? { cursor_shape: c.shape } : {}), ...(c.blink ? {} : { cursor_blink: false }) };
 }
 
 /**

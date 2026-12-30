@@ -15,11 +15,13 @@ pub mod browse;
 pub mod export;
 pub mod held;
 pub mod secrets;
+pub mod shape;
 pub mod postgres;
 pub mod sqlite;
 
 use browse::{Ask, Keys, Names, Objects, Page, Relations, Schema, Structure};
 use serde::Serialize;
+use shape::{Dialect, Shape};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -213,6 +215,14 @@ impl Database {
             Database::Postgres(p) => p.read(sql, values, limit).await,
             Database::Sqlite(s) => s.read(sql, values, limit).await,
         }
+    }
+
+    /// The statement that gives a query's rows in this shape, for a read of at most `limit` rows.
+    pub fn shaped(&self, sql: &str, shape: &Shape, limit: usize) -> Result<String, DbError> {
+        shape.around(sql, match self {
+            Database::Postgres(_) => Dialect::Postgres,
+            Database::Sqlite(_) => Dialect::Sqlite,
+        }, Some(limit))
     }
 
     /// Stops the statement that is running, if one is.

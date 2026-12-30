@@ -3,11 +3,16 @@
  * Both the main window and the settings window import from here.
  */
 import { cleanPins } from './pins';
+import { labelShowFrom, type LabelShow } from './labels';
+import { TAB_PRESETS, tabPresetsFrom } from './tabWidth.svelte';
 import { DEFAULT_RECENT_FOLDERS, recentCountFrom, recentFoldersFrom } from './recent';
 import { DEFAULT_DIAGRAM_LOOKS, diagramLooksFrom, type DiagramLooks } from './diagramLooks';
 
 import { DEFAULT_ACCENT, DEFAULT_OPACITY, clampOpacity, clampStrength, opacityFromMaterial } from '@krosis/theme-kit';
 import { type NotesColors, defaultNotesColors, fontFrom, notesColorsFrom } from './notesTheme';
+
+/** What "Auto-save every" offers; 0 is never. */
+export const AUTO_SAVE_MINUTES: readonly number[] = [0, 1, 2, 5, 10, 15, 30];
 
 export interface HighlightRule {
   id:      string;   // uuid-style, e.g. crypto.randomUUID()
@@ -40,6 +45,8 @@ export interface AppSettings {
   recentFolders: string[];
   /** Files in git repositories too: a checkout makes them all new. */
   recentRepos: boolean;
+  /** How much of a label's colour is shown (lib/labels.ts). */
+  labelColour: LabelShow;
   toolbarPosition: 'top' | 'bottom';                   // content toolbar position
   /**
    * Collapse the document toolbar behind a ⋯ button once its buttons would take
@@ -52,6 +59,8 @@ export interface AppSettings {
   fontSize:   number;   // px, default 13
   lineHeight: number;   // unitless, default 1.6
   tabSize:    number;   // spaces, default 4
+  /** The widths the document toolbar offers (lib/tabWidth.svelte.ts). */
+  tabPresets: number[];
 
   // ── Appearance ────────────────────────────────────────────
   /**
@@ -89,6 +98,7 @@ export interface AppSettings {
 
   // ── Editor ────────────────────────────────────────────────
   autoSaveOnBlur:       boolean;  // save on focus loss, default false
+  autoSaveMinutes:      number;   // save every so many minutes (AUTO_SAVE_MINUTES), 0: never
   codeFolding:          boolean;  // fold gutter and fold keys in the editor
   newDocPath:           string;   // directory for new docs ('' → first indexed folder)
   newDocNameTemplate:   string;   // e.g. 'note_{ts}', '{date}_{time}'
@@ -101,6 +111,9 @@ export interface AppSettings {
 
   // ── Custom highlights ─────────────────────────────────────
   globalHighlights:    HighlightRule[];
+  /** The rules colour the text always; these are the other places. */
+  rulesInTables:       boolean;
+  rulesInPreview:      boolean;
   /** Built-in rules the user removed, by id: they do not come back. */
   removedHighlights:   string[];
   extensionHighlights: ExtensionHighlightGroup[];
@@ -218,6 +231,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   recentCount:   8,
   recentFolders: [...DEFAULT_RECENT_FOLDERS],
   recentRepos:   false,
+  labelColour: 'page',
   toolbarPosition: 'top',
   toolbarCollapseThreshold: 25,
 
@@ -235,8 +249,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontSize:   13,
   lineHeight: 1.6,
   tabSize:    4,
+  tabPresets: [...TAB_PRESETS],
 
   autoSaveOnBlur:     false,
+  autoSaveMinutes:    0,
   codeFolding:        true,
   newDocPath:         '',
   newDocNameTemplate: 'note_{YYYY}{MM}{DD}',
@@ -247,6 +263,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onTheFlyHighlight:  true,
 
   globalHighlights:    DEFAULT_HIGHLIGHT_RULES,
+  rulesInTables:       true,
+  rulesInPreview:      false,
   removedHighlights:   [],
   extensionHighlights: [],
 
@@ -340,6 +358,9 @@ export function loadSettings(): AppSettings {
       if (!['off', 'logs', 'everywhere'].includes(merged.valueHints)) merged.valueHints = 'off';
       if (!Array.isArray(merged.pinnedTools)) merged.pinnedTools = [];
       merged.pinnedPaths = cleanPins(merged.pinnedPaths);
+      merged.labelColour = labelShowFrom(merged.labelColour);
+      merged.tabPresets = tabPresetsFrom(stored.tabPresets);
+      if (!AUTO_SAVE_MINUTES.includes(merged.autoSaveMinutes)) merged.autoSaveMinutes = 0;
       merged.recentCount = recentCountFrom(merged.recentCount);
       merged.recentFolders = recentFoldersFrom(stored.recentFolders);
       merged.pinnedTools = merged.pinnedTools.filter((id) => typeof id === 'string').slice(0, 12);

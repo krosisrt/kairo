@@ -44,6 +44,36 @@ export async function saveDocument(path: string): Promise<boolean> {
   return false;
 }
 
+const leaving = new Set<string>();
+
+/**
+ * "Auto-save on focus loss": the document is left, for another place in the window or another tab.
+ * Both can be said of one step, so that a file is asked about once at a time.
+ */
+export async function saveOnLeave(path: string): Promise<void> {
+  // An untitled document has no file to save to without asking.
+  if (isUntitled(path) || leaving.has(path) || !documents.isDirty(path) || documents.docs[path].readOnly) return;
+  leaving.add(path);
+  try {
+    await saveDocument(path);
+  } finally {
+    leaving.delete(path);
+  }
+}
+
+/**
+ * "Auto-save every …": saves what has edits, and never asks or interrupts. Left alone, still marked
+ * unsaved: a document without a name, a file changed or deleted on disk, edits a backup brought back
+ * (the notice above them asks), and a file that cannot be written: ⌘S says why.
+ */
+export async function saveOnTimer(): Promise<void> {
+  for (const path of documents.dirtyPaths) {
+    const d = documents.docs[path];
+    if (isUntitled(path) || !d || d.disk !== 'same' || d.restored) continue;
+    await documents.save(path);
+  }
+}
+
 /** Save As through the native dialog. Returns the new path, or null. */
 export async function saveDocumentAs(path: string): Promise<string | null> {
   try {

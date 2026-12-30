@@ -12,6 +12,7 @@
   import Minus from 'lucide/dist/esm/icons/minus.mjs';
   import Square from 'lucide/dist/esm/icons/square.mjs';
   import X from 'lucide/dist/esm/icons/x.mjs';
+  import Funnel from 'lucide/dist/esm/icons/funnel.mjs';
   import Plus from 'lucide/dist/esm/icons/plus.mjs';
   import ChevronUp from 'lucide/dist/esm/icons/chevron-up.mjs';
   import ChevronDown from 'lucide/dist/esm/icons/chevron-down.mjs';
@@ -34,6 +35,7 @@
   import Bell from 'lucide/dist/esm/icons/bell.mjs';
   import Play from 'lucide/dist/esm/icons/play.mjs';
   import Unplug from 'lucide/dist/esm/icons/unplug.mjs';
+  import PlugZap from 'lucide/dist/esm/icons/plug-zap.mjs';
   import Library from 'lucide/dist/esm/icons/library.mjs';
   import Keyboard from 'lucide/dist/esm/icons/keyboard.mjs';
   import Pencil from 'lucide/dist/esm/icons/pencil.mjs';
@@ -104,6 +106,7 @@
     play: Play,
     // The title bar (SKEIN-44): sessions that dropped.
     unplug: Unplug,
+    reconnect: PlugZap,
     // The Library (SKEIN-30): its button on the bars, its header; Insert,
     // Edit, a secret, a folded group.
     library: Library,
@@ -138,6 +141,7 @@
     relations: Workflow,
     record: PanelRight,
     follow: ArrowUpRight,
+    filter: Funnel,
     view: Eye,
     // The drawing of its relations; the whole of it in view is a preview's icon too.
     zoomIn: ZoomIn,

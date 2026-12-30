@@ -169,7 +169,7 @@ impl SessionLog {
         self.finished = true;
         let lines = self.cleaner.finish();
         self.write_lines(&lines)?;
-        writeln!(self.text, "# skein: session ended ({how}) at {}", stamp(Utc::now()))?;
+        writeln!(self.text, "# kairo: session ended ({how}) at {}", stamp(Utc::now()))?;
         self.text.flush()?;
         self.cast.flush()
     }
@@ -196,7 +196,7 @@ impl SessionLog {
 
     fn rotate(&mut self) -> io::Result<()> {
         self.part += 1;
-        writeln!(self.text, "# skein: continued in part {}", self.part)?;
+        writeln!(self.text, "# kairo: continued in part {}", self.part)?;
         self.text.flush()?;
         let (text, cast, tp, cp) = open_part(&self.base, self.part, &self.meta, Utc::now())?;
         self.text = text;
@@ -235,7 +235,7 @@ fn open_part(base: &Path, part: u32, meta: &LogMeta, start: DateTime<Utc>) -> io
 
 /// The text file's first line: version, host, user and host, start, size (DESIGN §10).
 pub fn header_line(meta: &LogMeta, start: DateTime<Utc>, part: u32) -> String {
-    let mut h = format!("# skein {} · host {}", crate::VERSION, meta.host);
+    let mut h = format!("# kairo {} · host {}", crate::VERSION, meta.host);
     if let Some(uh) = &meta.user_host {
         h.push_str(&format!(" ({uh})"));
     }
@@ -451,11 +451,11 @@ mod tests {
 
         let text = std::fs::read_to_string(tp).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert!(lines[0].starts_with("# skein ") && lines[0].contains("host prod-db-1 (pg@db1.example)"));
+        assert!(lines[0].starts_with("# kairo ") && lines[0].contains("host prod-db-1 (pg@db1.example)"));
         assert!(lines[0].ends_with("120x40"));
         assert_eq!(lines[1], "ok");
         assert_eq!(lines[2], "prompt$");
-        assert!(lines[3].starts_with("# skein: session ended (exit 0)"));
+        assert!(lines[3].starts_with("# kairo: session ended (exit 0)"));
 
         let cast = std::fs::read_to_string(cp).unwrap();
         let ev: Vec<serde_json::Value> = cast.lines().map(|l| serde_json::from_str(l).unwrap()).collect();

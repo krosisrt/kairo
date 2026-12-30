@@ -12,6 +12,7 @@ import { dialog } from './dialog.svelte';
 import { canLeave, closeTab, closeTabs, copyTabToNewWindow, moveTabToNewWindow, saveDocument, saveDocumentAs } from './docActions';
 import { revealInFinder, openWithDefaultApp } from './tauri';
 import type { CompareSource } from './compare';
+import { labelsEntry } from './labelMenus';
 import { canPreview, editsInPreview, isWorkbook } from './preview';
 
 /** What the menu needs from the app around it. Set once by App. */
@@ -209,6 +210,7 @@ export async function openTabMenu(paneId: string, tabId: string, at?: { x: numbe
     },
     // Only files in an indexed folder can be renamed, as in the sidebar.
     { label: 'Rename…', enabled: onDisk && rel !== null, action: () => h.rename(path) },
+    ...labelsEntry(path),
     'separator',
     { label: 'Copy Path', accelerator: 'Alt+CmdOrCtrl+C', enabled: onDisk, action: () => copy(path) },
     { label: 'Copy Relative Path', enabled: onDisk && rel !== null, action: () => rel && copy(rel) },

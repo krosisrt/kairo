@@ -171,6 +171,8 @@ pub const ANSI_NAMES: [&str; 16] = [
 /// light = "graphite-light"
 /// min_contrast = 4.5
 /// dim_inactive = 0.3            # a split pane without the focus fades this far; 0: off
+/// cursor_shape = "block"        # or "bar", "underline"; a program may ask for another
+/// cursor_blink = true
 /// [defaults.terminal.overrides.dark]
 /// background = "#000000"
 /// ansi = { black = "#121212" }
@@ -199,6 +201,11 @@ pub struct Terminal {
     /// (theme-kit TK5; as Ghostty's `unfocused-split-opacity`, iTerm2's dimming).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dim_inactive: Option<f64>,
+    /// "block", "bar" or "underline" (OCU-134).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor_shape: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor_blink: Option<bool>,
     /// By slot: `light`, `dark`, `fixed`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub overrides: BTreeMap<String, Overrides>,
@@ -258,6 +265,8 @@ impl Terminal {
             palette_256: Some("standard".into()),
             // Inactive splits fade by 30 % (theme-kit TK5, the proposal's value).
             dim_inactive: Some(0.3),
+            cursor_shape: Some("block".into()),
+            cursor_blink: Some(true),
             ..Terminal::default()
         }
     }
@@ -328,6 +337,12 @@ impl Terminal {
         if over.dim_inactive.is_some() {
             self.dim_inactive = over.dim_inactive;
         }
+        if over.cursor_shape.is_some() {
+            self.cursor_shape.clone_from(&over.cursor_shape);
+        }
+        if over.cursor_blink.is_some() {
+            self.cursor_blink = over.cursor_blink;
+        }
     }
 
     /// What is wrong in this table, for the warnings list (nothing here is fatal).
@@ -359,6 +374,11 @@ impl Terminal {
         if let Some(d) = self.dim_inactive {
             if !(0.0..=0.9).contains(&d) {
                 warn(format!("dim_inactive = {d}: from 0 (off) to 0.9"));
+            }
+        }
+        if let Some(c) = &self.cursor_shape {
+            if !["block", "bar", "underline"].contains(&c.as_str()) {
+                warn(format!("cursor_shape = {c:?}: \"block\", \"bar\" or \"underline\""));
             }
         }
         for (slot, o) in &self.overrides {
@@ -743,7 +763,8 @@ pub fn set_defaults_value(path: &Path, key: &str, value: Option<&serde_json::Val
 /// The order `terminal`'s keys are written in: the choice, then the tweaks, then the overrides;
 /// inside a slot's overrides, the four colours, then ansi and palette.
 const TERMINAL_ORDER: &[&str] = &[
-    "follow", "light", "dark", "fixed", "min_contrast", "palette_256", "opacity", "dim_inactive", "overrides",
+    "follow", "light", "dark", "fixed", "min_contrast", "palette_256", "opacity", "dim_inactive", "cursor_shape",
+    "cursor_blink", "overrides",
     "background", "foreground", "cursor", "selection", "ansi", "palette",
 ];
 
@@ -1658,6 +1679,22 @@ palette = { 3 = "#000000", 300 = "#000000", 208 = "#ff8700" }
         assert_eq!(terminal(&s.resolve_with("a", None, &[])).dim_inactive, Some(0.5));
         assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
         assert!(s.warnings[0].contains("dim_inactive = 2"), "{:?}", s.warnings);
+    }
+
+    #[test]
+    fn the_cursor_is_a_blinking_block_by_default_layered_and_checked() {
+        let s = Settings::parse(
+            "[defaults.terminal]\ncursor_shape = \"bar\"\n[host.a.terminal]\ncursor_blink = false\n[host.b.terminal]\ncursor_shape = \"star\"\n",
+        )
+        .unwrap();
+        let own = Terminal::skein_default();
+        assert_eq!((own.cursor_shape.as_deref(), own.cursor_blink), (Some("block"), Some(true)));
+        let d = terminal(&s.resolve_defaults());
+        assert_eq!((d.cursor_shape.as_deref(), d.cursor_blink), (Some("bar"), Some(true)));
+        let a = terminal(&s.resolve_with("a", None, &[]));
+        assert_eq!((a.cursor_shape.as_deref(), a.cursor_blink), (Some("bar"), Some(false)));
+        assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
+        assert!(s.warnings[0].contains("cursor_shape = \"star\""), "{:?}", s.warnings);
     }
 
     #[test]

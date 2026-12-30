@@ -55,6 +55,7 @@ pub mod file_utils;
 pub mod find;
 pub mod indexer;
 pub mod journal;
+pub mod labels;
 pub mod locate;
 pub mod recent;
 pub mod recipe;

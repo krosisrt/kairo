@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aboutText, asDbError, changedText, errorText, findRan, leftOut, lostText, oneLine, ranText, rowsText, took, waitingText, type Ran } from './databases';
+import { aboutText, asDbError, changedText, dropText, errorText, findRan, leftOut, lostText, oneLine, ranText, rowsText, took, waitingText, type Ran } from './databases';
 
 const ran = (sql: string): Ran => ({ id: 1, sql, ranAt: '', elapsedMs: 1, outcome: 'done', rows: 0, more: false });
 
@@ -28,6 +28,15 @@ describe('a query tab’s words', () => {
     expect(lostText({ ...none, waiting: true })).toContain('rolls it back');
     // Never said to be undone when nobody knows.
     expect(lostText({ ...none, waiting: true, unknown: true })).toContain('may be done or not');
+  });
+  it('say what Reconnect gives up, and nothing when it is nothing', () => {
+    const none = { saving: false, waiting: false, writing: false, exporting: false };
+    expect(dropText(none)).toBeNull();
+    expect(dropText({ ...none, waiting: true })).toContain('rolled back');
+    // Never said to be undone when nobody knows.
+    expect(dropText({ ...none, waiting: true, saving: true })).toContain('may be done or not');
+    expect(dropText({ ...none, writing: true })).toContain('may be done or not');
+    expect(dropText({ ...none, exporting: true })).toBe('The export is stopped.');
   });
   it('say what went wrong', () => {
     expect(errorText(asDbError({ kind: 'ended', message: 'gone' }))).toBe('gone');

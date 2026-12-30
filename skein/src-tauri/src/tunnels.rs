@@ -78,6 +78,21 @@ impl Tunnels {
         self.runs.lock().unwrap().get(key).cloned().unwrap_or(Run::Stopped)
     }
 
+    /// `from` becomes `to`; false when it is something else by now (stopped by hand meanwhile), and stays that.
+    fn turn(&self, key: &Key, from: &Run, to: Run) -> bool {
+        let mut runs = self.runs.lock().unwrap();
+        let is = runs.get(key) == Some(from);
+        if is {
+            runs.insert(key.clone(), to);
+        }
+        is
+    }
+
+    /// `to` whatever it was; returns that.
+    fn turn_to(&self, key: &Key, to: Run) -> Run {
+        self.runs.lock().unwrap().insert(key.clone(), to).unwrap_or(Run::Stopped)
+    }
+
     /// The tunnels of `host` in `state`.
     fn of(&self, host: &str, pick: impl Fn(&Run) -> bool) -> Vec<String> {
         self.runs.lock().unwrap().iter().filter(|((h, _), r)| h == host && pick(r)).map(|((_, n), _)| n.clone()).collect()
@@ -245,7 +260,7 @@ fn start(app: &AppHandle, host: &str, name: &str, window: &str, quiet: bool) -> 
             let (m, app) = (m.clone(), app.clone());
             std::thread::spawn(move || {
                 let r = m.lock().unwrap().forward(&tunnel);
-                finish_forward(&app, &key, r);
+                finish_forward(&app, &key, r.map(|_| (&*m, &tunnel)));
             });
         }
         // Starting: the connection takes it when it is up.
@@ -302,18 +317,25 @@ fn quiet_env(app: &AppHandle, hosts: &Hosts, host: &str) -> (Vec<(String, String
     }
 }
 
-fn finish_forward(app: &AppHandle, key: &Key, r: Result<String, String>) {
+/// What became of a forward: the connection it is on and the tunnel, or why not.
+fn finish_forward(app: &AppHandle, key: &Key, r: Result<(&Mutex<Master>, &Tunnel), String>) {
     let state = app.state::<Tunnels>();
-    // Stopped meanwhile: leave it stopped.
-    if state.run(key) == Run::Starting {
-        match r {
-            Ok(_) => {
-                state.tries.lock().unwrap().remove(key);
-                state.set(key, Run::Running);
+    match r {
+        Ok((master, tunnel)) => {
+            state.tries.lock().unwrap().remove(key);
+            let wanted = state.turn(key, &Run::Starting, Run::Running);
+            // Stopped or deleted while ssh was asked for it: it goes again, or it would run on with nothing to stop
+            // it by until its host's connection closes.
+            if !wanted || saved(app, key).is_none() {
+                let _ = master.lock().unwrap().cancel(tunnel);
+                if wanted {
+                    state.runs.lock().unwrap().remove(key);
+                }
             }
-            // A port in use is tried again for a keep-up tunnel, as a dropped connection.
-            Err(error) => failed(app, key, error.clone(), &error),
         }
+        // A port in use is tried again for a keep-up tunnel, as a dropped connection.
+        Err(error) if state.run(key) == Run::Starting => failed(app, key, error.clone(), &error),
+        Err(_) => {}
     }
     changed(app);
 }
@@ -418,7 +440,7 @@ fn connect(app: &AppHandle, host: &str, id: u64, env: &[(String, String)], login
     for n in state.of(host, |r| *r == Run::Starting) {
         let key = (host.to_string(), n);
         let r = match list.iter().find(|t| t.host == key.0 && t.name == key.1) {
-            Some(t) => master.lock().unwrap().forward(t),
+            Some(t) => master.lock().unwrap().forward(t).map(|_| (&*master, t)),
             None => Err("that tunnel is no longer in tunnels.toml".into()),
         };
         finish_forward(app, &key, r);
@@ -443,8 +465,7 @@ fn connect(app: &AppHandle, host: &str, id: u64, env: &[(String, String)], login
 /// Stops one tunnel, and its new tries; the host's connection closes with its last.
 fn stop(app: &AppHandle, state: &Tunnels, host: &str, name: &str) {
     let key = (host.to_string(), name.to_string());
-    let was = state.run(&key);
-    state.set(&key, Run::Stopped);
+    let was = state.turn_to(&key, Run::Stopped);
     state.tries.lock().unwrap().remove(&key);
     if was == Run::Running {
         let master = state.conns.lock().unwrap().get(host).and_then(|c| c.master.clone());

@@ -2,7 +2,7 @@
 title: "How Kairo works"
 description: "Folders and the index, tabs, hosts and sessions, and where Kairo keeps things"
 order: 1
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: concepts.overview -->
@@ -92,6 +92,7 @@ Most of it is in one folder of your user account:
 It holds:
 
 - `index.db`: the list of your folders, and the index with the text of your files. If it is gone, add your folders again.
+- `labels.db`: your labels, and which files have them. `backups` has copies from the last days it changed, seven at most.
 - `config.toml`: which files are indexed, and the shortcuts you changed.
 - `session.json`: which windows were open.
 - `recovery`: the text of documents you have not saved, so that it comes back after a crash.

@@ -8,8 +8,10 @@
   import Icon from './Icon.svelte';
   import { addDropZone, beginDrag, drag, fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
   import { listInsertionIndex } from '@krosis/theme-kit';
+  import OpenSessions from './OpenSessions.svelte';
   import TunnelList from './TunnelList.svelte';
   import { tunnels, type TunnelInfo } from './tunnels.svelte';
+  import type { OpenHere } from './tabs.svelte';
   import { addFoldPart, foldEntries, withAll, type MenuItem } from './sidebarFold';
 
   let {
@@ -36,8 +38,8 @@
     mod?: string;
     /** Open sessions (panes), for the footer's status line. */
     sessions?: number;
-    /** Open tabs per host alias. */
-    openCounts: Record<string, number>;
+    /** What is open of each host, by its alias. */
+    openCounts: Record<string, OpenHere>;
     onconnect: (host: Host) => void;
     oninfo: (host: Host) => void;
     onlocal: () => void;
@@ -272,6 +274,11 @@
   }
 </script>
 
+<!-- What is open of a host, counted: green while connected, amber when one dropped. -->
+{#snippet openCount(o: OpenHere | undefined)}
+  {#if o}<span class="tk-badge" class:up={o.look === 'up'} class:dropped={o.look === 'dropped'} title={o.words}>{o.count}</span>{/if}
+{/snippet}
+
 <nav class="hosts" aria-label="Hosts">
   <!-- The sync's questions (SKEIN-40): a host gone from the config, a block edited outside
        Skein, a name taken. Nothing changes until the review sheet's choices. -->
@@ -320,7 +327,7 @@
                 <span class="name" style:color={h.textColor || null}>{h.title ?? h.alias}</span>
                 {#if needsReview(h)}<span class="review-mark" aria-label={stateText(h)}><LucideIcon name="triangle-alert" size={11} /></span>{/if}
                 {#if tunnels.runningHosts.has(h.alias)}<span class="tunnel-mark" title="Tunnels running"><Icon name="tunnel" size={11} /></span>{/if}
-                {#if openCounts[h.alias]}<span class="tk-badge">{openCounts[h.alias]}</span>{/if}
+                {@render openCount(openCounts[h.alias])}
               </button>
               <button class="info" onclick={() => hosts.unpin(alias)} aria-label="Unpin {alias}" title="Unpin"><Icon name="close" size={12} /></button>
             </div>
@@ -338,6 +345,7 @@
         {/if}
       </section>
     {/if}
+    <OpenSessions onheadingmenu={sideMenu} />
     <TunnelList onmenu={ontunnelmenu} onadd={onaddtunnel} onheadingmenu={sideMenu} />
     {#each groups as g (g.name)}
       {@const shut = isCollapsed(g.name)}
@@ -373,9 +381,7 @@
               {#if kindTag(h.kind, h.params)}<span class="kind-tag" class:plain={kindTag(h.kind, h.params) === 'FTP'} title={kindTag(h.kind, h.params) === 'FTP' ? 'FTP: unencrypted, kept in Kairo' : `${kindTag(h.kind, h.params)}: kept in Kairo`}>{kindTag(h.kind, h.params)}</span>
               {/if}
               {#if tunnels.runningHosts.has(h.alias)}<span class="tunnel-mark" title="Tunnels running"><Icon name="tunnel" size={11} /></span>{/if}
-              {#if openCounts[h.alias]}
-                <span class="tk-badge" title="{openCounts[h.alias]} open {openCounts[h.alias] === 1 ? 'tab' : 'tabs'}">{openCounts[h.alias]}</span>
-              {/if}
+              {@render openCount(openCounts[h.alias])}
             </button>
             <button class="info" onclick={() => oninfo(h)} aria-label="Settings and details for {h.alias}" title="Details and settings"
               ><Icon name="info" size={13} /></button
@@ -458,6 +464,14 @@
   }
   .footer {
     flex-shrink: 0;
+  }
+  .tk-badge.up {
+    background: var(--open-up);
+    color: var(--on-open);
+  }
+  .tk-badge.dropped {
+    background: var(--open-dropped);
+    color: var(--on-open);
   }
   .scroll {
     flex: 1;

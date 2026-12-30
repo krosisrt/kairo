@@ -9,6 +9,8 @@
   import FileTree from './FileTree.svelte';
   import PinnedSection from './PinnedSection.svelte';
   import RecentSection from './RecentSection.svelte';
+  import LabelsSection from './LabelsSection.svelte';
+  import { labels } from '$lib/labels.svelte';
   import { pinAt, unpin } from '$lib/pins';
   import ReferencesPanel from './ReferencesPanel.svelte';
   import FindView from './FindView.svelte';
@@ -159,6 +161,8 @@
   }
 
   const isSearchMode = $derived(query.trim() !== '');
+  /** What the tree lists: with labels chosen, only the files that have them (a search shows its own). */
+  const treeFiles = $derived(labels.shown && !isSearchMode ? allFiles.filter((f) => labels.shown!.has(f.path)) : allFiles);
   const resultCount = $derived(resultMap.size);
 
   /** A path's folder, relative to the indexed folder holding it. */
@@ -293,6 +297,7 @@
   <!-- The newest files (OCU-62), when turned on in the settings: under Pinned, it
        scrolls with the folders (owner, 2026-12-23). -->
   {#snippet recentSection()}
+    {#if !isSearchMode}<LabelsSection files={allFiles} />{/if}
     {#if !isSearchMode && settings.showRecent}
       <RecentSection
         files={allFiles}
@@ -311,7 +316,8 @@
     pins={pinnedSection}
     top={recentSection}
     {folders}
-    {allFiles}
+    allFiles={treeFiles}
+    narrowed={isSearchMode ? '' : labels.filter.join(' ')}
     {resultMap}
     searchActive={isSearchMode}
     {named}

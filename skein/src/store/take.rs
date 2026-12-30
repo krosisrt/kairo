@@ -82,10 +82,13 @@ impl Store {
             };
             // A block of the ssh config is the same for both; what Skein has of it may be old.
             let elsewhere = here.as_ref().is_some_and(|h| h.owner == Owner::Skein && (h.kind != c.kind || if crate::connect::own_params(&c.kind) { h.params != c.params } else { h.ssh.normalized() != c.ssh.normalized() }));
+            let first = tx.execute("INSERT OR IGNORE INTO from_skein (id) VALUES (?1)", [&c.id]).map_err(err)? == 1;
             if elsewhere {
                 out.elsewhere.insert(c.name.clone());
+                if first && other.credential(&c.id, "password")?.is_some() {
+                    out.part.left.push(format!("{}: its password, as its address is another in Kairo", c.name));
+                }
             }
-            let first = tx.execute("INSERT OR IGNORE INTO from_skein (id) VALUES (?1)", [&c.id]).map_err(err)? == 1;
             if let Some(h) = here.filter(|_| first) {
                 tx.execute(
                     "UPDATE connection SET title = coalesce(title, ?2), icon = coalesce(icon, ?3), icon_color = coalesce(icon_color, ?4),

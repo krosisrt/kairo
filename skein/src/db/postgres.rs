@@ -20,6 +20,7 @@
 mod browse;
 
 use super::export::{Cell, Format as Exported, Out, What};
+use super::shape::Dialect;
 use super::{first_word, of_transactions, off, place, About, Checked, Column, DbError, Protection, Refused, Rows, Way, Written};
 use crate::tls;
 use bytes::BytesMut;
@@ -775,7 +776,7 @@ impl Postgres {
 
     pub(super) async fn export(&self, what: &What, format: Exported, to: &Path, count: Arc<AtomicU64>) -> Result<u64, DbError> {
         let (sql, values) = match what {
-            What::Query { sql, values } => (sql.clone(), values.clone()),
+            What::Query { sql, values, shape } => (shape.around(sql, Dialect::Postgres, None)?, values.clone()),
             What::Table(ask) => (self.all_rows(ask).await?, vec![]),
         };
         let _turn = self.turn.lock().await;

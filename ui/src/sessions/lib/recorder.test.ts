@@ -128,6 +128,14 @@ describe('recorder', () => {
     expect(s.r.leftOut).toBe(1);
   });
 
+  it('does not take a pasted secret for shown when a program prints it later', () => {
+    const s = session('Token: ');
+    s.r.key('tok-4711\r', { screenBefore: 'Token: ', fullscreen: false, loginPrompt: false, typed: '', sent: 'tok-4711\r' });
+    s.r.output('\r\nusing tok-4711\r\n$ ');
+    s.r.output('tok-4711');
+    expect(s.r.finish()).toEqual([{ send: ASK_STEP }]);
+  });
+
   it('knows a pasted line in its echo, coloured, wrapped and in pieces', () => {
     const s = session('$ ');
     s.r.key('ls -la /srv\rwhoami\r', { screenBefore: '$ ', fullscreen: false, loginPrompt: false, sent: 'x', typed: '' });

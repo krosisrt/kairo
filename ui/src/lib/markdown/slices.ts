@@ -31,11 +31,11 @@ export function inSlices(from: string[], step: (piece: string) => string, whole:
 }
 
 /** `f` with its answers for the last round's pieces kept: only what changed is worked out again. */
-export class Kept {
-  private last = new Map<string, string>();
-  private now = new Map<string, string>();
+export class Kept<T = string> {
+  private last = new Map<string, T>();
+  private now = new Map<string, T>();
 
-  get(key: string, f: () => string): string {
+  get(key: string, f: () => T): T {
     const v = this.now.get(key) ?? this.last.get(key) ?? f();
     this.now.set(key, v);
     return v;

@@ -14,12 +14,16 @@
   import RegexChecker from './regex/RegexChecker.svelte';
   import { isRegexChecker } from '$lib/regexcheck/store.svelte';
   import { isGuide } from '$lib/guide/store.svelte';
+  import LabelDots from './LabelDots.svelte';
   import MainPanel from './MainPanel.svelte';
   import { layout, type Tab } from '$lib/layout.svelte';
   import { fileKinds, kindIcon } from '$lib/fileKind.svelte';
   import { documents } from '$lib/documents.svelte';
+  import { labelWords } from '$lib/labels';
+  import { labels } from '$lib/labels.svelte';
   import { closeTab } from '$lib/docActions';
   import { openTabMenu } from '$lib/tabMenu';
+  import { openNewMenu } from '$lib/newMenu';
   import { showContextMenu } from '$lib/contextMenu';
   import type { AppSettings } from '$lib/settings';
 
@@ -32,6 +36,7 @@
   }
   let { paneId, query, settings, active }: Props = $props();
 
+  const NEW_TAB = 'Open in a new tab';
   const pane = $derived(layout.paneById(paneId));
   const tabs = $derived(pane?.tabs ?? []);
   const activeId = $derived(pane?.activeTabId ?? null);
@@ -64,13 +69,20 @@
     if (t.path.startsWith('untitled:')) return `${fileName(t.path)} · untitled, not saved yet`;
     if (isRegexChecker(t.path)) return 'Regex Checker';
     if (isGuide(t.path)) return 'Kairo Guide';
-    return t.path;
+    return [t.path, labelWords(labels.of(t.path))].filter(Boolean).join('\n');
   }
 
   /** A rendered view of a file that opens as text (an Excel file opens as its table). */
   const isPreview = (t: Tab) => t.mode === 'preview' && !isWorkbook(t.path);
   /** An empty pane beside others can be closed (its ×, ⌘W, its bar's menu). */
   const closable = $derived(tabs.length === 0 && layout.paneCount > 1);
+
+  let row = $state<HTMLElement | null>(null);
+  /** The + after the last tab: a menu under it. */
+  function newTab() {
+    const r = row?.querySelector(`[aria-label="${NEW_TAB}"]`)?.getBoundingClientRect();
+    if (r) void openNewMenu(paneId, { x: r.left, y: r.bottom + 2 });
+  }
 
   function paneMenu(at: { x: number; y: number }) {
     void showContextMenu([
@@ -90,7 +102,7 @@
   {@const dirty = (t.mode === 'source' || editsInPreview(t.path)) && documents.isDirty(t.path)}
   <!-- The file's icon in the sidebar, in the colour of documents (app.css); an eye for a preview.
        A pinned tab is the icon only, like a browser's: close or unpin it from its menu. -->
-  <span class="kind" title={isPreview(t) && !t.pinned ? 'Live preview' : undefined}><Icon size={13} /></span>
+  <span class="kind" style:color={labels.look(t.path)?.colour ?? null} title={isPreview(t) && !t.pinned ? 'Live preview' : undefined}><Icon size={13} /></span>
   {#if t.pinned}
     {#if dirty}<span class="tk-tab-dot" aria-label="Unsaved changes"></span>{/if}
   {:else}
@@ -105,11 +117,12 @@
     {#if isPreview(t) && !(editsInPreview(t.path) && documents.isDirty(t.path))}<Eye size={11} />{:else if documents.isDirty(t.path)}<span class="dirty-dot" aria-label="Unsaved changes"></span>{:else if t.pinned}<Pin size={10} />{/if}
   </span>
   <span class="list-name">{label(t)}</span>
+  {#if !t.session}<LabelDots path={t.path} />{/if}
   <span class="tk-tabrow-list-detail">{t.session && !t.session.file ? (t.session.target ?? '') : parentDir(t.session?.file ?? t.path)}</span>
 {/snippet}
 
 <!-- A session's active tab joins its terminal: the host's own background, and text to read on it. -->
-<div class="row">
+<div class="row" bind:this={row}>
 <TabRow
   {paneId}
   {tabs}
@@ -118,11 +131,13 @@
   {listRow}
   {label}
   {title}
-  colour={(t) => records.byId(t.id)?.color ?? null}
+  colour={(t) => (t.session ? records.byId(t.id)?.color : labels.look(t.path)?.colour) ?? null}
   background={(activeTab?.session && records.byId(activeTab.id)?.bg) || null}
   onselect={(t) => { layout.selectTab(paneId, t.id); sessions.focus(); }}
   onclose={(t) => void closeTab(paneId, t.id, { autoSave: settings.autoSaveOnBlur })}
   oncontextmenu={(t, at) => void openTabMenu(paneId, t.id, at)}
+  onnew={newTab}
+  newLabel={NEW_TAB}
   onclosepane={closable ? () => layout.closePane(paneId) : undefined}
   onpanemenu={closable ? paneMenu : undefined}
 />

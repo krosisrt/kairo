@@ -61,11 +61,13 @@
   import { keepScrollOnFocus } from '$lib/focusInPlace';
   import { blockPlacement } from '$lib/components/placement';
   import { folding } from '$lib/editor/folding';
+  import { steadyLongLines } from '$lib/editor/longLines';
   import { traceLinks, traceLinkAt, type TraceLink } from '$lib/editor/traceLinks';
   import { loadLanguage } from '$lib/editor/languages';
+  import { asShown, editBetween, lineEndOf } from '$lib/editor/lineEnds';
   import { kairoHighlightStyle } from '$lib/editor/highlight';
   import {
-    decorations, setDecoConfig, findHits, findScope, setFindScope, decoConfig, type DecoConfig, type Hit,
+    decorations, setDecoConfig, findHits, findScope, setFindScope, decoConfig, LONG_LINE, type DecoConfig, type Hit,
   } from '$lib/editor/decorations';
   import { clipOf, clipStillThere, type Clip } from '$lib/editMenu';
 
@@ -157,8 +159,10 @@
 
   /** The grammar loaded for the current language. */
   let loaded: { language: string | null; ext: Extension | null } = { language: null, ext: null };
-  /** The text this editor last sent out or took in — always equal to its document. */
+  /** The text this editor last sent out or took in: its document, with the file's own line endings. */
   let lastText = '';
+  /** The line ending of the file shown, for the text sent out (the document has only `\n`). */
+  let lineEnd: '\r\n' | '\n' = '\n';
   /** The tab whose state the view holds. */
   let shownTab: string | null = null;
 
@@ -280,7 +284,6 @@
       effects: [
         langSlot.reconfigure(loaded.language === language && loaded.ext ? loaded.ext : []),
         highlightSlot.reconfigure(syntaxHighlight ? syntaxHighlighting(kairoHighlightStyle) : []),
-        wrapSlot.reconfigure(wrap ? EditorView.lineWrapping : []),
         tabSlot.reconfigure([EditorState.tabSize.of(tabSize), indentUnit.of(' '.repeat(Math.max(1, tabSize)))]),
         readOnlySlot.reconfigure(EditorState.readOnly.of(readOnly)),
         fontSlot.reconfigure(fontTheme(fontSize, rowHeight)),
@@ -291,6 +294,27 @@
         setDecoConfig.of(deco),
       ],
     });
+    applyWrap();
+  }
+
+  /**
+   * Wrap on or off. With a very long line in view, wrapping starts from a new view of the same state:
+   * turned on in place, CodeMirror takes the line to be as high as it was on one row, so all of it
+   * fits, and draws it whole. For one of 8 MB that was 13 seconds and 2.5 GB.
+   */
+  function applyWrap(): void {
+    if (!view || (wrapSlot.get(view.state) === EditorView.lineWrapping) === wrap) return;
+    const effects = wrapSlot.reconfigure(wrap ? EditorView.lineWrapping : []);
+    if (!wrap || !view.viewportLineBlocks.some((b) => b.length > LONG_LINE)) {
+      view.dispatch({ effects });
+      return;
+    }
+    const el = view.scrollDOM;
+    const at = el.getBoundingClientRect();
+    const gutters = el.querySelector<HTMLElement>('.cm-gutters')?.offsetWidth ?? 0;
+    const top = el.scrollTop || el.scrollLeft ? view.posAtCoords({ x: at.left + gutters + 8, y: at.top + 4 }, false) : 0;
+    view.setState(view.state.update({ effects }).state);
+    if (top) view.dispatch({ effects: EditorView.scrollIntoView(top, { y: 'start' }) });
   }
 
   function reportHits(state: EditorState): void {
@@ -379,7 +403,7 @@
         ...slots(),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !u.transactions.some((tr) => tr.annotation(external))) {
-            lastText = u.state.doc.toString();
+            lastText = u.state.doc.sliceString(0, u.state.doc.length, lineEnd);
             onChange(lastText);
           }
           if (u.selectionSet || u.docChanged) reportCursor(u.state);
@@ -459,7 +483,7 @@
     if (!view) return;
     if (shownTab) saved.set(shownTab, { state: view.state, scroll: view.scrollSnapshot() });
     const keep = id ? saved.get(id) : undefined;
-    if (keep && keep.state.doc.toString() === doc) {
+    if (keep && keep.state.doc.toString() === asShown(doc)) {
       view.setState(keep.state);
       reconfigure();
       // Find in selection belongs to the find bar of the moment, not to the tab.
@@ -475,6 +499,7 @@
     lastFolds = foldLines(view.state).join(',');
     shownTab = id;
     lastText = doc;
+    lineEnd = lineEndOf(doc);
     reportHits(view.state);
     lastCursorLine = -1;
     reportCursor(view.state);
@@ -483,38 +508,21 @@
   /** Apply text changed elsewhere as the smallest edit, so cursors elsewhere stay put. */
   function takeExternal(next: string): void {
     if (!view) return;
-    const prev = lastText;
-    // Text added at the end (a followed log, OCU-32): no need to compare megabytes to find it.
-    if (next.length > prev.length && next.startsWith(prev)) {
-      lastText = next;
-      view.dispatch({
-        changes: { from: prev.length, insert: next.slice(prev.length) },
-        annotations: [external.of(true), Transaction.addToHistory.of(false)],
-      });
-      return;
-    }
-    let from = 0;
-    const min = Math.min(prev.length, next.length);
-    while (from < min && prev.charCodeAt(from) === next.charCodeAt(from)) from++;
-    let endPrev = prev.length;
-    let endNext = next.length;
-    while (endPrev > from && endNext > from && prev.charCodeAt(endPrev - 1) === next.charCodeAt(endNext - 1)) {
-      endPrev--;
-      endNext--;
-    }
+    const changes = editBetween(lastText, next, view.state.doc.length);
+    // Only added to (a followed log): its line endings are known.
+    if (!lastText || !next.startsWith(lastText)) lineEnd = lineEndOf(next);
     lastText = next;
-    view.dispatch({
-      changes: { from, to: endPrev, insert: next.slice(from, endNext) },
-      annotations: [external.of(true), Transaction.addToHistory.of(false)],
-    });
+    view.dispatch({ changes, annotations: [external.of(true), Transaction.addToHistory.of(false)] });
   }
 
   onMount(() => {
     view = new EditorView({ parent: host, state: createState(text) });
     keepScrollOnFocus(view);
+    steadyLongLines(view);
     pendingFolds = folds ?? null;
     shownTab = tabId;
     lastText = text;
+    lineEnd = lineEndOf(text);
     scrollEl = view.scrollDOM;
     reportHits(view.state);
     return () => {
@@ -563,8 +571,8 @@
     view?.dispatch({ effects: highlightSlot.reconfigure(ext) });
   });
   $effect(() => {
-    const ext = wrap ? EditorView.lineWrapping : [];
-    view?.dispatch({ effects: wrapSlot.reconfigure(ext) });
+    void wrap;
+    untrack(applyWrap);
   });
   $effect(() => {
     const ext = [EditorState.tabSize.of(tabSize), indentUnit.of(' '.repeat(Math.max(1, tabSize)))];
@@ -928,16 +936,17 @@
   }
 
   /* The line-number gutter stays put and dims the text scrolled under it
-     (--line-numbers-bg, app.css), with a thin line at its side. */
+     (--line-numbers-bg, app.css), with a thin line at its side. It hides the page under it, so it
+     takes the page's label colour itself (--page-tint, MainPanel). */
   .code-editor :global(.cm-gutters) {
-    background: var(--line-numbers-bg);
+    background: var(--page-tint, none), var(--line-numbers-bg);
     border-right: none;
     box-shadow: 1px 0 0 var(--border-divider);
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
   }
   :global(:root[data-notes-bg="scheme"]) .code-editor :global(.cm-gutters) {
-    background: var(--content-line-numbers);
+    background: var(--page-tint, none), var(--content-line-numbers);
   }
   .code-editor :global(.cm-lineNumbers .cm-gutterElement) {
     min-width: 20px;

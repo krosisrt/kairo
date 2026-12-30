@@ -2,7 +2,7 @@
 title: "Settings"
 description: "Every setting of every page: what it does, and what it is before you change it"
 order: 103
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: reference.settings -->
@@ -21,8 +21,10 @@ that Kairo starts with. For how to use them, see [17-make-it-yours.md](../17-mak
 | **Font size** | The text you edit, also SQL, and the preview. 10 to 24 | 13 px |
 | **Line height** | The space between lines in the editor, also of SQL. 1.0 to 2.5 | 1.6 |
 | **Tab size** | How many spaces wide a tab is. 1 to 8 | 4 |
+| **Tab widths to choose from** | What **Tab width** over a document offers. Numbers from 1 to 16, ten at most | 2, 4, 6, 8 |
 | **Code folding** | Lets you fold parts of a file | On |
-| **Auto-save on focus loss** | Saves a file when you leave its text. A new document without a name is not saved | Off |
+| **Auto-save on focus loss** | Saves a file when you leave its text, also for another tab or another app. A new document without a name is not saved | Off |
+| **Auto-save every** | Saves all files with changes every 1, 2, 5, 10, 15 or 30 minutes, without a question. It leaves alone: a file that changed or was deleted on disk, a document without a name, and changes that came back after Kairo closed without saving | Never |
 | **Default path** | The folder of new documents | The first indexed folder |
 | **Name template** | The name of new documents. **Custom…** lets you write your own. Without a dot in the name, Kairo adds `.txt` | `note_{YYYY}{MM}{DD}` |
 | **Sort by** | The order of files: **Name**, **Type (extension)**, **Size** or **Date modified** | **Name** |
@@ -37,8 +39,8 @@ that Kairo starts with. For how to use them, see [17-make-it-yours.md](../17-mak
 | **Check for updates automatically** | Mac only. Looks for a new version at the start and once a day, and asks before it installs | On |
 | **The kairo command** | Mac only. **Install** puts the [command](06-command-line.md) in `/usr/local/bin/kairo`, **Remove** takes it away | Not installed |
 
-In **Name template**, `{YYYY}`, `{MM}` and `{DD}` are the date, `{HH}`, `{mm}` and `{ss}` the time, `{ms}` six digits for a part of the
-second, and `{ts}` the time as one long number. For Markdown notes, end it with `.md`.
+In **Name template**, `{YYYY}`, `{MM}` and `{DD}` are the date, `{MMM}` the month as `JAN`, `FEB` or `MAR`, `{HH}`, `{mm}` and `{ss}` the
+time, `{ms}` six digits for a part of the second, and `{ts}` the time as one long number. For Markdown notes, end it with `.md`.
 
 ---
 
@@ -94,6 +96,19 @@ Every key of Kairo, and what the mouse does with a key held. The usual ones are 
 
 ---
 
+<!-- topic: reference.settings.labels -->
+## Labels
+
+[Labels](../03-the-window.md#window.labels) says what they are. A change here counts at once, in every window.
+
+| Setting | What it does | At first |
+| --- | --- | --- |
+| **Colour** | **Dots only**, **Dots, tab and page**, or **The whole row too** | Dots, tab and page |
+| **Labels** | The name, the colour and the tint of each. Drag one by its handle to change the order: the highest label of a file gives it its colour | None |
+| **Files not found** | Files with labels that are not at their place. Shown only when there are some | |
+
+---
+
 <!-- topic: reference.settings.highlighting -->
 ## Highlighting
 
@@ -106,6 +121,8 @@ Every key of Kairo, and what the mouse does with a key held. The usual ones are 
 | **Indent rainbow** | A colour for each step of the indent | Off |
 | **On-the-fly highlight** | Lets you mark a selected word with a key | On |
 | **Global highlights** | Rules for every file. **Bring back the built-in rules you removed** is there once you removed one | 18 rules |
+| **Also in tables** | The rules colour tables too | On |
+| **Also in rendered Markdown** | The rules colour the preview of a note too | Off |
 | **Per extension** | Rules for files with one extension | None |
 
 ---
@@ -162,6 +179,8 @@ These are for all terminals. One host can have its own values for the sessions, 
 | **Minimum contrast** | As in **Appearance** | 4.5:1 |
 | **Terminal opacity** | Mac only | Same as the window |
 | **Dim inactive split** | How far a terminal fades while another pane has the keyboard. Up to 60 % | 30 % |
+| **Cursor shape** | **Block**, **Bar** or **Underline**. A program such as vim can show another one while it runs | Block |
+| **Blinking cursor** | Off keeps the cursor still | On |
 | **Rule sets** | Rules that colour the output | The built-in set |
 | **Themes** | The colours and the font of the terminals | |
 

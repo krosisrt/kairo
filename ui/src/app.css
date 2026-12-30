@@ -36,6 +36,9 @@
   --shadow-panel:   0 0 0 1px var(--border-subtle);
 }
 
+/* The count beside a host with something open (HostList): connected, or one that dropped. */
+:root { --open-up: #3fb950; --open-dropped: #e3a03c; --on-open: #0b1f10; }
+:root[data-theme="light"] { --open-up: #1a7f37; --open-dropped: #9a5b00; --on-open: #fff; }
 :root[data-theme="light"] { --line-numbers-bg: rgba(227, 227, 230, 0.85); }
 
 /* ------------------------------------------------------------------ */

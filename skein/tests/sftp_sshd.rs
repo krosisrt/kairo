@@ -307,7 +307,7 @@ async fn the_shell_is_set_up_to_report_its_directory() {
 
     // A bash that reads it reports where it is.
     let out = std::process::Command::new("ssh")
-        .args(["-F", &cfg.display().to_string(), "sftptest", "bash -ic 'cd /tmp && __skein_osc7' 2>/dev/null"])
+        .args(["-F", &cfg.display().to_string(), "sftptest", "bash -ic 'cd /tmp && __kairo_osc7' 2>/dev/null"])
         .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .stdin(std::process::Stdio::null())
         .output()

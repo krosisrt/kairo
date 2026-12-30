@@ -7,6 +7,7 @@
 
 use super::{error, prepare, rows, DbError, Sqlite};
 use crate::db::browse::{around, begins, in_filter, most_related, page_sql, quoted, Ask, Index, KeyLink, Keys, Kind, Link, Name, NameKind, Named, Names, Object, Objects, Page, Related, RelatedColumn, Relations, Schema, Start, Structure, TableColumn, MAX_FOUND, MAX_KEY_TEXT, MAX_OBJECTS};
+use crate::db::shape::Dialect;
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, ToSql};
 use std::collections::{hash_map::Entry, HashMap, HashSet};
@@ -170,7 +171,7 @@ fn literal(sent: &str) -> Option<String> {
 /// The statement for all of a table's rows, filtered and ordered as its pages are.
 pub(super) fn all_rows(c: &Connection, ask: &Ask) -> Result<String, DbError> {
     let (by, _) = table(c, &ask.schema, &ask.name)?.order();
-    Ok(page_sql(ask, "*", &by, None, None))
+    page_sql(ask, Dialect::Sqlite, "*", &by, None, None)
 }
 
 fn page(c: &Connection, ask: &Ask, size: usize) -> Result<Page, DbError> {
@@ -182,16 +183,18 @@ fn page(c: &Connection, ask: &Ask, size: usize) -> Result<Page, DbError> {
         }
         _ => None,
     };
-    let first: String = by.iter().map(|k| quoted(k) + ", ").collect();
-    let sql = page_sql(ask, &format!("{first}*"), &by, after.as_deref(), Some(size));
-    let (rows, last) = rows(c, &sql, &[], by.len(), size).map_err(|e| match e {
+    // Only the key's own order goes on after a row; any other goes by its number.
+    let hidden = if ask.shape.sort.is_some() || ask.shape.count.is_some() { 0 } else { by.len() };
+    let first: String = by[..hidden].iter().map(|k| quoted(k) + ", ").collect();
+    let sql = page_sql(ask, Dialect::Sqlite, &format!("{first}*"), &by, after.as_deref(), Some(size))?;
+    let (rows, last) = rows(c, &sql, &[], hidden, size).map_err(|e| match e {
         DbError::Statement(mut r) => {
             r.place = in_filter(&ask.filter, r.place);
             DbError::Statement(r)
         }
         e => e,
     })?;
-    let next = rows.more.then(|| match by.len() {
+    let next = rows.more.then(|| match hidden {
         0 => Start::Skip(rows.rows.len() as u64 + if let Start::Skip(n) = ask.start { n } else { 0 }),
         _ => Start::After(last.iter().map(sent).collect()),
     });

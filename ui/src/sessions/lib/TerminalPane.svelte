@@ -32,6 +32,7 @@
     resolveTerminal,
     searchDecorations,
     SKEIN_DIM_INACTIVE,
+    terminalCursor,
     terminalOptions,
     tintedBackground,
   } from './theme';
@@ -189,6 +190,13 @@
     term.unicode.activeVersion = '11';
     term.open(host);
     loadWebgl();
+    // `CSI ? 12 h` and `l`: less and vim turn blinking off with it as they leave, and xterm takes
+    // that for the setting. The setting stays; a cursor a program asks for (DECSCUSR) is its own.
+    for (const final of ['h', 'l'])
+      term.parser.registerCsiHandler({ prefix: '?', final }, (params) => {
+        if (params.includes(12)) queueMicrotask(() => { if (term && !gone) term.options.cursorBlink = terminalCursor(terminalSetting).blink; });
+        return false;
+      });
     // OSC 133, a shell reporting its commands (SKEIN-27): exact ends, with the exit code. `B`
     // marks where the prompt ends; at `C` the command is what follows it (the cursor has moved
     // to the next line by then, so the line at the cursor is empty).
@@ -265,6 +273,7 @@
 
   let confirmMultiline = true;
   let unlistenSettings: (() => void) | undefined;
+  let gone = false;
   /** The host's `terminal` (theme-kit, TK3), font and size, as last read. */
   let terminalSetting: unknown = undefined;
   let fontFamily: string | undefined;
@@ -303,6 +312,9 @@
     term.options.drawBoldTextInBrightColors = o.drawBoldTextInBrightColors;
     if (o.fontFamily) term.options.fontFamily = o.fontFamily;
     if (o.fontSize) term.options.fontSize = o.fontSize;
+    const cursor = terminalCursor(terminalSetting);
+    term.options.cursorStyle = cursor.shape;
+    term.options.cursorBlink = cursor.blink;
     // xterm's own background is transparent below 100 %: the pane paints the scheme colour once.
     paneBg = atOpacity(drawnBg, opacity);
     tab.bg = paneBg; // the pane's tab row joins its active tab to this (SKEIN-18)
@@ -389,7 +401,10 @@
   async function watchSettings() {
     try {
       const { listen } = await import('@tauri-apps/api/event');
-      unlistenSettings = await listen('hosts-changed', () => void applySettings());
+      const stop = await listen('hosts-changed', () => void applySettings());
+      // Closed while it asked: nobody else would take the listener away (OCU-88).
+      if (gone) stop();
+      else unlistenSettings = stop;
     } catch {
       /* outside Tauri */
     }
@@ -399,6 +414,7 @@
     clearInterval(noticeTimer);
     folderTimers.forEach(clearTimeout);
     resizeObserver?.disconnect();
+    gone = true;
     unlistenSettings?.();
     highlighter?.dispose();
     triggerWatcher?.dispose();

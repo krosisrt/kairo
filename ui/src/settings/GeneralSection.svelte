@@ -2,13 +2,15 @@
   import { isMac } from '$lib/shortcuts';
   import { pickDirectory, recentFiles, shellCommand, updateSystem, type AppConfig } from '$lib/tauri';
   import { RECENT_COUNTS } from '$lib/recent';
-  import { SIDEBAR_WIDTH, type AppSettings } from '$lib/settings';
+  import { AUTO_SAVE_MINUTES, SIDEBAR_WIDTH, type AppSettings } from '$lib/settings';
+  import { TAB_WIDTH_MAX, tabPresetsTyped } from '$lib/tabWidth.svelte';
   import Checkbox from './Checkbox.svelte';
 
   const PRESET_TEMPLATES = [
     'note_{YYYY}{MM}{DD}',
     'nts_{YYYY}{MM}{DD}_{HH}{mm}{ss}',
     '{YYYY}-{MM}-{DD}_{HH}{mm}',
+    'note_{DD}{MMM}{YYYY}',
     'note_{ts}',
   ] as const;
 
@@ -110,6 +112,18 @@
       </div>
 
       <div class="setting-row">
+        <span class="setting-label">Tab widths to choose from</span>
+        <input
+          type="text"
+          class="num-input widths"
+          aria-label="Tab widths to choose from"
+          title="In the document toolbar. Numbers from 1 to {TAB_WIDTH_MAX}; empty for the usual ones"
+          value={draft.tabPresets.join(', ')}
+          onchange={(e) => { draft.tabPresets = tabPresetsTyped(e.currentTarget.value); e.currentTarget.value = draft.tabPresets.join(', '); }}
+        />
+      </div>
+
+      <div class="setting-row">
         <span class="setting-label">Code folding</span>
         <Checkbox bind:checked={draft.codeFolding} label="Code folding" />
       </div>
@@ -117,6 +131,13 @@
       <div class="setting-row">
         <span class="setting-label">Auto-save on focus loss</span>
         <Checkbox bind:checked={draft.autoSaveOnBlur} label="Auto-save on focus loss" />
+      </div>
+
+      <div class="setting-row">
+        <span class="setting-label">Auto-save every</span>
+        <select class="select-input" aria-label="Auto-save every" bind:value={draft.autoSaveMinutes}>
+          {#each AUTO_SAVE_MINUTES as n (n)}<option value={n}>{n === 0 ? 'Never' : n === 1 ? '1 minute' : `${n} minutes`}</option>{/each}
+        </select>
       </div>
 
     </div>
@@ -148,6 +169,7 @@
               <option value={'note_{YYYY}{MM}{DD}'}>note_&#123;YYYY&#125;&#123;MM&#125;&#123;DD&#125; — e.g. note_20260310.txt</option>
               <option value={'nts_{YYYY}{MM}{DD}_{HH}{mm}{ss}'}>nts_&#123;YYYY&#125;&#123;MM&#125;&#123;DD&#125;_&#123;HH&#125;&#123;mm&#125;&#123;ss&#125; — e.g. nts_20260310_143201.txt</option>
               <option value={'{YYYY}-{MM}-{DD}_{HH}{mm}'}>&#123;YYYY&#125;-&#123;MM&#125;-&#123;DD&#125;_&#123;HH&#125;&#123;mm&#125; — e.g. 2026-03-10_1432.txt</option>
+              <option value={'note_{DD}{MMM}{YYYY}'}>note_&#123;DD&#125;&#123;MMM&#125;&#123;YYYY&#125; — e.g. note_10MAR2026.txt</option>
               <option value={'note_{ts}'}>note_&#123;ts&#125; — e.g. note_1741636800000.txt</option>
               <option value="custom">Custom…</option>
             </select>
@@ -163,6 +185,7 @@
           {#if selectValue === 'custom'}
             <p class="token-hint">
               <code>&#123;YYYY&#125;</code> <code>&#123;MM&#125;</code> <code>&#123;DD&#125;</code> date &nbsp;·&nbsp;
+              <code>&#123;MMM&#125;</code> month as JAN, FEB &nbsp;·&nbsp;
               <code>&#123;HH&#125;</code> <code>&#123;mm&#125;</code> <code>&#123;ss&#125;</code> time &nbsp;·&nbsp;
               <code>&#123;ms&#125;</code> µs (6 digits) &nbsp;·&nbsp;
               <code>&#123;ts&#125;</code> epoch ms
@@ -499,6 +522,7 @@
     text-align: right;
     outline: none;
   }
+  .widths { width: 104px; }
   .num-input:focus { border-color: var(--accent); }
 
   /* hide number input spinners */

@@ -10,6 +10,7 @@
   import Icon from './Icon.svelte';
   import { factsOf, type Facts, type Keys } from './record';
   import RecordRows from './RecordRows.svelte';
+  import { AS_IT_CAME, listed, toCount, toShape, type Listed, type Shaped } from './shape';
 
   let {
     object,
@@ -21,6 +22,7 @@
     copy,
     onwords,
     onreading,
+    hasRows = $bindable(false),
     record,
     onrecord,
     onfollow,
@@ -39,6 +41,8 @@
     onwords: (words: string | null) => void;
     /** Rows are being read: the connection is taken. */
     onreading: (reading: boolean) => void;
+    /** There is a row to be shown as a record. */
+    hasRows?: boolean;
     /** The selected row is shown as a record too; `onrecord`: it was closed. */
     record: boolean;
     onrecord: () => void;
@@ -51,15 +55,20 @@
   /** The filter the rows are of. */
   let applied = $state('');
   let lastFirst = $state(false);
+  /** The order and the filters the rows are in, by their columns; and why another was not taken. */
+  let shaped = $state.raw<Shaped>(AS_IT_CAME);
+  let refused = $state('');
+  /** The table's columns, kept when a mistake in the filter takes the rows away. */
+  let columns = $state.raw<Page['rows']['columns']>([]);
   let page = $state.raw<Page | null>(null);
   /** Where each page up to this one began, and the rows before it. */
   let trail = $state.raw<{ start: Start; first: number }[]>([]);
   let failure = $state.raw<DbError | null>(null);
-  let reading = $state.raw<{ id: number; since: number; stopping: boolean } | null>(null);
+  let reading = $state.raw<{ id: number; since: number; stopping: boolean; /** Only a column's values: the rows stay. */ values?: boolean } | null>(null);
   let now = $state(0);
   let field: HTMLInputElement | undefined = $state();
   let grid: HTMLElement | undefined = $state();
-  const slow = $derived(!!reading && now - reading.since >= 300);
+  const slow = $derived(!!reading && !reading.values && now - reading.since >= 300);
   const here = $derived(trail[trail.length - 1]);
   const cut = $derived(page?.rows.cut ? leftOut({ ...page.rows, more: false }) : null);
 
@@ -75,23 +84,27 @@
   let structureOf: DbObject | null = null;
 
   let turn = 0;
-  async function read(next: { start: Start; first: number }[]) {
+  /** `want`: another order or other filters by column. When the database refuses them, all stays as it was. */
+  async function read(next: { start: Start; first: number }[], want?: Shaped) {
     // Another choice while one is read: the old one is stopped, not waited for.
     const mine = ++turn;
     if (reading) await stop();
     if (mine !== turn) return;
     reading = { id: mine, since: Date.now(), stopping: false };
     onreading(true);
-    const asked = { schema: object.schema, name: object.name, filter, start: next[next.length - 1].start, lastFirst };
+    refused = '';
+    const as = want ?? shaped;
+    const asked = { schema: object.schema, name: object.name, filter: want ? applied : filter, start: next[next.length - 1].start, lastFirst, shape: toShape(columns, as) };
     try {
       const p = await ask<Page>('db_page', { ask: asked });
       if (mine !== turn) return;
-      [page, trail, applied, failure] = [p, next, asked.filter, null];
+      [page, trail, applied, failure, shaped, columns] = [p, next, asked.filter, null, as, p.rows.columns];
     } catch (e) {
       if (mine !== turn) return;
       const error = asDbError(e);
       // The rows on screen stay when the connection goes: the tab says so above.
-      if (error.kind !== 'ended') [failure, page] = [error, null];
+      if (error.kind !== 'ended' && want && page) refused = error.kind === 'stopped' ? '' : `Not done: ${errorText(error)}`;
+      else if (error.kind !== 'ended') [failure, page] = [error, null];
       // Nothing was read yet: it is, once there is a connection again.
       else if (!page) rowsOf = null;
     } finally {
@@ -99,7 +112,20 @@
       if (mine === turn) onreading(false);
     }
   }
-  const start = () => read([{ start: 'first', first: 0 }]);
+  const start = (want?: Shaped) => read([{ start: 'first', first: 0 }], want);
+  async function values(column: number): Promise<Listed> {
+    if (reading) throw { kind: 'other', message: 'The rows are still being read.' } satisfies DbError;
+    const mine = ++turn;
+    reading = { id: mine, since: Date.now(), stopping: false, values: true };
+    onreading(true);
+    try {
+      const p = await ask<Page>('db_page', { ask: { schema: object.schema, name: object.name, filter: applied, start: 'first', lastFirst, shape: toCount(columns, shaped, column) } });
+      return listed(p.rows.rows, p.rows.more);
+    } finally {
+      if (reading?.id === mine) reading = null;
+      if (mine === turn) onreading(false);
+    }
+  }
   const later = () => page?.next && here && void read([...trail, { start: page.next, first: here.first + page.rows.rows.length }]);
   const earlier = () => trail.length > 1 && void read(trail.slice(0, -1));
 
@@ -110,11 +136,15 @@
   }
   /** The rows as they are shown, for an export. */
   export function shownRows(): Record<string, unknown> {
-    return { schema: object.schema, name: object.name, filter: applied, start: 'first', lastFirst };
+    return { schema: object.schema, name: object.name, filter: applied, start: 'first', lastFirst, shape: toShape(columns, shaped) };
   }
   export function focus() {
     if (view === 'rows') (grid?.querySelector<HTMLElement>('.result-grid') ?? field)?.focus();
   }
+
+  /** Counting a column's values reads every row: without being asked only where that is soon done. All of a
+   *  table on one page is; else PostgreSQL has an estimate. */
+  const isSmall = $derived(!!page && page.rows.elapsedMs < 1000 && ((trail.length === 1 && !page.next && !shaped.filters.length && !applied.trim()) || (object.rows !== null && object.rows >= 0 && object.rows <= 100_000)));
 
   /** For the moment between two tables: the record still reads its rows when the page is gone. */
   const NONE: never[] = [];
@@ -134,6 +164,9 @@
       // The record is whole without them.
       () => {},
     );
+  });
+  $effect(() => {
+    hasRows = !!page?.rows.rows.length;
   });
   /** The filter the next table opens with. */
   let nextFilter = '';
@@ -168,6 +201,7 @@
         rowsOf = o;
         [filter, applied, lastFirst, page, trail, failure] = [nextFilter, '', false, null, [], null];
         nextFilter = '';
+        [shaped, columns, refused] = [AS_IT_CAME, [], ''];
         void start();
       } else if (v === 'structure' && structureOf !== o) {
         structureOf = o;
@@ -240,7 +274,9 @@
           if (connected && !busy && (e.key === 'Enter' || applied)) void start();
         }}
       />
-      {#if page?.key.length}
+      {#if shaped.sort}
+        <span class="quiet">sorted by {columns[shaped.sort.column]?.name}</span>
+      {:else if page?.key.length}
         <button class="tk-btn" title="In the order of {page.key.join(', ')}" disabled={!connected || busy || !!reading} onclick={() => void turnOrder()}>
           <Icon name={lastFirst ? 'moveDown' : 'moveUp'} size={11} />{lastFirst ? 'Highest first' : 'Lowest first'}
         </button>
@@ -268,13 +304,19 @@
           {#if failure.hint}<p class="tk-sel">Hint: {failure.hint}</p>{/if}
           <p class="where">{#if failure.place}Column {failure.place[1]} of the filter{' · '}{/if}{failure.system} {failure.code}</p>
         {/if}
-        <p><button class="tk-btn" disabled={!connected || busy} onclick={() => void start()}>Try Again</button></p>
+        <p><button class="tk-btn" disabled={!connected || busy} onclick={() => {
+          // A column may be gone: without what was asked of it.
+          shaped = AS_IT_CAME;
+          void start();
+        }}>Try Again</button></p>
       </div>
-    {:else if page}
-      {#if cut}<p class="note">{cut}</p>{/if}
-      <div class="grid" bind:this={grid}>
-        <RecordRows columns={page?.rows.columns ?? NONE} rows={page?.rows.rows ?? NONE} first={here?.first ?? 0} {record} facts={facts?.of === object ? facts.are : null} oncopy={copy} onclose={onrecord} {onfollow} />
-        {#if !page.rows.rows.length}<p class="none">{applied.trim() ? 'No row passes the filter.' : 'No rows.'}</p>{/if}
+    {/if}
+    {#if page && !failure}
+      {#if cut && !slow}<p class="note">{cut}</p>{/if}
+      <!-- Read again it stays as it is: its columns' widths, and where it was scrolled to. -->
+      <div class="grid" class:under={slow} inert={slow} bind:this={grid}>
+        <RecordRows columns={page?.rows.columns ?? NONE} rows={page?.rows.rows ?? NONE} first={here?.first ?? 0} {record} facts={facts?.of === object ? facts.are : null} oncopy={copy} onclose={onrecord} {onfollow} {shaped} {dialect} {values} quick={isSmall} trouble={refused} onstop={() => void stop()} onshape={(next) => connected && !busy && void start(next)} />
+        {#if !page.rows.rows.length}<p class="none">{applied.trim() || shaped.filters.length ? 'No row passes the filter.' : 'No rows.'}</p>{/if}
       </div>
     {/if}
   {:else}
@@ -326,6 +368,7 @@
 
 <style>
   .table-view {
+    position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -387,6 +430,11 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+  }
+  .under {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
   }
   .none {
     position: absolute;

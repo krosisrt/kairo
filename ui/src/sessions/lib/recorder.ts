@@ -62,8 +62,10 @@ export class Recorder {
   private prompt = '';
   private loginAtStart = false;
   private keys = 0;
-  /** Pasted lines whose echo has not been seen yet. */
-  private unseen: { step: { send: string }; text: string }[] = [];
+  /** Pasted lines whose echo has not been seen yet. The first of a paste is echoed where the cursor is, so before
+   *  any new line (`here`: the output until then): the same words further down are a program's, such as a token it
+   *  read unseen and prints. */
+  private unseen: { step: { send: string }; text: string; here?: string }[] = [];
   private heard = '';
 
   /** A key (or a paste) from the user in this tab, before it is sent. */
@@ -133,7 +135,7 @@ export class Recorder {
         const text = squash(l);
         if (!text) return;
         if (!this.unseen.length) this.heard = '';
-        this.unseen.push({ step, text });
+        this.unseen.push({ step, text, here: i === 0 ? '' : undefined });
       }
     });
   }
@@ -145,6 +147,10 @@ export class Recorder {
     const shown = squash(plain(this.heard));
     let from = 0;
     this.unseen = this.unseen.filter((u) => {
+      if (u.here !== undefined) {
+        if (!u.here.includes('\n')) u.here = (u.here + text).slice(0, HEARD_MAX);
+        if (!squash(plain(u.here.split('\n', 1)[0])).includes(u.text)) return true;
+      }
       const at = shown.indexOf(u.text, from);
       if (at >= 0) from = at + u.text.length;
       return at < 0;

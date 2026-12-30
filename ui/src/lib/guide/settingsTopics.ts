@@ -3,6 +3,7 @@ export const SETTINGS_TOPICS: Record<string, string> = {
   general: 'settings.overview',
   appearance: 'settings.appearance',
   files: 'settings.file-types',
+  labels: 'window.labels',
   highlights: 'logs.highlighting',
   tools: 'tools.overview',
   shortcuts: 'settings.shortcuts',

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-label-file-find"
+description = "Enables the label_file_find command without any pre-configured scope."
+commands.allow = ["label_file_find"]
+
+[[permission]]
+identifier = "deny-label-file-find"
+description = "Denies the label_file_find command without any pre-configured scope."
+commands.deny = ["label_file_find"]

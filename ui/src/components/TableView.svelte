@@ -19,10 +19,11 @@
   import { sheetTable, type SheetData } from '$lib/table/sheet';
   import { addRow, deleteRows, duplicateRows, setCells, type TableHistory, type TextEdit } from '$lib/table/edit';
   import { toCsv } from '$lib/tools/csv';
+  import type { ColorRule } from '$lib/highlightRules';
   import {
-    cellParts, copyText, duplicateSets, filterRows, filterWords, findCells, fitView, groupTable, isFilterEmpty, isTicked, matchingRows,
+    cardParts, cellParts, copyText, duplicateSets, filterRows, filterWords, findCells, fitView, groupTable, isFilterEmpty, isTicked, matchingRows,
     shownText, sortRows, spread, toggleValue, totals, valueCounts,
-    type Cell, type ColumnFilter, type CopyFormat, type TableView as View,
+    type Cell, type CellPart, type ColumnFilter, type CopyFormat, type TableView as View,
   } from '$lib/table/model';
 
   interface Props {
@@ -40,6 +41,8 @@
     matcher: Matcher | null;
     current: number;
     onHits: (count: number) => void;
+    /** The highlight rules that colour its cells (Settings › Highlighting). */
+    rules?: readonly ColorRule[];
     zoom?: number;
     /** Added to the line numbers shown: the text starts further down in its file (Follow). */
     lineBase?: number;
@@ -60,7 +63,7 @@
     onWheel?: (e: WheelEvent) => void;
   }
   let {
-    text, json, sheet, sheetStrip, saved, onView, matcher, current, onHits, zoom = 1, lineBase = 0, truncated = false, following = false,
+    text, json, sheet, sheetStrip, saved, onView, matcher, current, onHits, rules = [], zoom = 1, lineBase = 0, truncated = false, following = false,
     onEdit, history, onSaveRows, onLeave, onGoToLine, onFlash, onWheel,
   }: Props = $props();
 
@@ -790,6 +793,8 @@
     if (card) void tick().then(() => requestAnimationFrame(() => { if (box) bringIntoView(box.at.r, box.at.c); }));
   });
   const cardRow = $derived(card && box ? shown[box.at.r] : -1);
+  const cardCells = $derived(cardRow < 0 ? [] : table.columns.map((_, c) => shownText(table, cardRow, c) ?? (table.loose ? '' : undefined)));
+  const cardMarked = $derived(cardParts(cardCells, matcher, rules));
 
   /**
    * Show the row a line of the text belongs to; false when it isn't shown. Its first cell with a
@@ -836,7 +841,7 @@
   /** A cell on one line; the row's card shows the whole of it. */
   const MAX_DRAWN = 400;
   const oneLine = (s: string) => s.replace(/\r\n|\r|\n/g, ' ↵ ');
-  const parts = (v: string) => cellParts(v.length > MAX_DRAWN ? `${v.slice(0, MAX_DRAWN)}…` : v, matcher);
+  const parts = (v: string) => cellParts(v.length > MAX_DRAWN ? `${v.slice(0, MAX_DRAWN)}…` : v, matcher, rules);
   const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
   const exact = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 15 });
   const rough = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
@@ -866,8 +871,13 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} />
 
+<!-- A search hit keeps its own colours. -->
+{#snippet marked(list: CellPart[], as: (s: string) => string)}
+  {#each list as p, i (i)}{#if p.hit}<mark class="find-hit">{as(p.text)}</mark>{:else if p.color}<span class="rule" style:color={p.color}>{as(p.text)}</span>{:else}{as(p.text)}{/if}{/each}
+{/snippet}
+
 {#snippet text1(v: string)}
-  {#each parts(v) as p, i (i)}{#if p.hit}<mark class="find-hit">{oneLine(p.text)}</mark>{:else}{oneLine(p.text)}{/if}{/each}
+  {@render marked(parts(v), oneLine)}
 {/snippet}
 
 {#snippet headCell(k: number, left: number)}
@@ -1059,10 +1069,10 @@
         {:else}
           <dl class="card-body selectable">
             {#each table.columns as name, c (c)}
-              {@const v = shownText(table, cardRow, c) ?? (table.loose ? '' : undefined)}
+              {@const v = cardCells[c]}
               {@const formula = table.formulas?.[cardRow]?.[c]}
               <dt class:here={box && cols[box.at.c] === c}>{name}</dt>
-              <dd class:dim={!v}>{#if v === undefined}no cell{:else if v === ''}empty{:else}{#each cellParts(v, matcher) as p, i (i)}{#if p.hit}<mark class="find-hit">{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}{#if formula && formula !== v}<span class="formula">{formula}</span>{/if}</dd>
+              <dd class:dim={!v}>{#if v === undefined}no cell{:else if v === ''}empty{:else}{@render marked(cardMarked[c], (s) => s)}{/if}{#if formula && formula !== v}<span class="formula">{formula}</span>{/if}</dd>
             {/each}
           </dl>
           {#if grouped || !sheet}

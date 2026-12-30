@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 use crate::disk;
 use crate::indexing::{IndexWorker, Job};
+use crate::labels;
 use crate::paths::PathPolicy;
 
 // ---------------------------------------------------------------------------
@@ -106,7 +107,7 @@ fn with_read_conn<T>(f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>)
 /// Run blocking work (file I/O, hashing, search) off the main thread, which
 /// is where Tauri runs synchronous commands — and where a slow one freezes
 /// every window.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
@@ -559,6 +560,7 @@ static SEARCHES: search::SearchGeneration = search::SearchGeneration::new();
 pub async fn search_files(
     query: String,
     options: Option<search::SearchOptions>,
+    app_handle: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<search::SearchOutcome, String> {
     let mine = SEARCHES.next();
@@ -568,8 +570,9 @@ pub async fn search_files(
     let cfg = state.app_cfg.lock().unwrap().to_index_config();
     let opts = options.unwrap_or_default();
     blocking(move || {
+        let (query, _, only) = labels::narrow(&app_handle, &query, &opts)?;
         with_read_conn(|conn| {
-            search::search_with(conn, &query, &opts, &cfg, &|| SEARCHES.current() != mine)
+            search::search_in(conn, &query, &opts, only.as_ref(), &cfg, &|| SEARCHES.current() != mine)
                 .map_err(|e| e.to_string())
         })
     })
@@ -689,14 +692,16 @@ fn indexed_roots(conn: &rusqlite::Connection) -> Result<Vec<String>, String> {
 /// window stops the one before it.
 #[tauri::command]
 pub fn find_start(
-    request: find::FindRequest,
+    mut request: find::FindRequest,
     scope: FindScope,
     window: WebviewWindow,
     state: State<AppState>,
 ) -> Result<u64, String> {
-    // A broken regex or pattern is reported here, before anything runs.
+    // A broken regex or pattern, or a label there is not, is reported here, before anything runs.
+    let (query, names, only) = labels::narrow(window.app_handle(), &request.query, &request.options)?;
+    request = find::FindRequest { query, labels: names, only: only.map(Arc::new), ..request };
     if search::query_matchers(&request.query, &request.options).map_err(|e| e.to_string())?.is_empty() {
-        return Err("Nothing to find".into());
+        return Err(if request.only.is_some() { "Type what to find too: a label alone only narrows it" } else { "Nothing to find" }.into());
     }
     find::PathFilter::new(&request.include, &request.exclude, &[]).map_err(|e| e.to_string())?;
     request.log_filter()?;
@@ -2677,7 +2682,13 @@ pub async fn rename_fs_item(
     let old = state.policy.check_modify(&old_path)?;
     let new = state.policy.check_destination(&new_path)?;
     let (o, n) = (old.clone(), new.clone());
-    blocking(move || std::fs::rename(&o, &n).map_err(|e| e.to_string())).await?;
+    let app = app_handle.clone();
+    blocking(move || {
+        std::fs::rename(&o, &n).map_err(|e| e.to_string())?;
+        labels::follow(&app, |l| l.renamed(&o.to_string_lossy(), &n.to_string_lossy()));
+        Ok(())
+    })
+    .await?;
     worker(&app_handle).submit(Job::Paths(vec![old, new]));
     Ok(())
 }
@@ -2692,10 +2703,13 @@ pub async fn copy_file(
     let src = state.policy.check_read(&src_path)?;
     let dst = state.policy.check_destination(&dst_path)?;
     let d = dst.clone();
+    let app = app_handle.clone();
     blocking(move || {
         // Copied without what SQLite keeps beside it, a database in use would lack its last changes.
         oculus::database_file::while_free(&src, || copy_to_new(&src, &d).map_err(|e| e.to_string()))
-            .unwrap_or_else(|| Err(format!("{} is open as a database: close its tab first", src.display())))
+            .unwrap_or_else(|| Err(format!("{} is open as a database: close its tab first", src.display())))?;
+        labels::follow(&app, |l| l.copied(&src.to_string_lossy(), &d.to_string_lossy()));
+        Ok(())
     })
     .await?;
     worker(&app_handle).submit(Job::Paths(vec![dst]));
@@ -2727,6 +2741,7 @@ pub async fn delete_fs_item(
 ) -> Result<(), String> {
     let p = state.policy.check_modify(&path)?;
     let target = p.clone();
+    let app = app_handle.clone();
     blocking(move || {
         // symlink_metadata: a link is removed as a link, never followed.
         let is_dir = std::fs::symlink_metadata(&target).map(|m| m.is_dir()).unwrap_or(false);
@@ -2735,7 +2750,9 @@ pub async fn delete_fs_item(
         } else {
             std::fs::remove_file(&target)
         }
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        labels::follow(&app, |l| l.deleted(&target.to_string_lossy()));
+        Ok(())
     })
     .await?;
     worker(&app_handle).submit(Job::Paths(vec![p]));

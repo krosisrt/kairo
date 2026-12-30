@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EditorState } from '@codemirror/state';
-import { decorations, findHits, NO_DECORATIONS } from './decorations';
+import { decorations, findHits, NO_DECORATIONS, rulesInPart } from './decorations';
+import { ruleRanges } from '../highlightRules';
 import { buildMatcher, DEFAULT_SEARCH_OPTIONS } from '../searchQuery';
 
 function full(state: EditorState) {
@@ -32,5 +33,19 @@ describe('find hits after edits', () => {
     state = state.update({ changes: [{ from: 0, insert: 'x' }, { from: 14, insert: 'err ' }] }).state;
     const fresh = EditorState.create({ doc: state.doc.toString(), extensions: [decorations({ ...NO_DECORATIONS, matcher })] });
     expect(state.field(findHits)).toEqual(fresh.field(findHits));
+  });
+});
+
+describe('the rules on a part of a long line', () => {
+  const rules = [{ re: /err\d+/gi, color: '#ff0000' }, { re: /^\[|\]$/g, color: '#00ff00' }, { re: /(?<=took )\d+ ms/g, color: '#0000ff' }];
+  const line = `[${Array.from({ length: 5000 }, (_, i) => `err${i} took ${i} ms`).join(', ')}]`;
+
+  it('are those of the whole line, cut to the part', () => {
+    const whole = ruleRanges(line, rules);
+    for (const [start, end] of [[0, 3000], [40_001, 52_345], [line.length - 2000, line.length]]) {
+      expect(rulesInPart(line, { start, end }, rules)).toEqual(whole
+        .filter((r) => r.end > start && r.start < end)
+        .map((r) => ({ ...r, start: Math.max(r.start, start), end: Math.min(r.end, end) })));
+    }
   });
 });

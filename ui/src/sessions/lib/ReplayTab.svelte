@@ -16,7 +16,7 @@
   import Icon from './Icon.svelte';
   import { appearance } from './interface.svelte';
   import { customSchemes } from '$lib/customSchemes.svelte';
-  import { terminalOptions } from './theme';
+  import { terminalCursor, terminalOptions } from './theme';
   import { dueCount, parseCast, playClock, playTimes, resizeOf, type Recording } from './logs';
   import type { Tab } from './tabs.svelte';
 
@@ -83,6 +83,7 @@
     term.options.drawBoldTextInBrightColors = o.drawBoldTextInBrightColors;
     if (o.fontFamily) term.options.fontFamily = o.fontFamily;
     if (o.fontSize) term.options.fontSize = o.fontSize;
+    term.options.cursorStyle = terminalCursor(terminalSetting).shape;
     box.style.background = o.theme?.background ?? '';
     then(fitScale);
   }

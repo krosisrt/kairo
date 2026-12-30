@@ -23,8 +23,10 @@
     /** Which reference modal is open. Bound so the parent's Escape handler can
         close it instead of closing the whole settings window. */
     reference?: null | 'palette' | 'languages';
+    /** Shows this key in Shortcuts, to change it. */
+    onshortcut: (id: string) => void;
   }
-  let { draft = $bindable(), onpickrequest, reference = $bindable(null) }: Props = $props();
+  let { draft = $bindable(), onpickrequest, reference = $bindable(null), onshortcut }: Props = $props();
 
   // ── helpers ─────────────────────────────────────────────
   /** Rules added in this session open ready to fill in. */
@@ -104,8 +106,9 @@
       </label>
       <label class="toggle-item">
         <Checkbox bind:checked={draft.onTheFlyHighlight} label="On-the-fly highlight" />
-        <span>On-the-fly highlight ({keyLabel('pinHighlight')})</span>
+        <span>On-the-fly highlight ({keyLabel('pinHighlight') || 'no key'})</span>
       </label>
+      <button class="ref-btn" onclick={() => onshortcut('pinHighlight')} aria-label="Change the key of On-the-fly highlight">Change Key…</button>
     </div>
     <div class="ref-row">
       <button class="ref-btn" onclick={() => (reference = 'palette')}>Syntax colors…</button>
@@ -116,6 +119,16 @@
   <!-- ── Global highlights ───────────────────────────────── -->
   <section>
     <h3 class="section-title">Global highlights</h3>
+    <div class="toggle-row">
+      <label class="toggle-item">
+        <Checkbox bind:checked={draft.rulesInTables} label="Also in tables" />
+        <span>Also in tables</span>
+      </label>
+      <label class="toggle-item">
+        <Checkbox bind:checked={draft.rulesInPreview} label="Also in rendered Markdown" />
+        <span>Also in rendered Markdown</span>
+      </label>
+    </div>
     <div class="rule-list">
       {#each draft.globalHighlights as rule, rIdx (rule.id)}
         <RuleRow bind:rule={draft.globalHighlights[rIdx]} startOpen={added.has(rule.id)}

@@ -20,7 +20,7 @@ to your servers with the `ssh` program of your system. Files and terminals are t
 | --- | --- |
 | [01-concepts.md](01-concepts.md) | Folders and the index, hosts and sessions, where Kairo keeps things |
 | [02-getting-started.md](02-getting-started.md) | Install Kairo, add a folder, open one file, write a note, open a terminal |
-| [03-the-window.md](03-the-window.md) | The title bar, the sidebar, tabs, the buttons over a document, panes, several windows |
+| [03-the-window.md](03-the-window.md) | The title bar, the sidebar, labels, tabs, the buttons over a document, panes, several windows |
 | [04-finding-things.md](04-finding-things.md) | The search field, **Find** in many files, replacing with a way back |
 | [05-markdown-and-diagrams.md](05-markdown-and-diagrams.md) | Previews, footnotes and formulas, Mermaid and PlantUML diagrams, slides, export |
 | [06-logs-and-highlighting.md](06-logs-and-highlighting.md) | Following a log, large files, colours for what matters |
@@ -61,6 +61,7 @@ to your servers with the `ssh` program of your system. Files and terminals are t
 | Task | Where |
 | --- | --- |
 | Find and replace in one file, or in many | [In one file](04-finding-things.md#search.one-file), [in many](04-finding-things.md#search.replace) |
+| Find a file again by a label | [03-the-window.md](03-the-window.md#window.labels) |
 | Give a note to someone without Kairo | [05-markdown-and-diagrams.md](05-markdown-and-diagrams.md#markdown.export) |
 | Keep a password, or forget it | [11-ssh-hosts.md](11-ssh-hosts.md#hosts.passwords) |
 | Make production hosts stand out | [11-ssh-hosts.md](11-ssh-hosts.md#hosts.folders) |

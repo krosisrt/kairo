@@ -1,3 +1,4 @@
+import type { MenuEntry } from './contextMenu';
 import type { RunPlace } from './tauri';
 import { commandsOf } from './runBlocks';
 
@@ -68,4 +69,13 @@ export function runChoices(hosts: readonly RunHost[], tabs: readonly RunTab[]): 
     });
   }
   return out;
+}
+
+/** The right-click menu's Run In ▸: the same places, the hosts as a tree of their folders (`hosts`,
+ *  as the menu of + has them) instead of one long list. */
+export function runMenu(choices: readonly RunChoice[], hosts: MenuEntry[], run: (place: RunPlace) => void): MenuEntry[] {
+  const of = (kind: RunChoice['kind']) =>
+    choices.filter((c) => c.kind === kind).map((c): MenuEntry => ({ label: c.description ? `${c.label} — ${c.description}` : c.label, action: () => run(c.place) }));
+  const parts = [of('local'), hosts.length ? [{ label: 'New Tab on', submenu: hosts }] : [], of('tab')].filter((p) => p.length);
+  return parts.flatMap((p, i): MenuEntry[] => (i ? ['separator', ...p] : p));
 }

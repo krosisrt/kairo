@@ -5,9 +5,17 @@
    * row numbers stay in place (sticky). Measured with 10,000 rows of 30 columns: ui/bench.
    */
   import { onMount, untrack } from 'svelte';
+  import Icon from './Icon.svelte';
   import { boxOf, colCount, colWindow, copyText, edges, firstWidths, fitText, PAD, ROW, rowAt, rowWindow, type Column, type Selection, type Value } from './resultGrid';
 
-  let { columns, rows, first = 0, oncopy, oncurrent }: { columns: Column[]; rows: Value[][]; /** Rows on the pages before this one, for the numbers. */ first?: number; oncopy?: (text: string) => void; /** The row the selection ends in; null: nothing is selected. */ oncurrent?: (r: number | null) => void } = $props();
+  let { columns, rows, first = 0, oncopy, oncurrent, sort = null, filtered = [], onsort, onfilter }: { columns: Column[]; rows: Value[][]; /** Rows on the pages before this one, for the numbers. */ first?: number; oncopy?: (text: string) => void; /** The row the selection ends in; null: nothing is selected. */ oncurrent?: (r: number | null) => void;
+    /** The column the rows are in the order of, and those with a filter. */
+    sort?: { column: number; down: boolean } | null;
+    filtered?: readonly number[];
+    /** A column's name was clicked; without it the rows stay as they came. */
+    onsort?: (c: number) => void;
+    /** Its funnel was: `left`, where the column begins in the grid. */
+    onfilter?: (c: number, left: number) => void } = $props();
 
   let box: HTMLDivElement | undefined = $state();
   let top = $state(0);
@@ -212,8 +220,16 @@
     <div class="no" style:width="{gutter}px"></div>
     {#each cSlots as slot (slot)}
       {@const c = rowAt(slot, cFrom, cn)}
-      <div class="th" class:num={columns[c].numeric} role="columnheader" style:left="{gutter + at[c]}px" style:width="{widths[c]}px" title="{columns[c].name} {columns[c].typeName}">
-        <span>{columns[c].name}<i>{columns[c].typeName}</i></span>
+      <div class="th" class:num={columns[c].numeric} role="columnheader" style:left="{gutter + at[c]}px" style:width="{widths[c]}px" title="{columns[c].name} {columns[c].typeName}{onsort ? ' · click to sort' : ''}" aria-sort={sort?.column === c ? (sort.down ? 'descending' : 'ascending') : undefined}>
+        {#if onsort}
+          <button type="button" class="name" onclick={() => onsort(c)}>
+            <span>{columns[c].name}<i>{columns[c].typeName}</i></span>
+            {#if sort?.column === c}<Icon name={sort.down ? 'moveDown' : 'moveUp'} size={11} />{/if}
+          </button>
+          <button type="button" class="funnel" class:on={filtered.includes(c)} aria-label="Filter {columns[c].name}" title="Filter this column" onclick={() => onfilter?.(c, gutter + at[c] - left)}><Icon name="filter" size={11} /></button>
+        {:else}
+          <span>{columns[c].name}<i>{columns[c].typeName}</i></span>
+        {/if}
         <div class="grip" role="presentation" onpointerdown={(e) => resize(e, c)}></div>
       </div>
     {/each}
@@ -290,6 +306,62 @@
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    width: calc(100% + 24px);
+    height: 100%;
+    margin: 0 -12px;
+    padding: 0 12px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  .num .name {
+    flex-direction: row-reverse;
+  }
+  .name span {
+    min-width: 0;
+  }
+  .name :global(svg) {
+    flex: none;
+  }
+  .name:focus-visible,
+  .funnel:focus-visible {
+    outline-offset: -2px;
+  }
+  /* Over the end of the name, so a column needs no more room for it. */
+  .funnel {
+    position: absolute;
+    top: 2px;
+    right: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 17px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: var(--bg-sidebar-solid);
+    color: var(--text-secondary);
+    opacity: 0;
+  }
+  .th:hover .funnel,
+  .funnel:focus-visible,
+  .funnel.on {
+    opacity: 1;
+  }
+  .funnel:hover {
+    color: var(--text-primary);
+  }
+  .funnel.on {
+    color: var(--accent-line);
   }
   .th i {
     margin-left: 6px;

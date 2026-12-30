@@ -11,8 +11,9 @@
 //! (and [`PER_FILE_HITS`] per file), each line cut to [`LINE_CHARS`]; beyond
 //! that, files and hits are still counted.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
@@ -63,9 +64,21 @@ pub struct FindRequest {
     /// Logs only: lines from / until this time ("2026-11-13 14:32"; empty = open).
     pub log_since: String,
     pub log_until: String,
+    /// The labels the query asked for, taken out of it by `find_start`, and the files that have them all.
+    #[serde(skip)]
+    pub labels: Vec<String>,
+    #[serde(skip)]
+    pub only: Option<Arc<HashSet<String>>>,
 }
 
 impl FindRequest {
+    /// Which files it looks at.
+    fn filter(&self, roots: &[String]) -> Result<PathFilter> {
+        let mut filter = PathFilter::new(&self.include, &self.exclude, roots)?;
+        filter.only = self.only.clone();
+        Ok(filter)
+    }
+
     /// The request's log filter (errors in the times are reported by `find_start`).
     pub fn log_filter(&self) -> Result<LogFilter, String> {
         LogFilter::new(self.log_level, &self.log_since, &self.log_until)
@@ -162,6 +175,8 @@ pub struct Doc {
 pub struct PathFilter {
     include: Option<GlobSet>,
     exclude: Option<GlobSet>,
+    /// Narrowed to these files, by labels.
+    only: Option<Arc<HashSet<String>>>,
     roots: Vec<String>,
 }
 
@@ -198,7 +213,7 @@ impl PathFilter {
         let mut roots: Vec<String> = roots.iter().map(|r| r.trim_end_matches('/').to_string()).collect();
         // The deepest folder first, for nested indexed folders.
         roots.sort_by_key(|r| std::cmp::Reverse(r.len()));
-        Ok(PathFilter { include: glob_set(include)?, exclude: glob_set(exclude)?, roots })
+        Ok(PathFilter { include: glob_set(include)?, exclude: glob_set(exclude)?, only: None, roots })
     }
 
     /// `path` relative to the indexed folder holding it.
@@ -212,6 +227,9 @@ impl PathFilter {
     }
 
     pub fn allows(&self, path: &str) -> bool {
+        if self.only.as_ref().is_some_and(|o| !o.contains(path)) {
+            return false;
+        }
         let rel = self.relative(path);
         if let Some(inc) = &self.include {
             if !inc.is_match(rel) && !inc.is_match(path) {
@@ -545,7 +563,7 @@ pub fn find_indexed(
     let started = Instant::now();
     let matchers = matchers_for(req)?;
     let logs = req.log_filter().map_err(|e| anyhow!(e))?;
-    let filter = PathFilter::new(&req.include, &req.exclude, roots)?;
+    let filter = req.filter(roots)?;
     let context = usize::from(req.context_lines.min(MAX_CONTEXT));
     let terms = if req.options.regex { Vec::new() } else { parse_terms(&req.query) };
     let mut stats = FindStats::default();
@@ -634,7 +652,7 @@ pub fn find_in_docs(
     let started = Instant::now();
     let matchers = matchers_for(req)?;
     let logs = req.log_filter().map_err(|e| anyhow!(e))?;
-    let filter = PathFilter::new(&req.include, &req.exclude, roots)?;
+    let filter = req.filter(roots)?;
     let context = usize::from(req.context_lines.min(MAX_CONTEXT));
     let mut stats = FindStats::default();
     let mut budget = Budget { left: MAX_HITS, truncated: false };
@@ -787,7 +805,7 @@ pub fn find_folder(
     let matchers = matchers_for(req)?;
     let logs = req.log_filter().map_err(|e| anyhow!(e))?;
     let root_s = root.to_string_lossy().into_owned();
-    let filter = PathFilter::new(&req.include, &req.exclude, std::slice::from_ref(&root_s))?;
+    let filter = req.filter(std::slice::from_ref(&root_s))?;
     let context = usize::from(req.context_lines.min(MAX_CONTEXT));
     let max_bytes = max_file_bytes(req);
     let walker = folder_walker(root, req);
@@ -898,7 +916,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// A Markdown report: a summary table, then every kept hit as
 /// `path:line:col  text` (⌘-click opens it), grouped by file.
 pub fn report_markdown(req: &FindRequest, info: &ReportInfo, stats: &FindStats, files: &[FileHits], roots: &[String]) -> String {
-    let filter = PathFilter { include: None, exclude: None, roots: {
+    let filter = PathFilter { include: None, exclude: None, only: None, roots: {
         let mut r: Vec<String> = roots.iter().map(|r| r.trim_end_matches('/').to_string()).collect();
         r.sort_by_key(|r| std::cmp::Reverse(r.len()));
         r
@@ -909,6 +927,9 @@ pub fn report_markdown(req: &FindRequest, info: &ReportInfo, stats: &FindStats, 
     out.push_str(&format!("| Searched | {} |\n", md_cell(&info.when)));
     out.push_str(&format!("| Scope | {} |\n", md_cell(&info.scope)));
     out.push_str(&format!("| Options | {} |\n", options_text(&req.options)));
+    if !req.labels.is_empty() {
+        out.push_str(&format!("| Labels | {} |\n", md_cell(&req.labels.join(", "))));
+    }
     let part = match req.syntax {
         SyntaxScope::Anywhere => None,
         SyntaxScope::Code => Some("Code only"),
@@ -1037,6 +1058,7 @@ pub fn report_csv(files: &[FileHits]) -> String {
 pub fn report_json(req: &FindRequest, info: &ReportInfo, stats: &FindStats, files: &[FileHits]) -> String {
     let v = serde_json::json!({
         "query": req.query,
+        "labels": req.labels,
         "options": req.options,
         "include": req.include,
         "exclude": req.exclude,

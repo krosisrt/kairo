@@ -77,6 +77,40 @@ export interface Tab {
   warn?: { label: string | null; colour: string | null } | null;
 }
 
+/** Something is open in the tab: a session (one that ended too, until its tab goes), a host's files, a database. Not a
+ *  tab restored at the start and not shown since, nor a replay. */
+export const isOpen = (t: Tab): boolean => t.state !== 'idle' || t.kind === 'files' || t.db?.state === 'open';
+
+/** How a session that is no longer up stands; '' for one that is. */
+export function stateWords(t: Tab): string {
+  if (t.state === 'closed') return 'Ended';
+  if (t.state === 'disconnected') return 'Disconnected';
+  return t.state === 'failed' ? 'Not connected' : '';
+}
+
+/** What is open of one host: its count in the host list, and how that is coloured. */
+export interface OpenHere {
+  count: number;
+  /** One that dropped, or did not connect, comes first: it is what needs a look. */
+  look: 'up' | 'dropped' | null;
+  /** "2 open tabs, 1 not connected" */
+  words: string;
+}
+
+/** The hosts with something open, by the name their tabs have. */
+export function openHere(all: Tab[]): Record<string, OpenHere> {
+  const of: Record<string, Tab[]> = {};
+  for (const t of all) if (t.target && isOpen(t)) (of[t.target] ??= []).push(t);
+  return Object.fromEntries(
+    Object.entries(of).map(([host, open]) => {
+      const dropped = open.filter((t) => t.state === 'disconnected' || t.state === 'failed').length;
+      const up = open.some((t) => t.state === 'running' || t.kind === 'files' || t.db?.state === 'open');
+      const words = `${open.length} open ${open.length === 1 ? 'tab' : 'tabs'}${dropped ? `, ${dropped} not connected` : ''}`;
+      return [host, { count: open.length, look: dropped ? 'dropped' : up ? 'up' : null, words }];
+    }),
+  );
+}
+
 /** The tabs that receive what is typed in `from` while broadcasting: included, running, not
  *  `from` itself. */
 export function broadcastTargets(all: Tab[], from: number): Tab[] {

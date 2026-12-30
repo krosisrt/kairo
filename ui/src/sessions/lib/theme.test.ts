@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cursorSetting,
+  terminalCursor,
   contentColors,
   describeTerminal,
   dimInactive,
@@ -13,8 +15,9 @@ import {
 // that the terminal looks the same after moving to theme-kit.
 const darkTheme = {
   background: '#0e0e0e',
-  foreground: '#e8e8e8',
-  cursor: '#e8e8e8',
+  // The interface's text since theme-kit 0.16.1, not M2's #e8e8e8 (owner, 2026-12-29).
+  foreground: '#cdcdd4',
+  cursor: '#cdcdd4',
   cursorAccent: '#0e0e0e',
   selectionBackground: '#4a4a4a',
   selectionInactiveBackground: '#333333',
@@ -154,6 +157,18 @@ describe('contentColors and terminalSetting', () => {
     expect(describeTerminal({ follow: 'fixed', fixed: 'nord', min_contrast: 7, overrides: { fixed: { background: '#000' } } })).toBe(
       'nord, with changes, contrast 7:1',
     );
+  });
+});
+
+describe('the cursor (OCU-134)', () => {
+  it('is a blinking block unless said otherwise', () => {
+    for (const none of [undefined, {}, { cursor_shape: 'star', cursor_blink: 'no' }]) expect(terminalCursor(none)).toEqual({ shape: 'block', blink: true });
+    expect(terminalCursor({ cursor_shape: 'bar', cursor_blink: false })).toEqual({ shape: 'bar', blink: false });
+  });
+
+  it('writes only what is not the default, and reads it back', () => {
+    expect(cursorSetting({ shape: 'block', blink: true })).toEqual({});
+    for (const c of [{ shape: 'underline', blink: true }, { shape: 'block', blink: false }] as const) expect(terminalCursor(cursorSetting(c))).toEqual(c);
   });
 });
 

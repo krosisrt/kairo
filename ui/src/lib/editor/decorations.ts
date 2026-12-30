@@ -4,19 +4,14 @@
  * rainbow CSV, find hits and the line of a JSON error.
  *
  * All of it is computed for the visible lines only — the old pipeline built
- * HTML for every rendered row — except the list of find hits, which covers the
+ * HTML for every rendered row — and of a very long line (minified JSON) only
+ * for the part in view. Except the list of find hits, which covers the
  * whole document so that "3/17" and next/previous see every occurrence.
  */
 import { StateEffect, StateField, type Range, type Text, type Extension, type Transaction } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { ruleRanges, type ColorRule, type RuleRange } from '../highlightRules';
 import { findRanges, type Matcher } from '../searchQuery';
-
-export interface ColorRule {
-  /** Global (`g`) regex; its lastIndex is reset before each use. */
-  re: RegExp;
-  /** #rrggbb, validated when settings load. */
-  color: string;
-}
 
 export interface PinnedTerm {
   text: string;
@@ -159,80 +154,93 @@ const currentMatchLine = Decoration.line({ class: 'cm-match-line cm-current-matc
 const errorLine = Decoration.line({ class: 'cm-json-error' });
 const csvSep = Decoration.mark({ class: 'csv-sep' });
 
+/** Longer lines are painted only where they are in view: one of 8 MB has 100,000s of matches. */
+export const LONG_LINE = 10_000;
+/** How far around that part the rules look, for a match that starts or ends outside it. */
+const AROUND = 1000;
+
+/**
+ * And no more than this of them at once, several screens full. While CodeMirror works out how a long
+ * line wraps it takes all of it as visible for a moment, and paints again when it knows.
+ */
+const MOST = 100_000;
+
+/** The part of a line to paint, as offsets in it. */
+export interface Part { start: number; end: number }
+
 /** Leading whitespace in indent units: a tab, or up to `tabSize` spaces. */
-function paintIndent(text: string, from: number, tabSize: number, out: Range<Decoration>[]) {
+function paintIndent(text: string, from: number, part: Part, tabSize: number, out: Range<Decoration>[]) {
   let i = 0;
   let level = 0;
-  while (i < text.length) {
+  while (i < part.end) {
     let j = i;
     if (text[i] === '\t') j = i + 1;
     else while (j < Math.min(i + tabSize, text.length) && text[j] === ' ') j++;
     if (j === i) break;
     const bg = INDENT_COLORS[level % INDENT_COLORS.length];
-    out.push(mark(`indent:${bg}`, () => Decoration.mark({ attributes: { style: `background:${bg}` } })).range(from + i, from + j));
+    if (j > part.start) {
+      out.push(mark(`indent:${bg}`, () => Decoration.mark({ attributes: { style: `background:${bg}` } })).range(from + i, from + j));
+    }
     i = j;
     level++;
   }
 }
 
 /** CSV columns (quotes respected) in rotating colours, delimiters dimmed. */
-function paintCsv(text: string, delim: string, from: number, out: Range<Decoration>[]) {
+function paintCsv(text: string, delim: string, from: number, part: Part, out: Range<Decoration>[]) {
   if (!text.includes(delim)) return;
   let start = 0;
   let col = 0;
   let quoted = false;
   const column = (end: number) => {
-    if (end > start) {
+    if (end > start && end > part.start) {
       const c = col % CSV_COLORS;
       out.push(mark(`csv:${c}`, () => Decoration.mark({ class: `csv-c${c}` })).range(from + start, from + end));
     }
     col++;
   };
-  for (let i = 0; i < text.length; i++) {
+  // From the line's start, also when only a part is painted: the columns are counted from there.
+  for (let i = 0; i < text.length && start < part.end; i++) {
     const ch = text[i];
     if (ch === '"') {
       if (quoted && text[i + 1] === '"') i++;
       else quoted = !quoted;
     } else if (ch === delim && !quoted) {
       column(i);
-      out.push(csvSep.range(from + i, from + i + 1));
+      if (i >= part.start) out.push(csvSep.range(from + i, from + i + 1));
       start = i + 1;
     }
   }
-  column(text.length);
+  if (start < part.end) column(text.length);
 }
 
-/** The user's colour rules; the first rule to claim a span keeps it. */
-function paintRules(text: string, from: number, rules: ColorRule[], out: Range<Decoration>[]) {
-  const taken: [number, number][] = [];
-  for (const { re, color } of rules) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
-      const s = m.index;
-      const e = s + m[0].length;
-      if (e === s) {
-        re.lastIndex++;
-        continue;
-      }
-      if (taken.some(([a, b]) => s < b && e > a)) continue;
-      taken.push([s, e]);
-      // The colour goes through a custom property and applies to everything
-      // inside the span, so it wins over syntax colours however the marks nest.
-      out.push(
-        mark(`rule:${color}`, () => Decoration.mark({ class: 'cm-rule', attributes: { style: `--rule-color:${color}` } }))
-          .range(from + s, from + e),
-      );
-    }
+/** The rules' ranges in a part of a line. Exported for its test. */
+export function rulesInPart(text: string, part: Part, rules: ColorRule[]): RuleRange[] {
+  // Cut only at the end: `^` and what a rule wants before its match still see the line as it is.
+  const seen = part.end + AROUND < text.length ? text.slice(0, part.end + AROUND) : text;
+  return ruleRanges(seen, rules, Math.max(0, part.start - AROUND))
+    .filter((r) => r.end > part.start && r.start < part.end)
+    .map((r) => ({ ...r, start: Math.max(r.start, part.start), end: Math.min(r.end, part.end) }));
+}
+
+function paintRules(text: string, from: number, part: Part, rules: ColorRule[], out: Range<Decoration>[]) {
+  for (const { start, end, color } of rulesInPart(text, part, rules)) {
+    // The colour goes through a custom property and applies to everything
+    // inside the span, so it wins over syntax colours however the marks nest.
+    out.push(
+      mark(`rule:${color}`, () => Decoration.mark({ class: 'cm-rule', attributes: { style: `--rule-color:${color}` } }))
+        .range(from + start, from + end),
+    );
   }
 }
 
-function paintPinned(text: string, from: number, pinned: PinnedTerm[], out: Range<Decoration>[]) {
+function paintPinned(text: string, from: number, part: Part, pinned: PinnedTerm[], out: Range<Decoration>[]) {
   for (const { text: term, background } of pinned) {
     if (!term) continue;
     const deco = mark(`pin:${background}`, () =>
       Decoration.mark({ attributes: { style: `background:${background};border-radius:2px` } }));
-    for (let i = text.indexOf(term); i !== -1; i = text.indexOf(term, i + term.length)) {
+    const seen = part.end < text.length ? text.slice(0, part.end + term.length) : text;
+    for (let i = seen.indexOf(term, Math.max(0, part.start - term.length)); i !== -1; i = seen.indexOf(term, i + term.length)) {
       out.push(deco.range(from + i, from + i + term.length));
     }
   }
@@ -257,33 +265,39 @@ function build(view: EditorView): DecorationSet {
   const tabSize = state.tabSize;
   const out: Range<Decoration>[] = [];
 
-  // Visible ranges can share a line (around a fold); paint each line once.
+  // Visible ranges can share a line (around a fold, or in a long line); paint each line once, a long
+  // one a part at a time.
   let lastLine = 0;
+  let left = MOST;
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to; ) {
       const line = state.doc.lineAt(pos);
-      if (line.number <= lastLine) {
+      const again = line.number <= lastLine;
+      const long = line.length > LONG_LINE;
+      if (again && !long) {
         pos = line.to + 1;
         continue;
       }
       lastLine = line.number;
       const text = line.text;
-      if (cfg.indentRainbow) paintIndent(text, line.from, tabSize, out);
-      if (cfg.csv) paintCsv(text, cfg.csv, line.from, out);
-      if (cfg.rules.length) paintRules(text, line.from, cfg.rules, out);
-      if (cfg.pinned.length) paintPinned(text, line.from, cfg.pinned, out);
+      const part = long ? { start: pos - line.from, end: Math.min(to, line.to, pos + left) - line.from } : { start: 0, end: text.length };
+      if (long) left -= part.end - part.start;
+      if (cfg.indentRainbow) paintIndent(text, line.from, part, tabSize, out);
+      if (cfg.csv) paintCsv(text, cfg.csv, line.from, part, out);
+      if (cfg.rules.length) paintRules(text, line.from, part, cfg.rules, out);
+      if (cfg.pinned.length) paintPinned(text, line.from, part, cfg.pinned, out);
 
-      let onLine = false;
-      let currentOnLine = false;
-      for (let h = firstHitAfter(hits, line.from); h < hits.length && hits[h].from <= line.to; h++) {
-        const s = Math.max(hits[h].from, line.from);
-        const e = Math.min(hits[h].to, line.to);
+      const end = line.from + part.end;
+      for (let h = firstHitAfter(hits, line.from + part.start); h < hits.length && hits[h].from <= end; h++) {
+        const s = Math.max(hits[h].from, line.from + part.start);
+        const e = Math.min(hits[h].to, end);
         if (e > s) out.push((h === cfg.current ? currentHitMark : hitMark).range(s, e));
-        onLine = true;
-        if (h === cfg.current) currentOnLine = true;
       }
-      if (onLine) out.push((currentOnLine ? currentMatchLine : matchLine).range(line.from));
-      if (line.number - 1 === cfg.errorLine) out.push(errorLine.range(line.from));
+      if (!again) {
+        const on = (hit: Hit | undefined) => !!hit && hit.to > line.from && hit.from <= line.to;
+        if (on(hits[firstHitAfter(hits, line.from)])) out.push((on(hits[cfg.current]) ? currentMatchLine : matchLine).range(line.from));
+        if (line.number - 1 === cfg.errorLine) out.push(errorLine.range(line.from));
+      }
 
       pos = line.to + 1;
     }

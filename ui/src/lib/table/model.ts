@@ -3,6 +3,7 @@
  * read by ./csv, and another source (an Excel sheet) only has to make a `TableData`.
  */
 import { rowsToMarkdown, toCsv } from '$lib/tools/csv';
+import { type ColorRule, ruleRanges } from '$lib/highlightRules';
 import { findRanges, type Matcher } from '$lib/searchQuery';
 
 export type ColumnKind = 'text' | 'number' | 'date';
@@ -239,19 +240,47 @@ export function findCells(t: TableData, rows: number[], cols: number[], m: Match
   return out;
 }
 
-/** A cell's text in parts, the hits apart (drawn as text, never as HTML). */
-export function cellParts(v: string, m: Matcher | null): { text: string; hit: boolean }[] {
+export interface CellPart {
+  text: string;
+  hit: boolean;
+  /** The colour a highlight rule gives it. */
+  color?: string;
+}
+
+/** A row's card shows its cells whole, maybe megabytes of them: the rules colour this much from its start. */
+const MAX_COLOURED = 100_000;
+/** What the rules colour in one cell of the table, where a screen has a thousand of them. */
+const MAX_COLOURS = 20;
+
+/**
+ * A cell's text in parts, the hits and what the rules colour apart (drawn as text, never as HTML).
+ * Every colour is a node on the page and the file is anybody's: only `most` of them, in its first `chars`.
+ */
+export function cellParts(v: string, m: Matcher | null, rules: readonly ColorRule[] = [], most = MAX_COLOURS, chars = MAX_COLOURED): CellPart[] {
   const hits = m ? findRanges(v, m) : [];
-  if (!hits.length) return [{ text: v, hit: false }];
-  const out: { text: string; hit: boolean }[] = [];
-  let at = 0;
-  for (const h of hits) {
-    if (h.start > at) out.push({ text: v.slice(at, h.start), hit: false });
-    out.push({ text: v.slice(h.start, h.end), hit: true });
-    at = h.end;
-  }
-  if (at < v.length) out.push({ text: v.slice(at), hit: false });
-  return out;
+  const colours = rules.length && chars > 0 ? ruleRanges(v.slice(0, chars), rules).slice(0, most) : [];
+  if (!hits.length && !colours.length) return [{ text: v, hit: false }];
+  const cuts = [...new Set([0, v.length, ...[...hits, ...colours].flatMap((r) => [r.start, r.end])])].sort((a, b) => a - b);
+  // Both lists are in order and every edge is a cut: one look along each is enough.
+  let h = 0;
+  let c = 0;
+  return cuts.slice(1).map((end, i) => {
+    const start = cuts[i];
+    while (h < hits.length && hits[h].end <= start) h++;
+    while (c < colours.length && colours[c].end <= start) c++;
+    const color = colours[c]?.start <= start ? colours[c].color : undefined;
+    return { text: v.slice(start, end), hit: hits[h]?.start <= start, ...(color && { color }) };
+  });
+}
+
+/** The cells of a row's card, each in parts: whole, and what the rules may colour shared by all of them. */
+export function cardParts(cells: readonly (string | undefined)[], m: Matcher | null, rules: readonly ColorRule[] = []): CellPart[][] {
+  let left = MAX_COLOURED;
+  return cells.map((v = '') => {
+    const parts = cellParts(v, m, rules, Infinity, left);
+    left = Math.max(0, left - v.length);
+    return parts;
+  });
 }
 
 // ── Grouping ───────────────────────────────────────────────────────────────

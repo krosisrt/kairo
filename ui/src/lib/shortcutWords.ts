@@ -22,7 +22,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Record<string, string> }[]
     title: 'Editing',
     items: {
       save: 'Save', saveAs: 'Save As…', undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select all',
-      find: 'Find in file', findReplace: 'Find and replace', pinHighlight: 'Pin highlight',
+      find: 'Find in file', findReplace: 'Find and replace', pinHighlight: 'Highlight the selected text (on the fly)',
     },
   },
   {

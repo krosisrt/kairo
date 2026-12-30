@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use skein::db::browse::{Ask, Kind, Page, Start};
 use skein::db::sqlite::{Sqlite, SqliteParams};
 use skein::db::export::{Format, What};
+use skein::db::shape::{ColumnFilter, Shape, Sort, Values};
 use skein::db::{Database, DbError, Refused, Rows, Way};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -412,6 +413,61 @@ async fn pages_show_every_row_once() {
     assert!(c.page(&odd, 10).await.unwrap_err().to_string().contains("first page"));
 }
 
+fn shape(columns: &[&str], sort: Option<(usize, bool)>, filters: Vec<ColumnFilter>) -> Shape {
+    Shape { columns: columns.iter().map(|c| c.to_string()).collect(), sort: sort.map(|(column, down)| Sort { column, down }), filters, count: None }
+}
+
+/// OCU-131: over all of the rows, not only the page's.
+#[tokio::test(flavor = "multi_thread")]
+async fn sorted_and_filtered_by_a_column() {
+    let f = Folder::new();
+    let (p, _) = f.made(
+        "shape.db",
+        "create table t (id integer primary key, word text, n real, day text);
+         insert into t values (1, 'Beta', 2, '2026-01-05 10:00'), (2, null, 10, '2026-01-06'), (3, 'alpha', null, '2026-01-07'),
+           (4, 'it''s', 2, null), (5, 'beta', 3.5, '2026-01-05'), (6, '', -1, '2025-12-31');",
+    );
+    let c = open(&p).await;
+    let names = ["id", "word", "n", "day"];
+    let ids = async |shape: Shape, filter: &str| {
+        let (mut start, mut all) = (Start::First, vec![]);
+        loop {
+            let p = c.page(&Ask { schema: "main".into(), name: "t".into(), filter: filter.into(), start, shape: shape.clone(), ..Ask::default() }, 2).await.unwrap();
+            assert_eq!(p.rows.columns.len(), 4);
+            all.push(cells(&p.rows).iter().map(|r| r[0].to_string()).collect::<String>());
+            let Some(next) = p.next else { return all.concat() };
+            start = next;
+        }
+    };
+    let by = |sort| shape(&names, sort, vec![]);
+    let only = |f: ColumnFilter| shape(&names, None, vec![f]);
+    // NULL last both ways; between equals the key decides, over the pages too.
+    assert_eq!((ids(by(Some((2, false))), "").await, ids(by(Some((2, true))), "").await), ("614523".into(), "251463".into()));
+    assert_eq!(ids(by(Some((2, true))), "id < 5 -- so").await, "2143");
+    assert_eq!(ids(only(ColumnFilter { column: 1, has: Some("BET".into()), ..Default::default() }), "").await, "15");
+    assert_eq!(ids(only(ColumnFilter { column: 1, has: Some("it's".into()), ..Default::default() }), "").await, "4");
+    assert_eq!(ids(only(ColumnFilter { column: 1, only: Some(vec![None, Some("".into())]), ..Default::default() }), "").await, "26");
+    assert_eq!(ids(only(ColumnFilter { column: 1, not: vec![Some("beta".into())], ..Default::default() }), "").await, "12346");
+    assert_eq!(ids(only(ColumnFilter { column: 2, kind: Values::Number, from: Some("2".into()), to: Some("3.5".into()), ..Default::default() }), "").await, "145");
+    assert_eq!(ids(only(ColumnFilter { column: 3, kind: Values::Date, from: Some("2026-01-01".into()), to: Some("2026-01-05".into()), ..Default::default() }), "").await, "15");
+    let count = Shape { count: Some(2), ..only(ColumnFilter { column: 0, not: vec![Some("6".into())], ..Default::default() }) };
+    let ask = Ask { schema: "main".into(), name: "t".into(), shape: count, ..Ask::default() };
+    let counted = c.page(&ask, 200).await.unwrap().rows.rows;
+    assert_eq!((counted.len(), &counted[0]), (4, &vec![Some("2.0".to_string()), Some("2".into())]));
+
+    // A query's rows, two columns of one name, and what cannot be asked again so.
+    let db = Database::Sqlite(c);
+    let sql = "select id as a, n as a from t where id <> $1 order by id -- end";
+    let s = shape(&["a", "a"], Some((1, true)), vec![ColumnFilter { column: 0, kind: Values::Number, to: Some("5".into()), ..Default::default() }]);
+    let r = db.read(&db.shaped(sql, &s, 2).unwrap(), &some(&["1"]), 2).await.unwrap();
+    assert_eq!((cells(&r), r.more, r.columns[1].name.as_str()), (vec![vec!["2", "10.0"], vec!["5", "3.5"]], true, "a"));
+    let to = f.path("shaped");
+    let what = What::Query { sql: sql.into(), values: some(&["1"]), shape: s };
+    assert_eq!(db.export(&what, Format::Csv, &to, Default::default()).await, Ok(4));
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "a,a\n2,10.0\n5,3.5\n4,2.0\n3,\n");
+    assert!(db.shaped("delete from t returning *", &shape(&["a"], Some((0, false)), vec![]), 2).is_err());
+}
+
 /// A foreign key may leave out the other table's columns: a small file with very many of them, to a column with a
 /// very long name or to a table of very many columns.
 #[tokio::test(flavor = "multi_thread")]
@@ -747,7 +803,7 @@ async fn exporting() {
     let db = Arc::new(Database::Sqlite(open(&p).await));
     let to = f.path("out");
     let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let query = |sql: &str, values: &[&str]| What::Query { sql: sql.into(), values: some(values) };
+    let query = |sql: &str, values: &[&str]| What::Query { sql: sql.into(), values: some(values), shape: Default::default() };
     let one = "select $1 as n, 'a,b' as t, null as x, x'00ff' as b, 1.5 as n, 9e999 as i, '7' as d";
     db.export(&query(one, &["7"]), Format::Csv, &to, count.clone()).await.unwrap();
     assert_eq!(std::fs::read_to_string(&to).unwrap(), "n,t,x,b,n,i,d\n7,\"a,b\",,x'00ff',1.5,Inf,7\n");
@@ -766,7 +822,7 @@ async fn exporting() {
     assert!(refused(db.export(&query("delete from stock returning *", &[]), Format::Csv, &to, count.clone()).await).writes);
     let run = {
         let (db, to) = (db.clone(), to.clone());
-        tokio::spawn(async move { db.export(&What::Query { sql: ENDLESS_ROWS.into(), values: vec![] }, Format::Csv, &to, count).await })
+        tokio::spawn(async move { db.export(&What::Query { sql: ENDLESS_ROWS.into(), values: vec![], shape: Default::default() }, Format::Csv, &to, count).await })
     };
     tokio::time::sleep(Duration::from_millis(500)).await;
     db.stop().await.unwrap();

@@ -2,7 +2,7 @@
 title: "Running commands"
 description: "Run a command from a note, choose where it runs, and use Kairo from other programs"
 order: 13
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: commands.overview -->
@@ -62,7 +62,8 @@ In a `console` block with prompts, only the lines after `$` run. Slides have no 
 **Run In…** in the **Tools** menu, or **Run In** in the right-click menu, lists the places:
 
 - **New Local Tab**
-- A new tab on one of your hosts
+- A new tab on one of your hosts, which the right-click menu has in their folders. Where two have the same title, the name of the host is
+  beside it.
 - A terminal that is open in this window
 
 For a host, or for a terminal that is open, Kairo shows the text again and asks. **Cancel** is chosen there, so <kbd>⏎</kbd> alone does not
@@ -111,8 +112,8 @@ For a host, **Don't ask again for** `web1` in the question turns it off:
 - A question about several lines from a note comes in any case, until you turn that one off.
 - To have the question back, open **Details and Settings…** of the host and turn on **Ask before another app runs text here (kairo run)**.
 
-The question names the host as it is called now. If you renamed it, the tab can still have the old name. If the name belongs to another host
-by the time you answer, no new tab opens, and Kairo says that nothing was run.
+The question names the host as it is called now. If you renamed it, the tab can still have the old name. If the host was removed or
+renamed by the time you answer, no new tab opens, and Kairo says that nothing was run.
 
 For a terminal on this computer that is already open, the question cannot be turned off.
 

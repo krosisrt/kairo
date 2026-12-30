@@ -309,7 +309,8 @@ async fn connect_ftp(app: &AppHandle, window: &str, host: &str, p: &FtpParams, i
                 let words = Words::certificate(title, &reason, changed, &fingerprint, kept);
                 match ask(app, window, words, Kind::HostKey, false).await {
                     Some((yes, _)) if yes.trim().eq_ignore_ascii_case("yes") => {
-                        if let Some(i) = id {
+                        // Not for the server it was sent to meanwhile.
+                        if let Some(i) = id.filter(|i| hosts.still_has(i, p).is_ok()) {
                             let _ = hosts.with_store(|s| s.set_credential(i, "cert_pin", Some(&fingerprint)));
                         }
                         pin = Some(fingerprint);

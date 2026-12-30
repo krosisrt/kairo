@@ -82,7 +82,7 @@ new pane below.
 | Select all | <kbd>⌘A</kbd> | <kbd>Ctrl+A</kbd> |  |
 | Find in file | <kbd>⌘F</kbd> or <kbd>⌃F</kbd> | <kbd>Ctrl+F</kbd> |  |
 | Find and replace | <kbd>⌥⌘F</kbd> or <kbd>⌃⌥F</kbd> | <kbd>Ctrl+Alt+F</kbd> |  |
-| Pin highlight | <kbd>⌥Space</kbd> | <kbd>Alt+Space</kbd> |  |
+| Highlight the selected text (on the fly) | <kbd>⌥Space</kbd> | <kbd>Alt+Space</kbd> |  |
 
 ### Tools
 

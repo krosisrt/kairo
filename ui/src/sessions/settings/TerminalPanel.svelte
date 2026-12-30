@@ -52,7 +52,7 @@
   import { appearance, hasMaterial, interfaceOptions, takeApp, ui } from '$sessions/interface.svelte';
   import { platform } from '$sessions/platform';
   import { flashSaved } from '$sessions/saved.svelte';
-  import { contentColors, dimInactive, SKEIN_DEFAULTS, SKEIN_DIM_INACTIVE, terminalSetting } from '$sessions/theme';
+  import { contentColors, type CursorShape, cursorSetting, dimInactive, SKEIN_DEFAULTS, SKEIN_DIM_INACTIVE, terminalCursor, terminalSetting } from '$sessions/theme';
   import { customList, customSchemes, loadCustomSchemes, watchCustomSchemes } from '$lib/customSchemes.svelte';
   import { emit } from '@tauri-apps/api/event';
   import RuleEditor from '$sessions/RuleEditor.svelte';
@@ -72,6 +72,8 @@
   let colours = $state<ContentColors>(contentColors(undefined));
   /** `[defaults.terminal] dim_inactive` (TK5): kept beside the colours, written with them. */
   let dim = $state(SKEIN_DIM_INACTIVE);
+  /** `cursor_shape` and `cursor_blink`, the same way. */
+  let cursor = $state(terminalCursor(undefined));
   let font = $state('JetBrains Mono');
   let size = $state(13);
   /** The installed fonts plus the ones Skein ships (Cascadia Code and Mono, theme-kit 0.3.1). */
@@ -115,6 +117,7 @@
       takeApp(v.app);
       colours = contentColors(get('terminal'));
       dim = dimInactive(get('terminal'));
+      cursor = terminalCursor(get('terminal'));
       const f = get('font');
       font = typeof f === 'string' && f ? f : 'JetBrains Mono';
       const s = Number(get('font_size'));
@@ -157,8 +160,8 @@
   async function write() {
     timer = undefined;
     lastWrite = Date.now();
-    // The whole table is written, so the fade goes with it (only when it is not Skein's own).
-    const value = { ...terminalSetting(colours), ...(dim !== SKEIN_DIM_INACTIVE ? { dim_inactive: dim } : {}) };
+    // The whole table is written, so the fade and the cursor go with it (only when not Kairo's own).
+    const value = { ...terminalSetting(colours), ...(dim !== SKEIN_DIM_INACTIVE ? { dim_inactive: dim } : {}), ...cursorSetting(cursor) };
     try {
       await invoke('defaults_setting_set', { key: 'terminal', value: Object.keys(value).length ? value : null });
       if (legacyTheme) {
@@ -580,6 +583,34 @@
             <p class="hint">How far a terminal fades while another pane has the keys.</p>
           </section>
           <section>
+            <h3 class="tk-settings-h">Cursor shape</h3>
+            <Segmented
+              label="Cursor shape"
+              value={cursor.shape}
+              options={[
+                { value: 'block', label: 'Block' },
+                { value: 'bar', label: 'Bar' },
+                { value: 'underline', label: 'Underline' },
+              ]}
+              onchange={(s: CursorShape) => {
+                cursor.shape = s;
+                save();
+              }}
+            />
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={cursor.blink}
+                onchange={(e) => {
+                  cursor.blink = e.currentTarget.checked;
+                  save();
+                }}
+              />
+              Blinking cursor
+            </label>
+            <p class="hint">
+              A program such as vim can show another one while it runs. Without the keyboard, a terminal shows an outline.
+            </p>
             <h3 class="tk-settings-h">Folder tint</h3>
             <p class="hint">
               A folder's sessions can lean towards the folder's colour, so production looks different at a glance. Set it

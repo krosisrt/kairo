@@ -5,6 +5,7 @@
 //! an export that fails or is stopped leaves what was there as it was.
 
 use super::browse::{in_filter, Ask};
+use super::shape::Shape;
 use super::{Column, DbError};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -25,7 +26,13 @@ pub enum Format {
 #[serde(rename_all = "camelCase")]
 pub enum What {
     /// A query and the values it takes.
-    Query { sql: String, values: Vec<Option<String>> },
+    Query {
+        sql: String,
+        values: Vec<Option<String>>,
+        /// Sorted and filtered as they are shown.
+        #[serde(default)]
+        shape: Shape,
+    },
     /// A table's rows, filtered and ordered as they are shown; from its first, wherever `start` is.
     Table(Ask),
 }

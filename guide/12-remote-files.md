@@ -2,7 +2,7 @@
 title: "Remote files"
 description: "Browse the files of a host, upload and download them, and connect to FTP servers"
 order: 12
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: remote-files.overview -->
@@ -23,6 +23,7 @@ There are two ways:
 
 - **Beside the terminal:** click <i data-icon="folder-open"></i> **The host’s files** in the title bar, or press
   <kbd data-key="hostFiles" data-in="terminal">⌘⇧E</kbd>. The Files panel opens on the right and shows the host of the terminal you are in.
+  It stays while a pane shows a terminal, also when you write in another pane. Without one it is hidden until you go back to a terminal.
 - **In a tab of its own:** right-click the host in the sidebar, then **Open Files**. This Files tab does not need a terminal.
 
 The panel is for ssh terminals. For a local shell it only says that there is nothing to show.

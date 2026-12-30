@@ -75,6 +75,17 @@ export function past(sql: string, i: number, lx: Lexis): number {
   return i;
 }
 
+/** A statement's first word in lower case, past comments and opening brackets. */
+export function firstWord(sql: string, dialect: string | null = null): string {
+  const lx = lexis(dialect);
+  for (let i = 0; i < sql.length; ) {
+    if (sql.startsWith('--', i) || sql.startsWith('/*', i)) i = past(sql, i, lx);
+    else if (/[\s(]/.test(sql[i])) i++;
+    else return /^[a-z]*/i.exec(sql.slice(i, i + 40))![0].toLowerCase();
+  }
+  return '';
+}
+
 /** `{{ask:Label}}` or ``{{ask:Label:`default`}}``, as the macros write it, on one line. */
 const HOLE = new RegExp(`^${ASK_WITH_DEFAULT}|^\\{\\{[^{}\\n]*\\}\\}`);
 

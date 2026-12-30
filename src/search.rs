@@ -13,9 +13,13 @@
 //! - A file matches when every term does, anywhere in it. A large log matches
 //!   per line: every term on the same line.
 //!
+//! `label:name` in a query (outside regex mode) is no term: it narrows the search to the files with that label
+//! ([`split_labels`]), and is taken out of the query before the rule applies.
+//!
 //! The trigram index (schema v5) narrows file contents down to candidates; the
 //! rule above is then checked against each candidate's stored text.
 
+use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -120,6 +124,35 @@ pub fn parse_terms(query: &str) -> Vec<String> {
     terms
 }
 
+/// The labels a query asks for (`label:runbook`, `label:"two words"`), and the query without them. One
+/// without a name is text, as in `label: x` of a YAML file.
+pub fn split_labels(query: &str) -> (Vec<String>, String) {
+    const WORD: &str = "label:";
+    let mut names = Vec::new();
+    let mut kept: Vec<&str> = Vec::new();
+    let mut rest = query.trim();
+    // Where a double-quoted part that starts at `at` ends, its closing quote (if any) included.
+    let quoted_end = |s: &str, at: usize| s[at + 1..].find('"').map_or(s.len(), |i| at + 1 + i + 1);
+    while !rest.is_empty() {
+        let is_label = rest.get(..WORD.len()).is_some_and(|w| w.eq_ignore_ascii_case(WORD));
+        let end = if rest.starts_with('"') {
+            quoted_end(rest, 0)
+        } else if is_label && rest[WORD.len()..].starts_with('"') {
+            quoted_end(rest, WORD.len())
+        } else {
+            rest.find(char::is_whitespace).unwrap_or(rest.len())
+        };
+        let name = if is_label { rest[WORD.len()..end].trim_matches('"').trim() } else { "" };
+        if name.is_empty() {
+            kept.push(&rest[..end]);
+        } else {
+            names.push(name.to_string());
+        }
+        rest = rest[end..].trim_start();
+    }
+    (names, kept.join(" "))
+}
+
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -176,19 +209,38 @@ pub fn search_with(
     cfg: &IndexConfig,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<SearchOutcome> {
+    search_in(conn, query, opts, None, cfg, cancelled)
+}
+
+/// Files narrowed to: those with the labels a query asks for.
+pub type Only<'a> = Option<&'a HashSet<String>>;
+
+/// As [`search_with`], among the files `only` when given. The query has no labels in it any more; an empty one lists
+/// the files themselves, newest first.
+pub fn search_in(
+    conn: &Connection,
+    query: &str,
+    opts: &SearchOptions,
+    only: Only,
+    cfg: &IndexConfig,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<SearchOutcome> {
     let matchers = query_matchers(query, opts)?;
     if matchers.is_empty() {
-        return Ok(SearchOutcome::default());
+        return match only {
+            Some(only) => list_files(conn, only),
+            None => Ok(SearchOutcome::default()),
+        };
     }
     let terms = if opts.regex { Vec::new() } else { parse_terms(query) };
 
-    let (mut results, truncated) = search_contents(conn, &terms, &matchers, opts, cancelled)?;
-    let (streamed, unread) = search_streaming(conn, &matchers, cfg, cancelled)?;
+    let (mut results, truncated) = search_contents(conn, &terms, &matchers, opts, only, cancelled)?;
+    let (streamed, unread) = search_streaming(conn, &matchers, cfg, only, cancelled)?;
     results.extend(streamed);
 
     // Path matches only for files not already surfaced by their contents.
-    let content_paths: std::collections::HashSet<String> = results.iter().map(|r| r.path.clone()).collect();
-    for r in search_path(conn, &matchers)? {
+    let content_paths: HashSet<String> = results.iter().map(|r| r.path.clone()).collect();
+    for r in search_path(conn, &matchers, only)? {
         if !content_paths.contains(&r.path) {
             results.push(r);
         }
@@ -196,6 +248,22 @@ pub fn search_with(
 
     results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     Ok(SearchOutcome { results, truncated, unread })
+}
+
+/// Most files listed for a label alone: no text is read for them.
+const MAX_LISTED: usize = 2000;
+
+/// The indexed files among `only`, newest first.
+fn list_files(conn: &Connection, only: &HashSet<String>) -> Result<SearchOutcome> {
+    let mut stmt = conn.prepare_cached("SELECT path FROM files WHERE path IN (SELECT value FROM json_each(?1)) ORDER BY mtime DESC, path")?;
+    let paths = stmt.query_map([serde_json::to_string(only)?], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    let truncated = paths.len() > MAX_LISTED;
+    let results = paths
+        .into_iter()
+        .take(MAX_LISTED)
+        .map(|path| SearchResult { path, snippet: String::new(), score: 1.0, source: ResultSource::Path, line: None, highlights: Vec::new() })
+        .collect();
+    Ok(SearchOutcome { results, truncated, unread: 0 })
 }
 
 // ---------------------------------------------------------------------------
@@ -264,9 +332,13 @@ fn search_contents(
     terms: &[String],
     matchers: &[Regex],
     opts: &SearchOptions,
+    only: Only,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Vec<SearchResult>, bool)> {
-    let candidates = candidates(conn, terms, opts)?;
+    let mut candidates = candidates(conn, terms, opts)?;
+    if let Some(only) = only {
+        candidates.retain(|(_, path)| only.contains(path));
+    }
     let mut found = Vec::new();
     let mut truncated = false;
     crate::text::for_each_chunk(
@@ -386,12 +458,12 @@ const PATH_LIMIT: usize = 200;
 
 /// Files whose path matches every term. One result per file with an empty
 /// snippet (the tree shows the filename; no excerpt needed).
-fn search_path(conn: &Connection, matchers: &[Regex]) -> Result<Vec<SearchResult>> {
+fn search_path(conn: &Connection, matchers: &[Regex], only: Only) -> Result<Vec<SearchResult>> {
     let mut stmt = conn.prepare_cached("SELECT path FROM files ORDER BY path")?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
     let mut out = Vec::new();
     for path in rows.filter_map(|r| r.ok()) {
-        if matchers.iter().all(|m| m.is_match(&path)) {
+        if only.is_none_or(|o| o.contains(&path)) && matchers.iter().all(|m| m.is_match(&path)) {
             out.push(SearchResult {
                 path,
                 snippet: String::new(),
@@ -434,9 +506,13 @@ fn search_streaming(
     conn: &Connection,
     matchers: &[Regex],
     cfg: &IndexConfig,
+    only: Only,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Vec<SearchResult>, usize)> {
-    let large = large_files(conn, cfg)?;
+    let mut large = large_files(conn, cfg)?;
+    if let Some(only) = only {
+        large.retain(|path| only.contains(path));
+    }
     if large.is_empty() {
         return Ok((Vec::new(), 0));
     }

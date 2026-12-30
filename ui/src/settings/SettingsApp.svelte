@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isMac } from '$lib/shortcuts';
   import { onMount }    from 'svelte';
-  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette, SquareTerminal, Library, Server, KeyRound, Keyboard, CircleQuestionMark } from '$lib/icons';
+  import { Settings2, Highlighter, Info, FolderCog, Wrench, Palette, SquareTerminal, Library, Server, KeyRound, Keyboard, Tag, CircleQuestionMark } from '$lib/icons';
   import { fadeMotion, SettingsShell } from '@krosis/theme-kit/svelte';
   import type { ComponentProps } from 'svelte';
   import { loadSettings, saveSettings, type AppSettings } from '$lib/settings';
@@ -19,6 +19,7 @@
   import GeneralSection    from './GeneralSection.svelte';
   import FilesSection      from './FilesSection.svelte';
   import HighlightsSection from './HighlightsSection.svelte';
+  import LabelsSection     from './LabelsSection.svelte';
   import AboutSection      from './AboutSection.svelte';
   import ToolsSection      from './ToolsSection.svelte';
 
@@ -32,6 +33,7 @@
     { id: 'appearance',  label: 'Appearance',   icon: icon(Palette)     },
     { id: 'shortcuts',   label: 'Shortcuts',    icon: icon(Keyboard)    },
     { id: 'files',       label: 'Files',        icon: icon(FolderCog),      group: 'Documents' },
+    { id: 'labels',      label: 'Labels',       icon: icon(Tag),            group: 'Documents' },
     { id: 'highlights',  label: 'Highlighting', icon: icon(Highlighter),    group: 'Documents' },
     { id: 'tools',       label: 'Tools',        icon: icon(Wrench),         group: 'Documents' },
     { id: 'connections', label: 'Connections',  icon: icon(Server),         group: 'Hosts and databases' },
@@ -49,6 +51,9 @@
   let place = $state<SettingsPlace | null>((window as { __SETTINGS_SHOW__?: SettingsPlace }).__SETTINGS_SHOW__ ?? null);
   // svelte-ignore state_referenced_locally
   let activeSection = $state(place?.section ?? 'general');
+  /** The key to show in Shortcuts, asked for by another page; none once the page is another. */
+  let showKey = $state<string | null>(null);
+  $effect(() => { if (activeSection !== 'shortcuts') showKey = null; });
   /** Open reference modal inside the Highlights tab (see HighlightsSection). */
   let hlReference = $state<null | 'palette' | 'languages'>(null);
   // Loaded up front (not only in onMount) so the first paint and the native
@@ -246,12 +251,14 @@
       {:else if id === 'files'}
         <FilesSection bind:draft={cfgDraft} {place} />
       {:else if id === 'highlights'}
-        <HighlightsSection bind:draft bind:reference={hlReference} onpickrequest={handlePickRequest} />
+        <HighlightsSection bind:draft bind:reference={hlReference} onpickrequest={handlePickRequest} onshortcut={(key) => { showKey = key; activeSection = 'shortcuts'; }} />
+      {:else if id === 'labels'}
+        <LabelsSection bind:draft onsaved={flashSaved} />
       {:else if id === 'tools'}
         <ToolsSection bind:draft />
       {:else if id === 'shortcuts'}
         {#await import('./ShortcutsSection.svelte') then { default: ShortcutsSection }}
-          <ShortcutsSection onsaved={flashSaved} />
+          <ShortcutsSection onsaved={flashSaved} show={showKey} />
         {/await}
       {:else if SESSIONS.includes(id)}
         {#await import('./SessionsPage.svelte') then { default: SessionsPage }}

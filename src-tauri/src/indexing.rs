@@ -18,6 +18,7 @@ use oculus::{config, db, indexer};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::commands::{AppState, FileEntry, IndexProgress};
+use crate::labels;
 
 pub enum Job {
     /// Scan one indexed folder (just added, or picked again).
@@ -173,6 +174,9 @@ fn apply(app: &AppHandle, conn: &mut rusqlite::Connection, jobs: Vec<Job>) {
         full_reload = true;
     }
 
+    // Whether whole folders were looked through: files may have moved while nobody watched.
+    let scanned = plan.rebuild || plan.all || !plan.folders.is_empty();
+
     if plan.rebuild {
         if let Ok(tx) = conn.transaction() {
             // A fresh word index, in its current form whatever it had.
@@ -221,7 +225,10 @@ fn apply(app: &AppHandle, conn: &mut rusqlite::Connection, jobs: Vec<Job>) {
         let roots = state.policy.roots();
         let paths: Vec<PathBuf> = plan.paths.into_iter().collect();
         match indexer::index_paths(conn, &roots, &paths, &cfg) {
-            Ok(changes) if !changes.is_empty() && !full_reload => {
+            Ok(changes) if !changes.is_empty() => {
+                // A labelled file under a new name is among them: its labels come along, before the windows list it.
+                let seen: Vec<String> = changes.upserted.iter().map(|r| r.path.clone()).collect();
+                labels::follow(app, |l| l.settle_paths(&seen));
                 let upserted = changes
                     .upserted
                     .into_iter()
@@ -236,11 +243,17 @@ fn apply(app: &AppHandle, conn: &mut rusqlite::Connection, jobs: Vec<Job>) {
                         mtime: r.mtime,
                     })
                     .collect();
-                let _ = app.emit("index_changed", IndexChanged { upserted, removed: changes.removed });
+                if !full_reload {
+                    let _ = app.emit("index_changed", IndexChanged { upserted, removed: changes.removed });
+                }
             }
             Ok(_) => {}
             Err(e) => oculus::say_err!("updating changed paths failed: {e}"),
         }
+    }
+
+    if scanned {
+        labels::follow(app, |l| l.settle_all(conn));
     }
 
     // A job may have freed a lot of pages (a removed folder, the word

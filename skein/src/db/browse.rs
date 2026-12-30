@@ -5,7 +5,8 @@
 //! Nothing here reads a whole database at once: a schema's tables come when it is opened, a
 //! table's columns when they are asked for, and each answer has a limit it says it reached.
 
-use super::Rows;
+use super::shape::{Dialect, Shape, COUNTED};
+use super::{DbError, Rows};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -242,6 +243,9 @@ pub struct Ask {
     /// The highest keys first.
     #[serde(default)]
     pub last_first: bool,
+    /// Ordered by a column, its key then deciding between equals, and filtered by columns.
+    #[serde(default)]
+    pub shape: Shape,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -309,27 +313,38 @@ pub(super) fn begins(prefix: &str) -> String {
 /// The statement for a page of `size` rows and one more (none: every row), showing `columns`. `after`: the values of
 /// the key it begins after, as SQL. The filter is on lines of its own, so a comment at its end ends
 /// with it.
-pub(super) fn page_sql(ask: &Ask, columns: &str, key: &[String], after: Option<&[String]>, size: Option<usize>) -> String {
+pub(super) fn page_sql(ask: &Ask, d: Dialect, columns: &str, key: &[String], after: Option<&[String]>, size: Option<usize>) -> Result<String, DbError> {
+    let name = |i: usize| quoted(&ask.shape.columns[i]);
+    let conditions = ask.shape.conditions(d, name)?;
+    let columns = ask.shape.count.map_or(columns.to_string(), |c| format!("{}, count(*)", d.text(&name(c))));
     let mut sql = format!("select {columns} from {}", full(&ask.schema, &ask.name));
     let mut joint = "\nwhere";
     if !ask.filter.trim().is_empty() {
         sql += &format!("{joint} (\n{}\n)", ask.filter);
         joint = "\n  and";
     }
+    for c in conditions {
+        sql += &format!("{joint} {c}");
+        joint = "\n  and";
+    }
     let names: Vec<String> = key.iter().map(|k| quoted(k)).collect();
     if let Some(after) = after {
         sql += &format!("{joint} ({}) {} ({})", names.join(", "), if ask.last_first { '<' } else { '>' }, after.join(", "));
     }
-    if !names.is_empty() {
+    if ask.shape.count.is_some() {
+        sql += COUNTED;
+    } else if let Some(order) = ask.shape.order(name) {
+        sql += &format!("\norder by {}", [vec![order], names].concat().join(", "));
+    } else if !names.is_empty() {
         let turn = if ask.last_first { " desc" } else { "" };
         sql += &format!("\norder by {}{turn}", names.join(&format!("{turn}, ")));
     }
-    let Some(size) = size else { return sql };
+    let Some(size) = size else { return Ok(sql) };
     sql += &format!("\nlimit {}", size + 1);
     if let Start::Skip(n) = ask.start {
         sql += &format!(" offset {n}");
     }
-    sql
+    Ok(sql)
 }
 
 /// A place in the page's statement as one in its filter, which begins on its third line.
@@ -342,9 +357,14 @@ pub(super) fn in_filter(filter: &str, place: Option<(usize, usize)>) -> Option<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::shape::{ColumnFilter, Sort};
+
+    fn page_sql(ask: &Ask, columns: &str, key: &[String], after: Option<&[String]>, size: Option<usize>) -> String {
+        super::page_sql(ask, Dialect::Sqlite, columns, key, after, size).unwrap()
+    }
 
     fn ask(filter: &str, start: Start, last_first: bool) -> Ask {
-        Ask { schema: "sales".into(), name: "Order \"A\"".into(), filter: filter.into(), start, last_first }
+        Ask { schema: "sales".into(), name: "Order \"A\"".into(), filter: filter.into(), start, last_first, shape: Shape::default() }
     }
 
     #[test]
@@ -359,6 +379,24 @@ mod tests {
             "select * from \"sales\".\"Order \"\"A\"\"\"\nwhere (\na = 1 -- why\n)\n  and (\"region\", \"id\") < ($1, $2)\norder by \"region\" desc, \"id\" desc\nlimit 11"
         );
         assert!(page_sql(&ask("", Start::First, false), "\"id\", *", &key[1..], Some(&after[..1]), Some(10)).contains("\nwhere (\"id\") > ($1)\norder by \"id\"\n"));
+    }
+
+    #[test]
+    fn the_statement_of_a_page_by_a_column() {
+        let mut a = ask("a = 1 -- why", Start::Skip(10), true);
+        a.shape = Shape {
+            columns: vec!["id".into(), "to\"tal".into()],
+            sort: Some(Sort { column: 1, down: true }),
+            filters: vec![ColumnFilter { column: 0, only: Some(vec![Some("7".into())]), ..Default::default() }],
+            count: None,
+        };
+        let from = "from \"sales\".\"Order \"\"A\"\"\"\nwhere (\na = 1 -- why\n)\n  and cast(\"id\" as text) in ('7')\n";
+        assert_eq!(page_sql(&a, "*", &["id".into()], None, Some(10)), format!("select * {from}order by \"to\"\"tal\" desc nulls last, \"id\"\nlimit 11 offset 10"));
+        a.shape.count = Some(1);
+        a.start = Start::First;
+        assert_eq!(page_sql(&a, "*", &["id".into()], None, Some(200)), format!("select cast(\"to\"\"tal\" as text), count(*) {from}group by 1\norder by 2 desc, 1\nlimit 201"));
+        a.shape.count = Some(2);
+        assert!(super::page_sql(&a, Dialect::Postgres, "*", &[], None, None).is_err());
     }
 
     #[test]

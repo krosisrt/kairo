@@ -16,7 +16,7 @@
   import { modKey, plainKey, platform } from '$sessions/platform';
   import { plainInputs } from '$sessions/plainInput';
   import { linesToConfirm, preview } from '$sessions/paste';
-  import { broadcastTargets, handedOffSessions, hasSession, tabs, type Tab, type TabKind, type Where } from '$sessions/tabs.svelte';
+  import { broadcastTargets, handedOffSessions, hasSession, openHere, tabs, type Tab, type TabKind, type Where } from '$sessions/tabs.svelte';
   import { UNCLEAR, unclearPassword, withoutPassword } from '$sessions/address';
   import { againTitle } from '$sessions/tabInfo';
   import { sessions } from '$sessions/bridge.svelte';
@@ -64,6 +64,7 @@
   import SyncReview from '$sessions/SyncReview.svelte';
   import { confirmAction, setAsker, type Question as DialogQuestion } from '$sessions/dialog';
   import type { Command } from '$sessions/palette';
+  import { openMenu } from '$sessions/openMenu';
   import { canDebug, filesVia, hosts, isDatabase, isMissing, NO_FOLDER, opensAs, runsHere, type Host, type Kind } from '$sessions/hosts.svelte';
   import { followInterface, watchInterface } from '$sessions/interface.svelte';
   import { layoutMove } from '$sessions/motion.svelte';
@@ -268,11 +269,7 @@
   /** Sessions open now, for the host list's status line. */
   const runningSessions = $derived(tabs.tabs.filter((t) => t.state === 'running').length);
 
-  const openCounts = $derived.by(() => {
-    const counts: Record<string, number> = {};
-    for (const t of tabs.tabs) if (t.target && (t.state !== 'idle' || t.db?.state === 'open')) counts[t.target] = (counts[t.target] ?? 0) + 1;
-    return counts;
-  });
+  const openCounts = $derived(openHere(tabs.tabs));
 
   /** A Files tab (SKEIN-41): the host's files in a pane tab of their own, no terminal (an account
    *  with no shell, or browsing alone). */
@@ -385,7 +382,8 @@
     showSide(open ? 'files' : sidePanel === 'files' ? null : sidePanel);
   }
   function toggleLibrary(open: boolean) {
-    showSide(open ? (panelTab && database === null ? 'macros' : 'queries') : isLibrary(sidePanel) ? null : sidePanel);
+    if (open) libraryAsked = !libraryTab;
+    showSide(open ? (panelTab && libraryDatabase === null ? 'macros' : 'queries') : isLibrary(sidePanel) ? null : sidePanel);
   }
   const isLibrary = (p: SidePanel | null) => p === 'macros' || p === 'queries';
   function toggleLogs(open: boolean) {
@@ -418,17 +416,42 @@
     else toggleLibrary(!libraryOpen);
   }
   /** The terminal the panels at the right (files, macros) are about: the one in front or, while a
-   *  document or another tab is, the last one that was, so a panel stays as it is beside a note. */
+   *  document or another tab is, the last one that was, one that a pane shows before any other. */
   let lastTerminal = $state<number | null>(null);
   $effect(() => {
     if (hasSession(tabs.current?.kind)) lastTerminal = tabs.current!.key;
   });
   const terminals = $derived(tabs.tabs.filter((t) => hasSession(t.kind)));
-  const panelTab = $derived(hasSession(tabs.current?.kind) ? tabs.current : (terminals.find((t) => t.key === lastTerminal) ?? terminals.at(-1)));
+  const lastOf = (list: Tab[]) => list.find((t) => t.key === lastTerminal) ?? list.at(-1);
+  const panelTab = $derived(hasSession(tabs.current?.kind) ? tabs.current : (lastOf(terminals.filter((t) => tabs.shown.has(t.key))) ?? lastOf(terminals)));
+  /** Whether a pane shows it, with the keys or without: else the panels about it are out of sight until
+   *  one does (owner, 2026-12-29). */
+  const terminalSeen = $derived(!!panelTab && tabs.shown.has(panelTab.key));
   /** The database in front. */
   const database = $derived(tabs.current?.kind === 'database' ? (tabs.current.file ?? tabs.current.target ?? null) : null);
-  /** The Library, unless it was opened for a terminal and there is none left. */
-  const libraryOpen = $derived(sidePanel === 'queries' || (sidePanel === 'macros' && (!!panelTab || database !== null)));
+  /** What the Library is about: the terminal or database with the keys or, beside a document, the last
+   *  one that had them, while a pane shows it. */
+  const forLibrary = (t: Tab | undefined) => hasSession(t?.kind) || t?.kind === 'database';
+  let lastForLibrary = $state<number | null>(null);
+  $effect(() => {
+    if (forLibrary(tabs.current)) lastForLibrary = tabs.current!.key;
+  });
+  const libraryTab = $derived.by(() => {
+    if (forLibrary(tabs.current)) return tabs.current;
+    const seen = tabs.tabs.filter((t) => forLibrary(t) && tabs.shown.has(t.key));
+    return seen.find((t) => t.key === lastForLibrary) ?? seen.at(-1);
+  });
+  const libraryDatabase = $derived(libraryTab?.kind === 'database' ? (libraryTab.file ?? libraryTab.target ?? null) : null);
+  /** Opened with only documents in sight: it stays until a terminal or a database has been there. */
+  let libraryAsked = $state(false);
+  $effect(() => {
+    if (libraryTab) libraryAsked = false;
+  });
+  const libraryOpen = $derived(isLibrary(sidePanel) && (!!libraryTab || libraryAsked));
+  /** The database the Library is about, brought to the front: a query chosen there goes to it. */
+  function toLibraryDatabase() {
+    if (libraryTab && libraryDatabase !== null && tabs.current?.key !== libraryTab.key) tabs.focusTab(libraryTab.key);
+  }
   /** That terminal, brought to the front: what is run or typed from a panel is seen there. */
   function paneOfPanel(): TerminalPane | undefined {
     if (panelTab && tabs.current?.key !== panelTab.key) tabs.focusTab(panelTab.key);
@@ -1012,6 +1035,7 @@
   async function menuEntries(tabId: string, at?: { x: number; y: number }): Promise<MenuEntry[]> {
     const t = tabs.byId(tabId);
     const pane = t ? panes[t.key] : undefined;
+    if (t?.kind === 'database') return [databases[t.key]?.reconnectEntry()].filter((e) => !!e);
     // A host's files, a replay or a query tab has no terminal: its menu is the tab's own (SKEIN-41).
     if (!t || !pane || !hasSession(t.kind)) return [];
     const selection = pane.selection();
@@ -1475,7 +1499,7 @@
         void clipboardRead().then((text) => pane?.pasteText(text));
         return true;
       case 'hostFiles':
-        toggleFiles(!filesOpen);
+        if (terminalSeen) toggleFiles(!filesOpen);
         return true;
       case 'macroList':
         toggleLibrary(!libraryOpen);
@@ -1551,6 +1575,10 @@
       const wrong = connectTarget(text, side);
       if (wrong) say(`${wrong}.`);
     },
+    async openEntries() {
+      if (!hosts.loaded) await hosts.load();
+      return openMenu(hosts.list.hosts, hosts.list.folders ?? [], (h) => connectHost(h));
+    },
     debug: askDebug,
     commands: () => commands,
     chips: () => sessionChips(needs),
@@ -1607,17 +1635,21 @@
 <!-- At the right of the panes, one at a time (App.svelte). -->
 {#snippet side()}
   {#if filesOpen && panelTab}
-    <FilesPanel
-      host={panelTab.kind === 'ssh' ? (panelTab.target ?? null) : null}
-      cwd={panelTab.remoteCwd ?? null}
-      {mod}
-      onclose={() => toggleFiles(false)}
-      oncd={cdHere}
-      copy={(text) => void clipboardWrite(text)}
-    />
+    <!-- Out of sight, not gone: its folder and its transfers are as they were when it is back. -->
+    <div class="side-hold" class:away={!terminalSeen}>
+      <FilesPanel
+        host={panelTab.kind === 'ssh' ? (panelTab.target ?? null) : null}
+        cwd={panelTab.remoteCwd ?? null}
+        {mod}
+        showing={terminalSeen}
+        onclose={() => toggleFiles(false)}
+        oncd={cdHere}
+        copy={(text) => void clipboardWrite(text)}
+      />
+    </div>
   {:else if libraryOpen}
     <LibraryPanel
-      {database}
+      database={libraryDatabase}
       here={currentMacros.map((m) => m.name)}
       hereAliases={currentAliases}
       aliasHost={(panelTab && panes[panelTab.key]?.aliasHost()) ?? null}
@@ -1626,12 +1658,12 @@
       mod={plain}
       onrun={runFromLibrary}
       oninsert={typeFromLibrary}
-      onquery={chooseQuery}
+      onquery={(q, way) => { toLibraryDatabase(); chooseQuery(q, way); }}
       ontypetext={typeAliasText}
       onedit={(e) => editMacro(e.kind === 'query' ? { query: e.file } : { file: e.file })}
       ondelete={(e) => void deleteEntry(e)}
       oneditaliases={() => editMacro({ aliases: true })}
-      onnew={(kind) => (kind === 'query' ? newQuery() : openSettings('macros'))}
+      onnew={(kind) => { if (kind !== 'query') return openSettings('macros'); toLibraryDatabase(); newQuery(); }}
       onclose={() => toggleLibrary(false)}
     />
   {:else if logsOpen}
@@ -2033,6 +2065,8 @@
 {/if}
 
 <style>
+  .side-hold { display: contents; }
+  .side-hold.away { display: none; }
   /* Under the search field, as its list. */
   .split-with {
     position: fixed;

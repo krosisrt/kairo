@@ -2,7 +2,7 @@
 title: "The window"
 description: "The title bar, the sidebar, tabs, panes, and several windows"
 order: 3
-reviewed: 1.13.0 b0e3096e
+reviewed: 1.14.0 0fb6224f
 ---
 
 <!-- topic: window.overview -->
@@ -50,7 +50,7 @@ Small labels appear beside the buttons, only while there is a reason. Click one 
 | **tunnels 1/2** | Not every tunnel is up: one failed or is connecting again |
 | **1 missing** | An indexed folder, or a file you follow, is gone |
 | **2 logs updated** | Logs that you follow have new lines |
-| **Update 1.13.0** | A new version of Kairo |
+| **Update 1.14.0** | A new version of Kairo |
 | **3 unsaved** | Files with changes that are not saved |
 
 In a narrow window they get shorter, and then become one label with a number.
@@ -81,6 +81,30 @@ finished.
 **In a window narrower than 1000 pixels,** the sidebar hides by itself, and it comes back when the window is wider. You can still open it:
 it then lies over your tabs, and closes when you pick a file.
 
+<!-- topic: window.labels -->
+### Labels
+
+A label is a name with a colour that you give to files, to find them and to tell them apart. A file can have several.
+
+**To label a file,** right-click it in the sidebar, or its tab, and point at **Labels**. Choose one, or **New Label…**. With the file
+open, <i data-icon="tag"></i> **Add a label** beside its name does the same. When the file has labels, their names are there instead.
+
+- **In the lists** a labelled file has a dot for each label, three at most and then a number. Its tooltip has all the names.
+- **Its tab and its page** take the colour of its highest label.
+- **Labels,** in **Files** under what you pinned, lists them all with their number of files. Click one to see only its files, and again to
+  see all.
+  With <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Linux) you can choose several: a file must then have all of them.
+- **In a search,** `label:runbook` looks only at files with that label:
+  [04-finding-things.md](04-finding-things.md#search.labels).
+
+**To change a label,** right-click it in that list: its name, its **Colour**, and its **Tint**, which is how much of the colour its pages
+take. **Settings** › **Labels** has all of them on one page. There you can also drag them into another order, and choose how much colour you
+want to see: **Dots only**, **Dots, tab and page** or **The whole row too**.
+
+Kairo keeps the labels in its own data and never writes them into your files. They stay with a file that you rename or move, in Kairo or
+outside it. If Kairo cannot tell where a file went, **Settings** › **Labels** lists it under **Files not found**. **Find…** lets you show
+the file, and **Forget** drops its labels.
+
 ---
 
 <!-- topic: window.tabs -->
@@ -88,12 +112,16 @@ it then lies over your tabs, and closes when you pick a file.
 
 What you open becomes a tab of the pane you are in. A file that is already open in that pane is shown, not opened again.
 
+<i data-icon="plus"></i> **Open in a new tab,** after the last tab, has what you can open in that pane: a new document, a terminal, one of your
+hosts or databases, or the tab you closed last.
+
 **To move between tabs,** use <kbd data-key="nextTab">⌃⇥</kbd> and <kbd data-key="previousTab">⌃⇧⇥</kbd>, or <kbd data-key="tab1">⌘1</kbd>
 to <kbd data-key="tab9">⌘9</kbd> for the first nine. When the row is too short for all of them, a button with their number appears at its
 left. It lists them all.
 
-**The icon says what a tab holds:** blue for a document, green for a terminal or the files of a host, purple for a database. If you gave the
-host a **Tab colour** in its details, the icon has that one.
+**The icon says what a tab holds:** blue for a document, or the colour of its label, green for a terminal or the files of a host,
+purple for a database. A shell on your own machine has a prompt, one on a host has a server. If you gave the host a **Tab colour** in its
+details, the icon has that one.
 
 **The marks on a file's tab:** a dot means changes that are not saved. An eye in place of the file's icon means that the tab shows a preview.
 

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { textToRun, runChoices } from './runTerminal';
+import type { MenuEntry } from './contextMenu';
+import { textToRun, runChoices, runMenu } from './runTerminal';
 
 const sel = (text: string, line = '') => ({ text, line: { text: line } });
 
@@ -44,5 +45,23 @@ describe('runChoices', () => {
     expect(c[2].description).toBeUndefined();
     expect(c[3]).toMatchObject({ description: 'local', place: { tab: '7' } });
     expect(c[4].description).toBe('Web 1');
+  });
+});
+
+describe('runMenu', () => {
+  const names = (list: MenuEntry[]): unknown[] => list.map((e) => (typeof e === 'string' ? '-' : 'submenu' in e ? [e.label, names(e.submenu)] : 'label' in e ? e.label : e));
+  const choices = runChoices([{ alias: 'web1', group: 'prod' }], [{ id: '7', title: 'zsh', host: null }]);
+  it('has the hosts as a tree of their own, not each in the list', () => {
+    const tree: MenuEntry[] = [{ label: 'prod', submenu: [{ label: 'web1', action: () => {} }] }];
+    expect(names(runMenu(choices, tree, () => {}))).toEqual(['New Local Tab', '-', ['New Tab on', [['prod', ['web1']]]], '-', 'zsh — local']);
+  });
+  it('without a host has no empty submenu', () => {
+    expect(names(runMenu(runChoices([], []), [], () => {}))).toEqual(['New Local Tab']);
+  });
+  it('gives the place chosen', () => {
+    const got: unknown[] = [];
+    const last = runMenu(choices, [], (p) => got.push(p)).at(-1);
+    if (typeof last === 'object' && 'action' in last) last.action?.();
+    expect(got).toEqual([{ tab: '7' }]);
   });
 });

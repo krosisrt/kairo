@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { Search, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon, Columns3, Sigma, Rows3 } from '$lib/icons';
+  import { Search, Tag, ChevronLeft, ChevronRight, Save, SaveAll, Eye, WrapText, TabWidth, Eraser, PanelRight, ZoomOut, Braces, CircleCheck, CircleAlert, Info, Copy, Check, MoreHorizontal, ListTree, Map as MapIcon, Scan, Download, ImageDown, StretchHorizontal, Lock, Wrench, FilePlus, ArchiveRestore, Logs, Minus, Plus, X, Sun, Moon, Columns3, Sigma, Rows3 } from '$lib/icons';
   import { fadeMotion, heightMotion } from '@krosis/theme-kit/svelte';
   import Minimap from './Minimap.svelte';
   import Sealed from '$lib/sealed/Sealed.svelte';
@@ -27,11 +27,12 @@
     DIAGRAM_CARD, diagramChoiceFor, hasDiagramOverride, notesAppearance, resolveDiagramTheme, setDiagramChoice,
     type DiagramChoice,
   } from '$lib/diagramTheme.svelte';
+  import { hasTabWidth, setTabWidth, tabWidthFor } from '$lib/tabWidth.svelte';
   import { isMarpDocument } from '$lib/marpDetect';
   import {
     MARKDOWN, MERMAID, PLANTUML, fenced, imageTemplate, plainText, type Component, type ComponentKind,
   } from '$lib/components/catalog';
-  import { pickImage } from '$lib/tauri';
+  import { openSettingsWindow, pickImage } from '$lib/tauri';
   import { localImages, localImageRefs, rewriteLocalImages } from '$lib/localImages.svelte';
   import { validateJson, isMinifiedJson, type JsonError } from '$lib/jsonTools';
   import { buildCharMap, decodeFromMap, wrapRanges, type Range } from '$lib/textMark';
@@ -44,6 +45,7 @@
   import { renameSymbol } from '$lib/rename';
   import { layout } from '$lib/layout.svelte';
   import { resolveLanguage, getLanguageByName, langLabel } from '$lib/langDetect';
+  import { ruleRangesByLine, type ColorRule, type RuleRange } from '$lib/highlightRules';
   import { DEFAULT_SETTINGS, rulesFor, type AppSettings } from '$lib/settings';
   import { PALETTE } from '$lib/palette';
   import {
@@ -51,7 +53,7 @@
     confirmOutsideFile, runInTerminal, type RunPlace, type FileInfo, type Definition, type CodeSymbol, type PathCandidate,
   } from '$lib/tauri';
   import { toolHost } from '$lib/toolbox.svelte';
-  import { textToRun, TERMINAL_NAMES, runChoices, type RunChoice } from '$lib/runTerminal';
+  import { textToRun, TERMINAL_NAMES, runChoices, runMenu, type RunChoice } from '$lib/runTerminal';
   import { sessions } from '$sessions/bridge.svelte';
   import { addRunButtons } from '$lib/runBlocks';
   import { inSight } from '$lib/controls';
@@ -61,11 +63,14 @@
   import { omnibox } from '$lib/omnibox.svelte';
   import { hasSymbols } from '$lib/editor/symbolLangs';
   import { showContextMenu, type MenuEntry } from '$lib/contextMenu';
+  import { canLabel, labelWords, tintLayer } from '$lib/labels';
+  import { labels } from '$lib/labels.svelte';
+  import { labelChoices } from '$lib/labelMenus';
   import { writeText } from '@tauri-apps/plugin-clipboard-manager';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { editEntries } from '$lib/editMenu';
   import { documents } from '$lib/documents.svelte';
-  import { saveDocument, saveDocumentAs } from '$lib/docActions';
+  import { saveDocument, saveDocumentAs, saveOnLeave } from '$lib/docActions';
   import { dialog } from '$lib/dialog.svelte';
   import { SYNTAX_TOKENS } from '$lib/syntaxTheme';
   import { headingAt, headingLine, resolveLink } from '$lib/links';
@@ -104,13 +109,17 @@
   // `shownPath` is the one actually displayed.
   // ---------------------------------------------------------------------------
   let shownPath = $state<string | null>(null);
+  /** The tab `shownPath` is shown for. The editor goes to a tab together with its text: told of the
+   *  tab first, it would hold the document before as the new tab's, and take typing for it. */
+  let shownTab = $state<string | null>(null);
 
   $effect(() => {
     const path = filePath;
-    if (!path) { shownPath = null; return; }
+    const tab = tabId;
+    if (!path) { shownPath = null; shownTab = tab; return; }
     const d = documents.docs[path];
     if (!d) untrack(() => documents.ensure(path));
-    else if (d.status !== 'loading') shownPath = path;
+    else if (d.status !== 'loading') { shownPath = path; shownTab = tab; }
   });
 
   const doc = $derived(shownPath ? documents.docs[shownPath] ?? null : null);
@@ -285,6 +294,22 @@
       { label: `Follow the Notes (${notes})`, checked: diagramChoice === 'follow', action: pick('follow') },
       { label: 'Light', checked: diagramChoice === 'light', action: pick('light') },
       { label: 'Dark', checked: diagramChoice === 'dark', action: pick('dark') },
+    ], { x: r.left, y: r.bottom + 2 });
+  }
+
+  /** How wide a tab is here: this view's own choice, else Settings › General. */
+  const tabWidth = $derived(tabWidthFor(tabId, settings.tabSize || 2));
+  const ownTabWidth = $derived(hasTabWidth(tabId));
+  function chooseTabWidth(e: MouseEvent) {
+    if (!tabId) return;
+    const id = tabId;
+    const usual = settings.tabSize || 2;
+    const widths = [...new Set([...settings.tabPresets, usual, tabWidth])].sort((a, b) => a - b);
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    void showContextMenu([
+      ...widths.map((n) => ({ label: `${n} ${n === 1 ? 'Space' : 'Spaces'}${n === usual ? ' (default)' : ''}`, checked: n === tabWidth, action: () => setTabWidth(id, n, usual) })),
+      'separator',
+      { label: 'Change These Widths…', action: () => void openSettingsWindow({ section: 'general' }) },
     ], { x: r.left, y: r.bottom + 2 });
   }
 
@@ -507,7 +532,7 @@
     const text = editContent;
     const tool = toolById(isMinifiedJson(text) ? 'json.format' : 'json.minify');
     if (!tool) return;
-    const out = await runToolFn(tool, text, defaultCtx({ fileName, tabSize: settings.tabSize || 2 }));
+    const out = await runToolFn(tool, text, defaultCtx({ fileName, tabSize: tabWidth }));
     if (out.type === 'text') setEditContent(out.text);
     else jsonError = validateJson(text);
   }
@@ -533,6 +558,14 @@
     Math.min(100, Math.max(5, settings.toolbarCollapseThreshold ?? 25)) / 100
   );
   const shouldCollapse = $derived(headerW > 0 && toolsW > 0 && toolsW > headerW * collapseRatio);
+  /** The file's labels, beside its name; the page leans to the highest one's colour. */
+  const ownLabels = $derived(canLabel(filePath) ? labels.of(filePath) : []);
+  const pageTint = $derived(canLabel(filePath) ? tintLayer(labels.look(filePath)) : null);
+  function chooseLabels(e: MouseEvent & { currentTarget: HTMLElement }) {
+    if (!canLabel(filePath)) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    void showContextMenu(labelChoices(filePath), { x: r.left, y: r.bottom + 2 });
+  }
   const isCollapsed    = $derived(shouldCollapse && !tempExpanded);
   // Drop the temporary expansion as soon as there's room again.
   $effect(() => { if (!shouldCollapse && tempExpanded) tempExpanded = false; });
@@ -1128,8 +1161,7 @@ ${body}
 
   /** Auto-save on focus loss: real edits only. */
   function autoSave() {
-    // An untitled document has no file to save to without asking.
-    if (settings.autoSaveOnBlur && hasUnsaved && !isUntitled(shownPath)) saveFile();
+    if (settings.autoSaveOnBlur && shownPath) void saveOnLeave(shownPath);
   }
 
   /** "Changed on disk" bar: take the disk version, losing the edits. */
@@ -1375,23 +1407,24 @@ ${body}
 
   // ── Run In: a new tab here, one on a host, or an open one ─────────────────────
   /** Where text can run now. The hosts are read when they are asked for (they change). */
-  async function runPlaces(): Promise<RunChoice[]> {
-    const { hosts, hasTerminal } = await import('$sessions/hosts.svelte');
+  interface Places {
+    choices: RunChoice[];
+    /** The hosts as the host list has them, in their folders. */
+    tree: (choose: (alias: string) => void) => MenuEntry[];
+  }
+  const HERE: Places = { choices: runChoices([], []), tree: () => [] };
+  async function runPlaces(): Promise<Places> {
+    const [{ hosts, hasTerminal }, { hostTree }] = await Promise.all([import('$sessions/hosts.svelte'), import('$sessions/openMenu')]);
     if (!sessions.ui || !hosts.loaded) await hosts.load();
-    return runChoices(hosts.list.hosts.filter((h) => hasTerminal(h.kind)), sessions.ui?.openTabs() ?? []);
+    const some = hosts.list.hosts.filter((h) => hasTerminal(h.kind));
+    const folders = hosts.list.folders ?? [];
+    return { choices: runChoices(some, sessions.ui?.openTabs() ?? []), tree: (choose) => hostTree(some, folders, (h) => choose(h.alias)) };
   }
 
   /** The right-click menu's Run In ▸. */
-  function runSubmenu(choices: RunChoice[], text: string): MenuEntry[] {
-    const entries: MenuEntry[] = [];
-    let kind = '';
-    for (const c of choices) {
-      if (kind && c.kind !== kind) entries.push('separator');
-      kind = c.kind;
-      const label = c.description ? `${c.label} — ${c.description}` : c.label;
-      entries.push({ label, enabled: !!text, action: () => void runText(text, c.place) });
-    }
-    return entries;
+  function runSubmenu({ choices, tree }: Places, text: string): MenuEntry[] {
+    const run = (place: RunPlace) => void runText(text, place);
+    return runMenu(choices, tree((host) => run({ tab: 'new', host })), run);
   }
 
   /** Tools › Run In…: pick where, then run the selection or line. */
@@ -1401,7 +1434,7 @@ ${body}
       await dialog.alert('Nothing to run', 'Select the commands to run, or put the cursor on a line that has one.');
       return;
     }
-    const choices = await runPlaces().catch(() => runChoices([], []));
+    const { choices } = await runPlaces().catch(() => HERE);
     picker = {
       title: 'Run In',
       items: choices.map((c) => ({ label: c.label, description: c.description })),
@@ -1462,7 +1495,7 @@ ${body}
       ...(toolbox?.contextEntries() ?? []),
       { label: runLabel(), accelerator: keysOf('runInTerminal'), enabled: !!toRun,
         action: () => void runSelectionInTerminal(toRun) },
-      { label: 'Run In', enabled: !!toRun, submenu: runSubmenu(places ?? runChoices([], []), toRun) },
+      { label: 'Run In', enabled: !!toRun, submenu: runSubmenu(places ?? HERE, toRun) },
       'separator',
       ...(followable ? [{ label: following ? 'Stop Following' : 'Follow (tail -f)', action: () => void toggleFollow() }] : []),
     );
@@ -1817,6 +1850,15 @@ ${body}
     return result;
   }
 
+  /** The most the highlight rules colour in a rendered note: each is a node, and the note may be anybody's. */
+  const MAX_MARKS = 20_000;
+
+  /** The highlight rules' colours in a rendered note. */
+  function injectRules(html: string, ranges: RuleRange[]): string {
+    if (!ranges.length) return html;
+    return wrapRanges(html, buildCharMap(html), ranges.map((r) => ({ start: r.start, end: r.end, open: `<mark style="background:none;color:${r.color}">` })));
+  }
+
   const FIND_MARK     = '<mark class="find-hit">';
   const FIND_MARK_CUR = '<mark class="find-hit current">';
 
@@ -1828,6 +1870,7 @@ ${body}
    * against the marked-up html and the two passes compose.
    */
   const keptMarked = new Kept();
+  const keptRanges = new Kept<RuleRange[]>();
   const previewPieces = $derived.by(() => {
     const r = renderer;
     if (!safePieces.length || !r) return [];
@@ -1835,10 +1878,15 @@ ${body}
       start: h.start, end: h.end, open: i === currentMatchIdx ? FIND_MARK_CUR : FIND_MARK,
     })));
     const pins = settings.onTheFlyHighlight ? JSON.stringify([...pinnedHighlights]) : '';
+    const rules = previewRules.length ? JSON.stringify(previewRules.map((r) => [r.re.source, r.color])) : '';
+    let marks = 0;
     const out = safePieces.map((safe, i) => {
       const here = hits[i] ?? [];
-      const marked = !here.length && pins.length < 3 ? safe : keptMarked.get(`${pins}\n${JSON.stringify(here)}\n${safe}`, () => {
-        let html = injectPinnedHighlights(safe);
+      // A piece past the most has no colours; the one that reaches it has at most as many again.
+      const ranges = !rules || marks >= MAX_MARKS ? [] : keptRanges.get(`${rules}\n${safe}`, () => ruleRangesByLine(decodeFromMap(safe, buildCharMap(safe)), previewRules, MAX_MARKS));
+      marks += ranges.length;
+      const marked = !here.length && pins.length < 3 && !ranges.length ? safe : keptMarked.get(`${ranges.length ? rules : ''}\n${pins}\n${JSON.stringify(here)}\n${safe}`, () => {
+        let html = injectPinnedHighlights(injectRules(safe, ranges));
         if (here.length) html = wrapRanges(html, buildCharMap(html), here);
         // The marks are spliced in as text, which assumes no `>` inside an
         // attribute value; sanitizing again guarantees a splice can't go live.
@@ -1849,6 +1897,7 @@ ${body}
       return rewriteLocalImages(marked, filePath, localImages.get);
     });
     keptMarked.turn();
+    keptRanges.turn();
     return out;
   });
   /** Counts the times the view got new nodes: what works on them runs again. */
@@ -1931,13 +1980,14 @@ ${body}
   // ---------------------------------------------------------------------------
   // Custom highlight rules — compiled once per settings/file change
   // ---------------------------------------------------------------------------
-  type ActiveRule = { re: RegExp; color: string };
-
-  const activeRules = $derived.by((): ActiveRule[] => {
+  const activeRules = $derived.by((): ColorRule[] => {
     return rulesFor(settings, fileName).flatMap(r => {
       try { return [{ re: new RegExp(r.regex, 'gi'), color: r.color }]; } catch { return []; }
     });
   });
+
+  /** Those of a rendered note, when the settings ask for them there. */
+  const previewRules = $derived(settings.rulesInPreview ? activeRules : []);
 
   // What the CodeMirror editor paints over the text (see $lib/editor/decorations).
   let codeEditor = $state<ReturnType<typeof CodeEditor> | undefined>();
@@ -2088,6 +2138,21 @@ ${body}
           {/each}
         </bdi></span>
         <span class="crumb-file">{fileName}</span>
+        {#if canLabel(filePath)}
+          <button
+            class="labels"
+            class:none={!ownLabels.length}
+            class:narrow={headerW < 520}
+            onclick={chooseLabels}
+            aria-haspopup="menu"
+            aria-label={labelWords(ownLabels) || 'Add a label'}
+            title={ownLabels.length ? `${labelWords(ownLabels)}. Click to change them` : 'Add a label'}
+          >
+            {#each ownLabels as l (l.id)}
+              <span class="label-chip" style:--label={l.colour}><span class="label-dot"></span><span class="label-name">{l.name}</span></span>
+            {:else}<Tag size={13} />{/each}
+          </button>
+        {/if}
       </div>
 
       <!-- Secondary toolbar (right). Folds behind ⋯ when it would take more
@@ -2278,6 +2343,19 @@ ${body}
           </button>
         {/if}
 
+        <!-- How wide a tab is, here only; lit while it is not the default. -->
+        {#if !forcePreview && tabId}
+          <button
+            class="tk-icon-btn tk-small"
+            class:tk-on={ownTabWidth}
+            onclick={chooseTabWidth}
+            aria-haspopup="menu"
+            title="Tab width: {tabWidth}{ownTabWidth ? ' (this view only)' : ''}"
+          >
+            <TabWidth size={14} />
+          </button>
+        {/if}
+
         <!-- Its counterpart in a document preview: prose keeps a readable
              measure by default, or takes the full column. -->
         {#if isDocPreview}
@@ -2445,7 +2523,7 @@ ${body}
     <!-- Content + info drawer. Wrapped so the drawer stays pinned under the
          document even when the toolbar is moved to the bottom (which reverses
          .main-panel's flex direction). -->
-    <div class="content-area" style={diagramCardStyle}>
+    <div class="content-area" style={diagramCardStyle} style:background-image={pageTint} style:--page-tint={pageTint}>
     <!-- content -->
     {#if isDocPreview}
       <div class="view-body">
@@ -2521,6 +2599,7 @@ ${body}
               matcher={hasTerms ? activeMatcher : null}
               current={currentMatchIdx}
               onHits={(n) => (tableHits = n)}
+              rules={settings.rulesInTables ? activeRules : []}
               zoom={zoomScale}
               history={historyOf(shownPath)}
               onSaveRows={saveTableRows}
@@ -2539,6 +2618,7 @@ ${body}
               matcher={hasTerms ? activeMatcher : null}
               current={currentMatchIdx}
               onHits={(n) => (tableHits = n)}
+              rules={settings.rulesInTables ? activeRules : []}
               zoom={zoomScale}
               lineBase={doc.follow?.lineBase ?? 0}
               truncated={readOnly === 'truncated'}
@@ -2569,15 +2649,15 @@ ${body}
           <CodeEditor
             bind:this={codeEditor}
             bind:scrollEl={cmScrollEl}
-            {tabId}
+            tabId={shownTab}
             text={editContent}
-            readOnly={!!readOnly}
+            readOnly={!!readOnly || loading}
             lineBase={doc?.follow?.lineBase ?? 0}
             language={isCsv ? null : hlLanguage}
             {fileName}
             fontSize={effectiveFontSize}
             rowHeight={rowH}
-            tabSize={settings.tabSize}
+            tabSize={tabWidth}
             wrap={wrapText}
             syntaxHighlight={settings.syntaxHighlight}
             codeFolding={settings.codeFolding}
@@ -2589,8 +2669,8 @@ ${body}
             onDefinition={(w) => goToDefinition(w)}
             onContextMenu={openContextMenu}
             onTraceLink={openTraceLink}
-            folds={tabId ? layout.tabById(tabId)?.folds : undefined}
-            onFolds={(lines) => { if (tabId) layout.setFolds(tabId, lines); }}
+            folds={shownTab ? layout.tabById(shownTab)?.folds : undefined}
+            onFolds={(lines) => { if (shownTab) layout.setFolds(shownTab, lines); }}
             onCursorLine={(n) => (cursorLine = n)}
             onInspectClick={(pos) => toolbox?.inspect(pos)}
             hints={hintsExt}
@@ -2620,7 +2700,7 @@ ${body}
           {fileName}
           lang={hlLanguage}
           readOnly={!!readOnly}
-          tabSize={settings.tabSize || 2}
+          tabSize={tabWidth}
           pinnedTools={settings.pinnedTools ?? []}
           valueHints={settings.valueHints ?? 'off'}
           showInvisibles={!!settings.showInvisibles}
@@ -2841,6 +2921,44 @@ ${body}
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* The file's labels: a chip each, dots alone in a narrow pane; without one, a tag to add the first. */
+  .labels {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 1 auto;
+    min-width: 0;
+    height: 20px;
+    margin-left: 6px;
+    padding: 0 3px;
+    overflow: hidden;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    font-family: var(--font-system);
+    cursor: pointer;
+  }
+  .labels:hover { background: var(--bg-item-hover); color: var(--text-primary); }
+  .labels.none { flex: none; opacity: 0.6; }
+  .labels.none:hover { opacity: 1; }
+  .label-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    height: 16px;
+    padding: 0 6px 0 5px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--label) 16%, transparent);
+    color: var(--text-primary);
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+  }
+  .label-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--label); }
+  .labels.narrow .label-name { display: none; }
+  .labels.narrow .label-chip { padding: 0; background: none; }
 
   /* ---------- secondary toolbar ---------- */
   .tools-zone {

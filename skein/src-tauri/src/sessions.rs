@@ -13,6 +13,7 @@ use skein::sshconfig::effective;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::Duration;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
 
@@ -138,6 +139,10 @@ fn unfinished(b: &[u8]) -> usize {
     if have < need { have } else { 0 }
 }
 
+/// A macro's secret that the keychain took longer for is not typed: a login question gives up after a minute or two,
+/// and the shell behind it would get the secret.
+const SECRET_WAIT: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
 pub struct Sessions {
     next: AtomicU32,
@@ -223,10 +228,13 @@ impl Sessions {
 
     /// Sends a secret that came from the keychain, unless it was called off or its session ended
     /// meanwhile: the keychain may have waited for the user for minutes.
-    fn hand_over(&self, id: u32, ticket: u64, secret: &str) -> Result<(), String> {
+    fn hand_over(&self, id: u32, ticket: u64, secret: &str, waited: Duration) -> Result<(), String> {
         let mut off = self.called_off.lock().unwrap();
         if off.remove(&ticket) {
             return Err("the secret was not sent".into());
+        }
+        if waited > SECRET_WAIT {
+            return Err(format!("the secret was not sent: the keychain took {} seconds to answer, and the question it was for may be gone. Try again", waited.as_secs()));
         }
         self.get(id)?.write(secret.as_bytes()).map_err(|e| e.to_string())
     }
@@ -612,8 +620,9 @@ pub fn session_release(state: State<'_, Sessions>, id: u32) -> Result<bool, Stri
 #[tauri::command(async)]
 pub fn session_send_secret(state: State<'_, Sessions>, id: u32, name: String, ticket: u64) -> Result<(), String> {
     state.get(id)?;
+    let asked = std::time::Instant::now();
     let value = Keychain.get(&name)?.ok_or_else(|| format!("no secret named {name:?} in the keychain"))?;
-    state.hand_over(id, ticket, &value)
+    state.hand_over(id, ticket, &value, asked.elapsed())
 }
 
 /// The macro was stopped: a secret still on its way is not sent.
@@ -710,8 +719,10 @@ pub(crate) mod tests {
         let s = Sessions::new(None);
         s.map.lock().unwrap().insert(1, Arc::new(reader(&got, None)));
         s.called_off.lock().unwrap().insert(7); // as session_secret_stop, while the keychain asked
-        assert!(s.hand_over(1, 7, "made-up-1").unwrap_err().contains("not sent"));
-        s.hand_over(1, 8, "made-up-2").unwrap();
+        assert!(s.hand_over(1, 7, "made-up-1", Duration::ZERO).unwrap_err().contains("not sent"));
+        // The login question timed out meanwhile: the shell behind it would get the secret.
+        assert!(s.hand_over(1, 8, "made-up-4", Duration::from_secs(90)).unwrap_err().contains("took 90 seconds"));
+        s.hand_over(1, 8, "made-up-2", Duration::from_secs(20)).unwrap();
         for _ in 0..500 {
             if std::fs::read_to_string(&got).is_ok_and(|t| !t.is_empty()) {
                 break;
@@ -720,7 +731,7 @@ pub(crate) mod tests {
         }
         assert_eq!(std::fs::read_to_string(&got).unwrap(), "made-up-2");
         let gone = s.map.lock().unwrap().remove(&1).unwrap(); // its tab closed
-        assert!(s.hand_over(1, 9, "made-up-3").is_err());
+        assert!(s.hand_over(1, 9, "made-up-3", Duration::ZERO).is_err());
         drop(gone);
     }
 

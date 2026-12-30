@@ -1,13 +1,40 @@
 import { createPanes } from '@krosis/theme-kit';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { layout, type Tab as LayoutTab } from '$lib/layout.svelte';
-import { broadcastTargets, tabs, type Tab } from './tabs.svelte';
+import { broadcastTargets, isOpen, openHere, stateWords, tabs, type Tab } from './tabs.svelte';
 
 describe('broadcastTargets', () => {
   const t = (key: number, inBroadcast: boolean, state: Tab['state'] = 'running') => ({ key, inBroadcast, state }) as Tab;
   it('included running tabs other than the one typed in', () => {
     const all = [t(1, true), t(2, true), t(3, false), t(4, true, 'disconnected')];
     expect(broadcastTargets(all, 1).map((x) => x.key)).toEqual([2]);
+  });
+});
+
+describe('what counts as open', () => {
+  const t = (more: Partial<Tab>) => ({ kind: 'ssh', state: 'idle', ...more }) as Tab;
+  it('sessions, ended ones too until their tab goes, files and databases', () => {
+    expect([t({ state: 'starting' }), t({ state: 'running' }), t({ state: 'disconnected' }), t({ kind: 'files' }), t({ kind: 'database', db: { state: 'open' } as Tab['db'] })].every(isOpen)).toBe(true);
+    // Restored and not shown yet; a replay; a database not connected.
+    expect([t({ deferred: true }), t({ kind: 'replay' }), t({ kind: 'database' })].some(isOpen)).toBe(false);
+    expect([t({ state: 'running' }), t({ state: 'disconnected' })].map(stateWords)).toEqual(['', 'Disconnected']);
+  });
+});
+
+describe('the count beside a host', () => {
+  const t = (target: string | null, more: Partial<Tab>) => ({ kind: 'ssh', state: 'idle', target, ...more }) as Tab;
+  it('is green while connected, amber when one dropped, plain before that', () => {
+    const here = openHere([
+      t('web', { state: 'running' }), t('web', { state: 'running' }), t('db', { state: 'running' }), t('db', { state: 'disconnected' }),
+      t('new', { state: 'starting' }), t('old', { state: 'closed' }), t('ftp', { kind: 'files' }), t('later', { deferred: true }), t(null, { state: 'running' }),
+    ]);
+    expect(here).toEqual({
+      web: { count: 2, look: 'up', words: '2 open tabs' },
+      db: { count: 2, look: 'dropped', words: '2 open tabs, 1 not connected' },
+      new: { count: 1, look: null, words: '1 open tab' },
+      old: { count: 1, look: null, words: '1 open tab' },
+      ftp: { count: 1, look: 'up', words: '1 open tab' },
+    });
   });
 });
 

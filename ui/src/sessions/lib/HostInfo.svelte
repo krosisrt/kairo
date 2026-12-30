@@ -4,6 +4,7 @@
    * comes from (DESIGN §6, HostSettings mockup). A few settings can be changed here; a value
    * set on the host can be reset to what the groups and defaults say.
    */
+  import { settingWords } from './settingWords';
   import { invoke } from '@tauri-apps/api/core';
   import type { Host } from './hosts.svelte';
   import LucideIcon from './LucideIcon.svelte';
@@ -206,7 +207,8 @@
   }
 
   function originText(r: Resolved): string {
-    return r.origin.kind === 'group' ? `folder ${r.origin.name}` : r.origin.kind;
+    if (r.origin.kind === 'group') return `folder ${r.origin.name}`;
+    return { builtin: 'as Kairo comes', defaults: 'all hosts', host: 'this host' }[r.origin.kind];
   }
 
   /** A colour this host sets itself, or null: it takes the group's, the defaults' or none, and
@@ -219,7 +221,7 @@
   function inherited(key: string, none: string): string {
     const r = get(key);
     if (!r || r.origin.kind === 'host') return none;
-    return `${originText(r)}'s colour`;
+    return r.origin.kind === 'group' ? `${originText(r)}'s colour` : r.origin.kind === 'defaults' ? 'the colour of all hosts' : "Kairo's colour";
   }
 
   async function set(key: string, value: unknown) {
@@ -232,6 +234,24 @@
     } catch (err) {
       settingsError = String(err);
     }
+  }
+
+  /** What is set for this host itself. Not its login: that is the way to its kept password, not a choice of looks or
+   *  behaviour. */
+  const ownKeys = $derived(settings.filter((s) => s.origin.kind === 'host' && s.key !== 'login_secret').map((s) => s.key));
+  async function resetAll() {
+    const keys = ownKeys, alias = host.alias;
+    const said = `Set for it now: ${settingWords(keys).join(', ')}. ${keys.length === 1 ? 'It goes' : 'They go'} back to what its folder or Kairo says. Its connection and its kept password stay.`;
+    if (!(await confirmAction(`Reset the settings of ${host.title ?? alias}?`, said, 'Reset'))) return;
+    try {
+      for (const key of keys) await invoke('host_setting_set', { alias, key, value: null });
+      if (keys.includes('terminal') && hasLegacyTheme) await invoke('host_setting_set', { alias, key: 'theme', value: null });
+      settingsError = '';
+    } catch (err) {
+      settingsError = String(err);
+      return;
+    }
+    await loadSettings();
   }
 
   function show(v: unknown, key = ''): string {
@@ -459,7 +479,9 @@
   {/if}
   {/if}
 
-  <h3>Kairo</h3>
+  <h3 class="with-reset">Kairo
+    {#if ownKeys.length}<button class="link" onclick={resetAll} title="Every setting of this host back to its folder's or Kairo's">Reset to Default…</button>{/if}
+  </h3>
   {#if settingsError}
     <p class="tk-info-msg tk-error">{settingsError}</p>
   {/if}
@@ -637,7 +659,7 @@
           <th>{r.key}</th>
           <td>{show(r.value, r.key)}</td>
           <td class="origin origin-{r.origin.kind}">{originText(r)}</td>
-          <td>
+          <td class="back">
             {#if r.origin.kind === 'host'}
               <button class="link" onclick={() => set(r.key, null)} title="Use the folder's or the default value">reset</button>
             {/if}
@@ -719,6 +741,15 @@
   /* theme-kit's primary button (STYLE.md, Controls). */
   .connect {
     margin-top: 12px;
+  }
+  h3.with-reset {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  h3.with-reset .link {
+    letter-spacing: 0;
+    text-transform: none;
   }
   h3 {
     margin: 18px 0 6px;
@@ -823,6 +854,11 @@
     color: var(--text-tertiary);
     white-space: nowrap;
     font-size: 11px;
+  }
+  /* A long value gives way, not this word. */
+  .back {
+    white-space: nowrap;
+    word-break: normal;
   }
   .origin-host {
     color: var(--text-primary);

@@ -717,7 +717,7 @@ mod tests {
         assert_eq!(logged.len(), 200_000, "the text log has every line");
         assert_eq!(logged[0], "line 0 padding-padding-padding");
         assert_eq!(logged[199_999], "line 199999 padding-padding-padding");
-        assert!(text.lines().last().unwrap().starts_with("# skein: session ended (exit 0)"));
+        assert!(text.lines().last().unwrap().starts_with("# kairo: session ended (exit 0)"));
 
         let cast_path = entries.iter().find(|p| p.extension().is_some_and(|x| x == "cast")).unwrap();
         let cast = std::fs::read_to_string(cast_path).unwrap();
@@ -824,7 +824,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         };
         assert!(text.lines().any(|l| l == "settled-line"), "{text}");
-        assert!(!text.contains("# skein: session ended"), "the session is still running: {text}");
+        assert!(!text.contains("# kairo: session ended"), "the session is still running: {text}");
         s.shutdown();
         let text = std::fs::read_to_string(&text_path).unwrap();
         assert_eq!(text.lines().filter(|l| *l == "settled-line").count(), 1, "{text}");
@@ -855,12 +855,12 @@ mod tests {
         let text = std::fs::read_to_string(&text_path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines.contains(&"before-quit"), "{text}");
-        assert!(lines.last().unwrap().starts_with("# skein: session ended (app quit)"), "{text}");
+        assert!(lines.last().unwrap().starts_with("# kairo: session ended (app quit)"), "{text}");
         // The forwarder's own finish (after the kill) does not write a second footer.
         drop(s);
         std::thread::sleep(Duration::from_millis(300));
         let again = std::fs::read_to_string(&text_path).unwrap();
-        assert_eq!(again.matches("# skein: session ended").count(), 1, "{again}");
+        assert_eq!(again.matches("# kairo: session ended").count(), 1, "{again}");
     }
 
     #[test]

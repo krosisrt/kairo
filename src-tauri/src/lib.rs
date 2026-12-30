@@ -6,6 +6,7 @@ mod dock;
 mod drawing;
 mod fonts;
 mod indexing;
+mod labels;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod menu;
 mod opened;
@@ -117,6 +118,7 @@ pub fn run() {
             app_cfg: Mutex::new(app_cfg),
             policy,
         })
+        .manage(labels::LabelStore::open())
         .manage(opened::Handed::default())
         .manage(drawing::Drawing::default())
         .on_window_event(|window, event| {
@@ -245,6 +247,15 @@ pub fn run() {
             commands::rename_fs_item,
             commands::copy_file,
             commands::delete_fs_item,
+            labels::labels_state,
+            labels::label_create,
+            labels::label_update,
+            labels::label_order,
+            labels::label_delete,
+            labels::label_files,
+            labels::labels_missing,
+            labels::label_file_find,
+            labels::label_file_forget,
             commands::index_folder,
             commands::remove_folder,
             commands::set_folder_order,

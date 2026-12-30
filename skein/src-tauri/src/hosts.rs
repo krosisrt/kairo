@@ -173,12 +173,21 @@ impl Hosts {
         Ok(skein::uses::secrets(kept, &settings, self.macro_store.as_ref()))
     }
 
+    /// Today's copy of the store, unless there is one, on a thread of its own.
     fn backup_today(&self, store: &ConnStore) {
-        if let Some(dir) = self.backups_dir() {
-            if let Err(e) = store.backup_daily(&dir, &store::today()) {
-                eprintln!("skein: the daily copy of skein.db: {e}");
-            }
+        /// One at a time: two would write the same file.
+        static COPYING: Mutex<()> = Mutex::new(());
+        let (Some(dir), Some(file), today) = (self.backups_dir(), store.path().map(PathBuf::from), store::today()) else { return };
+        if ConnStore::backup_file(&dir, &today).exists() {
+            return;
         }
+        // Not here: at the start the windows wait for this thread, and the store is held.
+        std::thread::spawn(move || {
+            let _one = COPYING.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(e) = ConnStore::backup_daily_of(&file, &dir, &today) {
+                eprintln!("kairo: the daily copy of skein.db: {e}");
+            }
+        });
     }
 
     /// `<config dir>/skein/backups/`.

@@ -79,8 +79,14 @@ pub(crate) fn sort(entries: &mut [Entry]) {
 
 // ----- The shell reporting its directory (SKEIN-37) -----
 
-/// The first line of what Skein adds to a shell's startup file: how it knows the lines are there.
-pub const OSC7_MARK: &str = "# Added by Skein: report the current directory (OSC 7), for its Files panel to follow.";
+/// The first line of what Kairo adds to a shell's startup file: how it knows the lines are there.
+pub const OSC7_MARK: &str = "# Added by Kairo: report the current directory (OSC 7), for its Files panel to follow.";
+/// The same line of Skein, and of Kairo before 1.14.0. The lines under it do the same.
+const OSC7_MARK_BEFORE: &str = "# Added by Skein: report the current directory (OSC 7), for its Files panel to follow.";
+/// Whether a startup file has the lines, under either name.
+fn has_osc7(rc: &str) -> bool {
+    [OSC7_MARK, OSC7_MARK_BEFORE].iter().any(|m| rc.contains(m))
+}
 
 /// The startup file under the home and the lines that make `shell` (a login shell's name, `bash`
 /// or `zsh`) report its directory at each prompt; None for another shell.
@@ -88,13 +94,13 @@ pub fn osc7_lines(shell: &str) -> Option<(&'static str, String)> {
     let body = match shell {
         "bash" => (
             ".bashrc",
-            r#"__skein_osc7() { printf '\033]7;file://%s%s\033\\' "$HOSTNAME" "$PWD"; }
-case ";${PROMPT_COMMAND};" in *";__skein_osc7;"*) ;; *) PROMPT_COMMAND="__skein_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac"#,
+            r#"__kairo_osc7() { printf '\033]7;file://%s%s\033\\' "$HOSTNAME" "$PWD"; }
+case ";${PROMPT_COMMAND};" in *";__kairo_osc7;"*) ;; *) PROMPT_COMMAND="__kairo_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac"#,
         ),
         "zsh" => (
             ".zshrc",
-            r#"__skein_osc7() { printf '\033]7;file://%s%s\033\\' "$HOST" "$PWD" }
-autoload -Uz add-zsh-hook && add-zsh-hook precmd __skein_osc7"#,
+            r#"__kairo_osc7() { printf '\033]7;file://%s%s\033\\' "$HOST" "$PWD" }
+autoload -Uz add-zsh-hook && add-zsh-hook precmd __kairo_osc7"#,
         ),
         _ => return None,
     };
@@ -451,7 +457,7 @@ impl Remote {
         let path = join(&home, rc);
         let file = format!("~/{rc}");
         let before = if self.exists(&path).await.map_err(|e| e.to_string())? { self.read_text(&path, RC_MAX).await.map_err(|e| e.to_string())? } else { String::new() };
-        if before.contains(OSC7_MARK) {
+        if has_osc7(&before) {
             return Ok(Osc7Setup::There { file });
         }
         let lead = if before.is_empty() || before.ends_with("\n\n") { "" } else if before.ends_with('\n') { "\n" } else { "\n\n" };
@@ -911,7 +917,9 @@ mod tests {
         assert!(bash.ends_with('\n'));
         let (rc, zsh) = osc7_lines("zsh").unwrap();
         assert_eq!(rc, ".zshrc");
-        assert!(zsh.contains("add-zsh-hook precmd __skein_osc7"), "{zsh}");
+        assert!(zsh.contains("add-zsh-hook precmd __kairo_osc7"), "{zsh}");
+        assert!(has_osc7(&bash) && has_osc7(&zsh) && !has_osc7("alias ll='ls -l'\n"));
+        assert!(has_osc7("# Added by Skein: report the current directory (OSC 7), for its Files panel to follow.\n"), "set up by Skein: not added again");
         assert!(osc7_lines("fish").is_none() && osc7_lines("sh").is_none());
     }
 
